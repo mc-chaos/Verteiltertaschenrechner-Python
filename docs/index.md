@@ -1,0 +1,37 @@
+# Dokumentations-Index
+
+Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
+[`README.md`](../README.md); diese Seite bildet den Index der Anker-Kette.
+
+## Orientierung
+
+- [`PROJECT.md`](PROJECT.md) — Projektübersicht, Ziele, Nicht-Ziele und Erfolgskriterien.
+- [`principles.md`](principles.md) — Entwicklungsprinzipien und fachliche Verträge.
+- [`workflow.md`](workflow.md) — Branches, Worktrees, Merge-Gate und Commits.
+- [`quality.md`](quality.md) — Linter, Hooks und Testpyramide.
+- [`security.md`](security.md) — Sicherheitsregeln, Container-Härtung und Secrets.
+- [`task-management.md`](task-management.md) — Arbeit mit der `backlog`-CLI.
+- [`architecture.md`](architecture.md) — Komponenten, SOAP- und Datenfluss.
+- [`observability.md`](observability.md) — OpenTelemetry-Pipeline und `otel-tui`.
+- [`session-log.md`](session-log.md) — Sitzungsprotokoll (S-001 ff.).
+
+## Architekturentscheidungen (ADRs)
+
+- [`adr/index.md`](adr/index.md) — Übersicht der Architecture Decision Records.
+- [`adr/ADR-001-stack-redis-streams.md`](adr/ADR-001-stack-redis-streams.md)
+- [`adr/ADR-002-soap-frontend-backend.md`](adr/ADR-002-soap-frontend-backend.md)
+- [`adr/ADR-003-single-port-otel-gateway.md`](adr/ADR-003-single-port-otel-gateway.md)
+
+## Projektgedächtnis
+
+- [`Agent_Memory/wiki/index.md`](Agent_Memory/wiki/index.md) — persistentes Wiki.
+- [`Agent_Memory/wiki/log.md`](Agent_Memory/wiki/log.md) — chronologisches Gedächtnis.
+
+## Spezifikation und Plan
+
+- [`superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md)
+- [`superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md`](superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md)
+
+Die Spezifikation ist die führende Quelle für fachliche und technische Details.
+Bei Widersprüchen gilt die Spezifikation, sofern keine neuere ADR-Entscheidung
+bewusst davon abweicht.

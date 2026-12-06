@@ -1,0 +1,62 @@
+# AGENTS.md — Verbindliche Projektregeln
+
+Diese Datei ist der kompakte Einstiegspunkt für alle Agenten und Menschen, die an
+diesem Repository arbeiten. Die vollständigen, thematisch getrennten Regeln liegen
+unter [`docs/index.md`](docs/index.md).
+
+## Einstieg (Anker-Kette)
+
+1. [`README.md`](README.md) — Zweck, Setup, Nutzung.
+2. [`docs/index.md`](docs/index.md) — Dokumentations-Index.
+3. [`docs/PROJECT.md`](docs/PROJECT.md) — Projektübersicht und Ziele.
+4. Themen-Shards: [`docs/principles.md`](docs/principles.md),
+   [`docs/workflow.md`](docs/workflow.md), [`docs/quality.md`](docs/quality.md),
+   [`docs/security.md`](docs/security.md),
+   [`docs/task-management.md`](docs/task-management.md),
+   [`docs/architecture.md`](docs/architecture.md),
+   [`docs/observability.md`](docs/observability.md).
+5. Freigegebene Spezifikation:
+   [`docs/superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](docs/superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md).
+
+## Nicht verhandelbare Regeln
+
+- **Selbstgeschlossenheit:** Alle Dateien, Caches und temporären Daten bleiben unter
+  der Git-Wurzel (`tmp/`, `.venv/`, `worktrees/`). Kein Zugriff auf System-Temp.
+- **Rein lokaler Git-Workflow:** `main` ist geschützt. Feature-Arbeit erfolgt in
+  `worktrees/<slug>/` auf `feature/TASK-<nr>-<slug>` und wird nach grünen Checks
+  lokal mit `git merge --no-ff` integriert. Direkte Pushes auf `main` sind blockiert.
+- **TDD:** Erst ein fehlschlagender Test (RED), dann die minimale Implementierung
+  (GREEN), dann Refactoring. Keine Funktionalität ohne Test.
+- **Pflicht-Header:** Jedes Shell- und Python-Skript beginnt mit
+  `# Linting: ...`, `# Testing: ...`, `# Frameworks: ...`.
+- **Sicherheit:** Keine Secrets oder rohen IP-Adressen im Repository. Versioniert
+  wird nur `config/env-template`; lokale Werte stehen in der ignorierten Datei
+  `config/local-secrets.conf`. XML wird ausschließlich mit `defusedxml` geparst.
+- **Sprache:** Dokumentation und Fehlermeldungen auf Deutsch, Code-Bezeichner und
+  Commit-Typen auf Englisch (Conventional Commits).
+- **Qualitätsschranken:** `shellcheck`, `taplo`, `yamllint`, `ruff`, `pyright`,
+  `pytest`, `bats` müssen vor dem Merge grün sein.
+
+## Schnellbefehle
+
+```bash
+# Umgebung prüfen
+scripts/doctor.sh
+
+# Hooks installieren (einmalig pro Repository)
+bash .githooks/autohook.sh install
+
+# Python-Umgebung synchronisieren (Python 3.12)
+uv sync
+
+# Tests und Linter
+.venv/bin/pytest tests/unit -v
+shellcheck scripts/*.sh .githooks/autohook.sh .githooks/hooks/*/*
+taplo check pyproject.toml
+bats tests/unit/test_doctor_and_hooks.bats
+```
+
+## Aufgabenverwaltung
+
+Aufgaben werden über die `backlog`-CLI in `backlog/tasks/` geführt, nicht in dieser
+Datei. Details: [`docs/task-management.md`](docs/task-management.md).

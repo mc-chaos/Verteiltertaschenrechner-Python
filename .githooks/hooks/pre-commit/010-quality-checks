@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Linting: shellcheck .githooks/hooks/pre-commit/010-quality-checks
+# Testing: bats tests/unit/test_doctor_and_hooks.bats
+# Frameworks: shellcheck, bats
+#
+# Fuehrt die lokalen Qualitaetsschranken vor jedem Commit aus: shellcheck,
+# taplo, yamllint, Secret-Scan und ruff (nur wenn Python-Dateien betroffen sind).
+set -euo pipefail
+
+GIT_ROOT="$(git rev-parse --show-toplevel)"
+cd "${GIT_ROOT}"
+export TMPDIR="${GIT_ROOT}/tmp"
+mkdir -p "${TMPDIR}"
+
+fail=0
+warn() { printf 'WARNUNG: %s\n' "$*" >&2; }
+error() { printf 'FEHLER: %s\n' "$*" >&2; fail=1; }
+
+mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACMR)
+if [ "${#staged[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+# 1) shellcheck fuer alle Shell-Skripte und versionierten Hooks.
+shell_files=()
+while IFS= read -r file; do
+  [ -n "${file}" ] && shell_files+=("${file}")
+done < <(
+  {
+    git ls-files -- '*.sh'
+    find .githooks/hooks -type f 2>/dev/null
+  } | sort -u
+)
+if [ "${#shell_files[@]}" -gt 0 ]; then
+  if command -v shellcheck >/dev/null 2>&1; then
+    if ! shellcheck "${shell_files[@]}"; then
+      error "shellcheck hat Probleme gemeldet."
+    fi
+  else
+    warn "shellcheck ist nicht installiert; ueberspringe Shell-Linting."
+  fi
+fi
+
+# 2) TOML-Validierung der Projektkonfiguration.
+if [ -f "pyproject.toml" ]; then
+  if command -v taplo >/dev/null 2>&1; then
+    if ! taplo check pyproject.toml; then
+      error "taplo check pyproject.toml ist fehlgeschlagen."
+    fi
+  else
+    warn "taplo ist nicht installiert; ueberspringe TOML-Validierung."
+  fi
+fi
+
+# 3) YAML-Linting ohne backlog-Verzeichnis.
+yaml_files=()
+while IFS= read -r file; do
+  case "${file}" in
+    backlog/*) continue ;;
+    *) yaml_files+=("${file}") ;;
+  esac
+done < <(git ls-files -- '*.yml' '*.yaml')
+if [ "${#yaml_files[@]}" -gt 0 ]; then
+  if command -v yamllint >/dev/null 2>&1; then
+    if ! yamllint "${yaml_files[@]}"; then
+      error "yamllint hat Probleme gemeldet."
+    fi
+  else
+    warn "yamllint ist nicht installiert; ueberspringe YAML-Linting."
+  fi
+fi
+
+# 4) Secret-Scan auf den gestagten Dateien.
+secret_regex='(BEGIN (RSA|OPENSSH|EC|DSA|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[0-9A-Za-z]{36}|AIza[0-9A-Za-z_-]{35})'
+for file in "${staged[@]}"; do
+  [ -f "${file}" ] || continue
+  if grep -EnI "${secret_regex}" -- "${file}" >/dev/null 2>&1; then
+    error "Moeglicher Secret-Treffer in ${file}."
+  fi
+done
+
+# 5) ruff check + Formatpruefung, sobald Python-Dateien betroffen sind.
+py_staged=0
+for file in "${staged[@]}"; do
+  case "${file}" in
+    *.py) py_staged=1 ;;
+  esac
+done
+if [ "${py_staged}" -eq 1 ]; then
+  ruff_bin="${GIT_ROOT}/.venv/bin/ruff"
+  if [ -x "${ruff_bin}" ]; then
+    if ! "${ruff_bin}" check .; then
+      error "ruff check ist fehlgeschlagen."
+    fi
+    if ! "${ruff_bin}" format --check .; then
+      error "ruff format --check ist fehlgeschlagen."
+    fi
+  else
+    warn "ruff fehlt in .venv; ueberspringe Python-Linting."
+  fi
+fi
+
+if [ "${fail}" -ne 0 ]; then
+  printf 'Commit abgebrochen: Qualitaetsschranken nicht erfuellt.\n' >&2
+  exit 1
+fi
+
+exit 0

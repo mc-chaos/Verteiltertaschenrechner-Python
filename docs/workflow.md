@@ -1,0 +1,65 @@
+# Git-Workflow
+
+## Grundmodell
+
+Der Haupt-Checkout bleibt auf `main`. Jede Aufgabe wird in einem isolierten
+Worktree unter `worktrees/<slug>/` auf einem eigenen Feature-Branch bearbeitet.
+Es gibt kein GitHub-Remote; Integration erfolgt lokal.
+
+```bash
+# Worktree anlegen (Beispiel)
+git worktree add worktrees/task-02-shared-core -b feature/TASK-02-shared-core
+```
+
+- `main` ist geschützt. `.githooks/hooks/pre-push/010-prevent-main-push` blockiert
+  jeden Push auf `refs/heads/main` und verweist auf den lokalen Merge.
+- Feature-Branches folgen dem Muster `feature/TASK-<nr>-<slug>`.
+- `worktrees/` ist git-ignoriert und bleibt unter der Git-Wurzel.
+
+## Merge-Gate
+
+Ein Feature wird erst nach folgenden Bedingungen integriert:
+
+1. Alle Tests und Qualitätsschranken sind grün.
+2. Review ist abgeschlossen.
+3. Der Merge erfolgt lokal mit `git merge --no-ff`, damit die Task-Historie
+   sichtbar bleibt.
+
+```bash
+git switch main
+git merge --no-ff feature/TASK-02-shared-core -m "chore(merge): integrate TASK-02 shared core"
+```
+
+## Commits
+
+Es gelten Conventional Commits:
+
+```text
+<typ>(<scope>)?: <beschreibung>
+```
+
+Erlaubte Typen: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `ci`, `bump`.
+
+Der `commit-msg`-Hook prüft den Header. Merge-Commits (`^Merge `) und vom
+`backlog`-CLI erzeugte Nachrichten (`^backlog:`) sind ausgenommen. Eigene
+Änderungen werden mit einem passenden Typ committet, z. B.
+`chore(repo): ...`.
+
+## Versionierung
+
+- Semantic Versioning: `MAJOR.MINOR.PATCH`.
+- Neue Funktionen erhöhen `MINOR`, Fehlerbehebungen `PATCH`, inkompatible
+  Änderungen `MAJOR`.
+- `CHANGELOG.md` folgt Keep a Changelog und wird pro Task aktualisiert.
+
+## Hooks installieren
+
+Die Hooks liegen versioniert unter `.githooks/` und werden in das gemeinsame
+Git-Hook-Verzeichnis installiert. Dadurch greifen sie in Haupt-Checkout und
+Worktrees identisch.
+
+```bash
+bash .githooks/autohook.sh install
+```
+
+Details und Prüfungen: [`quality.md`](quality.md).

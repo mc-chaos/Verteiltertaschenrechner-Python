@@ -1,0 +1,68 @@
+# Qualitätssicherung
+
+## Werkzeuge
+
+| Bereich | Werkzeug | Konfiguration |
+|---|---|---|
+| Python-Stil & Lint | `ruff` | `pyproject.toml` (`[tool.ruff]`) |
+| Python-Typen | `pyright` | `pyproject.toml` (`[tool.pyright]`) |
+| Python-Tests | `pytest` | `pyproject.toml` (`[tool.pytest.ini_options]`) |
+| Shell | `shellcheck` | Hook + CI-Skripte |
+| Shell-Tests | `bats` | `tests/unit/*.bats` |
+| TOML | `taplo` | `taplo check pyproject.toml` |
+| YAML | `yamllint` | `.yamllint` |
+| Umgebung | `scripts/doctor.sh` | Exit `0` bei gesunder Basis |
+
+Alle Caches liegen projektlokal unter `tmp/` (`TMPDIR`, `UV_CACHE_DIR`,
+`ruff_cache`, `pytest_cache`).
+
+## Testpyramide
+
+1. **Unit-Tests** (`tests/unit/`): Decimal-Arithmetik, Validierung, SOAP/XXE,
+   Trace-Helfer, Hooks und `doctor.sh`.
+2. **Integrationstests** (`tests/integration/`): echter SOAP-Pfad zwischen
+   `frontend` und `backend`, DB-before-MQ-Reihenfolge, Top-10-Verlauf,
+   zusammenhängender Trace.
+3. **E2E-Tests** (`tests/e2e/`): Playwright gegen `http://localhost:8080`,
+   horizontale Zweiteilung, Division durch `0`, Telemetrie-Zähler.
+
+## Git-Hooks (Autohook)
+
+- **pre-push:** blockiert Pushes auf `refs/heads/main`.
+- **commit-msg:** validiert Conventional Commits.
+- **pre-commit:** `shellcheck`, `taplo check pyproject.toml`, `yamllint`
+  (ohne `backlog/`), Secret-Scan der gestagten Dateien und – sobald
+  Python-Dateien betroffen sind – `ruff check` plus `ruff format --check`.
+
+Installation:
+
+```bash
+bash .githooks/autohook.sh install
+```
+
+Der Dispatcher löst `.githooks/autohook.sh` dynamisch über
+`git rev-parse --show-toplevel` auf. Dadurch funktionieren die Hooks sowohl im
+Haupt-Checkout als auch in verlinkten Worktrees.
+
+## Pflichtbefehle vor dem Merge
+
+```bash
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright
+.venv/bin/pytest tests/unit -v
+shellcheck scripts/*.sh .githooks/autohook.sh .githooks/hooks/*/*
+taplo check pyproject.toml
+bats tests/unit/test_doctor_and_hooks.bats
+scripts/doctor.sh
+```
+
+## Pflicht-Header
+
+Jedes Shell- und Python-Skript beginnt nach dem Shebang mit:
+
+```text
+# Linting: <befehl bzw. pfad>
+# Testing: <befehl bzw. pfad>
+# Frameworks: <werkzeuge>
+```

@@ -1,0 +1,30 @@
+# Architecture Decision Records (ADRs)
+
+Architecture Decision Records dokumentieren wichtige, dauerhafte technische
+Entscheidungen mit Kontext und Konsequenzen.
+
+## Index
+
+| ID | Titel | Status | Datum |
+|---|---|---|---|
+| [ADR-001](ADR-001-stack-redis-streams.md) | Redis Streams statt AMQP/NATS | Akzeptiert | 2026-12-06 |
+| [ADR-002](ADR-002-soap-frontend-backend.md) | SOAP 1.1 zwischen Frontend und Backend | Akzeptiert | 2026-12-06 |
+| [ADR-003](ADR-003-single-port-otel-gateway.md) | Single-Port-Expose mit internem OTel-Gateway | Akzeptiert | 2026-12-06 |
+
+## Format
+
+Neue ADRs verwenden das Muster:
+
+```text
+# ADR-NNN: Titel
+
+- Datum: JJJJ-MM-TT
+- Status: Vorgeschlagen | Akzeptiert | Abgelöst | Verworfen
+
+## Kontext
+## Entscheidung
+## Konsequenzen
+```
+
+ADRs sind unveränderlich. Eine spätere Entscheidung, die eine frühere ablöst,
+wird als neuer ADR dokumentiert und verweist auf den abgelösten Eintrag.
