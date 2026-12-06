@@ -4,8 +4,9 @@ title: OTel-Collector Filter fuer /healthz und Live-Reload via SIGHUP
 status: Done
 assignee: []
 created_date: '2026-12-06 19:33'
-updated_date: '2026-12-06 19:33'
+updated_date: '2026-12-06 21:50'
 labels: []
+milestone: m-0
 dependencies: []
 ordinal: 8000
 ---

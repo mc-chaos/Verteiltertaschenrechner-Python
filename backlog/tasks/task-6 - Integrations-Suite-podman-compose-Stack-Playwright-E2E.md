@@ -4,8 +4,9 @@ title: 'Integrations-Suite, podman-compose-Stack & Playwright-E2E'
 status: Done
 assignee: []
 created_date: '2026-12-06 16:02'
-updated_date: '2026-12-06 17:47'
+updated_date: '2026-12-06 21:50'
 labels: []
+milestone: m-0
 dependencies: []
 ordinal: 6000
 ---

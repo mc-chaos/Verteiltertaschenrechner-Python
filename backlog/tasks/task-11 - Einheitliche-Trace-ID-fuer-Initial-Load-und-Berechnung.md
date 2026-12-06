@@ -4,7 +4,9 @@ title: Einheitliche Trace-ID fuer Initial-Load und Berechnung
 status: Done
 assignee: []
 created_date: '2026-12-06 20:28'
+updated_date: '2026-12-06 21:50'
 labels: []
+milestone: m-0
 dependencies: []
 ordinal: 11000
 ---
