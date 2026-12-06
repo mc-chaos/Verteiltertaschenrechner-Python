@@ -255,16 +255,26 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
         finally:
             context.close()
 
-    deadline = time.monotonic() + 10.0
-    metrics = _fetch_health()
+    # Traces, Metriken und Logs laufen ueber denselben OTLP-Endpunkt; der
+    # Collector muss alle drei Signale angenommen haben (pg_otel liefert SQL-
+    # Spans, die Anwendungen Metriken und Logs).
+    deadline = time.monotonic() + 60.0
+    final_health = _fetch_health()
     while time.monotonic() < deadline:
-        metrics = _fetch_health()
-        if metrics.get("accepted_spans", 0) > 0 and metrics.get("failed_spans", 1) == 0:
+        final_health = _fetch_health()
+        if (
+            final_health.get("accepted_spans", 0) > 0
+            and final_health.get("failed_spans", 1) == 0
+            and final_health.get("accepted_metric_points", 0) > 0
+            and final_health.get("accepted_log_records", 0) > 0
+        ):
             break
         time.sleep(0.5)
 
-    assert metrics["accepted_spans"] > 0
-    assert metrics["failed_spans"] == 0
+    assert final_health["accepted_spans"] > 0
+    assert final_health["failed_spans"] == 0
+    assert final_health["accepted_metric_points"] > 0
+    assert final_health["accepted_log_records"] > 0
 
 
 @pytest.mark.e2e

@@ -37,6 +37,20 @@ processors:
         - 'attributes["http.route"] == "/healthz"'
         - 'IsMatch(name, ".* /healthz$")'
         - 'IsMatch(name, ".* /healthz http send$")'
+        # pg_otel erzeugt fuer Health-Probes (SELECT 1) und die
+        # postgresql-Receiver-Scrapes der Rolle otel_monitor eigene SQL-Spans.
+        # Diese Probe-Spans haengen an keinem eingehenden traceparent und sind
+        # damit Wurzel-Spans; echte INSERT/SELECT-Spans aus dem Rechenpfad
+        # erben einen Parent aus der Anwendung und bleiben erhalten.
+        - >-
+          resource.attributes["service.name"] == "calculator-postgresql"
+          and attributes["db.operation.name"] == "SELECT"
+          and parent_span_id == SpanID(0x0000000000000000)
+        - >-
+          resource.attributes["service.name"] == "calculator-postgresql"
+          and attributes["db.user"] == "otel_monitor"
+        - 'attributes["db.statement"] == "SELECT 1"'
+        - 'attributes["db.query.text"] == "SELECT 1"'
   batch:
     timeout: 5s
     send_batch_size: 512

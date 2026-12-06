@@ -1,0 +1,54 @@
+# Linting: podman build --tag calc-db-pgotel-test services/db
+# Testing: podman run ... psql -c "SHOW shared_preload_libraries;"
+# Frameworks: podman, podman-compose, pgrx
+# Build-Kontext ist ./services/db; die Extension wird aus dem gepinnten
+# Upstream-Commit gebaut und in das unveraenderte PostgreSQL-16.6-Image kopiert.
+
+FROM docker.io/library/postgres:16.6-bookworm AS builder
+
+# Rust-Toolchain direkt aus dem offiziellen, gepinnten Image uebernehmen.
+COPY --from=docker.io/library/rust:1.100.1-slim-bookworm /usr/local/cargo /usr/local/cargo
+COPY --from=docker.io/library/rust:1.100.1-slim-bookworm /usr/local/rustup /usr/local/rustup
+ENV CARGO_HOME=/usr/local/cargo \
+    RUSTUP_HOME=/usr/local/rustup \
+    PATH="/usr/local/cargo/bin:${PATH}"
+
+# Build-Abhaengigkeiten fuer pgrx/bindgen sowie die PostgreSQL-16-Header.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        git \
+        libclang-dev \
+        libssl-dev \
+        pkg-config \
+        postgresql-server-dev-16 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN git clone https://github.com/cbandy/pg_otel.git /build/pg_otel \
+    && git -C /build/pg_otel checkout bdb133b05bec24a4d551ed64ea5cd5e05ec0ce53
+
+RUN cargo install --locked cargo-pgrx --version 0.19.3
+
+WORKDIR /build/pg_otel
+
+RUN cargo pgrx init --pg16=/usr/lib/postgresql/16/bin/pg_config
+
+# Schneller Release-Build: thin LTO und 16 Codegen-Units statt fat LTO/1.
+RUN CARGO_PROFILE_RELEASE_LTO=thin \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+    cargo pgrx package -p pg_otel \
+        --pg-config /usr/lib/postgresql/16/bin/pg_config \
+        --no-default-features \
+        --features pg16
+
+FROM docker.io/library/postgres:16.6-bookworm
+
+# Laufzeitabhaengigkeiten der Extension (OpenSSL fuer den OTLP-Exporter).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Nur das gebaute Shared-Library-Artefakt und die Extension-Metadaten.
+COPY --from=builder /build/pg_otel/target/release/pg_otel-pg16/usr/lib/postgresql/16/lib/pg_otel.so /usr/lib/postgresql/16/lib/pg_otel.so
+COPY --from=builder /build/pg_otel/target/release/pg_otel-pg16/usr/share/postgresql/16/extension/ /usr/share/postgresql/16/extension/
