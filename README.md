@@ -67,6 +67,19 @@ heraus. Nach Änderungen an seiner Konfiguration lässt sie sich mit
 Container neu zu starten. Einzelheiten stehen in
 [`docs/observability.md`](docs/observability.md#collector-konfiguration-neu-laden).
 
+Für temporäres Trace-Debugging kann der standardmäßig deaktivierte
+`otel-mcp`-Exporter umgeschaltet werden:
+
+```bash
+scripts/toggle-otel-debug.sh on
+scripts/toggle-otel-debug.sh status
+scripts/toggle-otel-debug.sh off
+```
+
+Bei laufendem Collector lädt das Skript die Änderung nach der Validierung per
+`SIGHUP` live nach. Weitere Details:
+[Debugging mit `otel-mcp`](docs/observability.md#debugging-mit-otel-mcp).
+
 ## Projektstruktur (Auszug)
 
 ```text
@@ -76,7 +89,8 @@ Container neu zu starten. Einzelheiten stehen in
 ├── CHANGELOG.md      # Keep a Changelog
 ├── config/           # env-template (versioniert) + lokale Secrets (ignoriert)
 ├── docs/             # Dokumentations-Index und Themen-Shards
-├── scripts/          # doctor.sh, stack-up.sh, stack-down.sh, run-e2e.sh, reload-otel-collector.sh
+├── scripts/          # doctor.sh, stack-up.sh, stack-down.sh, run-e2e.sh
+│                     # reload-otel-collector.sh, toggle-otel-debug.sh
 ├── tests/            # Unit-, Integrations- und E2E-Tests
 ├── backlog/          # Aufgabenverwaltung
 ├── pyproject.toml    # Projektmetadaten, ruff, pyright, pytest

@@ -13,12 +13,16 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   Selbst-Tracing-Spans: FastAPI schließt `/otel/**` von Server-Spans aus,
   die Collector-Weiterleitung unterdrückt `httpx`-Client-Spans und Nginx-Tracing
   ist für den Pfad abgeschaltet.
-- Nginx instrumentiert den OTLP-Ingest-Pfad nicht mehr und leitet dort
-  `traceparent`/`tracestate` nicht weiter. Andere Pfade unter `/otel/` liefern
-  unmittelbar HTTP `404`, ohne auf `location /` zurückzufallen oder Nginx-Spans
-  zu erzeugen.
+- Nginx instrumentiert den OTLP-Ingest-Pfad nicht mehr und verarbeitet dort
+  keinen Trace-Kontext. Andere Pfade unter `/otel/` liefern unmittelbar HTTP
+  `404`, ohne auf `location /` zurückzufallen oder Nginx-Spans zu erzeugen.
 - Das Nginx-Gateway begrenzt `/api/` auf `30r/s` mit `burst=60 nodelay` und
-  antwortet bei Überschreitung mit HTTP `429`; das OTLP-Limit bleibt separat.
+  antwortet bei Überschreitung mit HTTP `429`; auch `/otel/v1/traces` nutzt
+  separat `30r/s` mit `burst=60 nodelay`.
+- TASK-11 vereinheitlicht die Trace-Korrelation in der WebUI: Der initiale
+  Seitenaufruf und der DOMContentLoaded-Historienabruf teilen eine `traceId`;
+  Berechnung und anschließender Historienabruf bilden Kind-Spans eines
+  gemeinsamen Interaktions-Traces.
 - Der Backend-Worker begrenzt parallele Ausführungen standardmäßig auf 16 und
   die Zahl angenommener laufender Tasks auf 128. Bei voller Warteschlange
   antwortet das Backend mit HTTP `503` und einem SOAP-`soapenv:Server`-Fault.
@@ -31,6 +35,10 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- TASK-12 ergänzt den standardmäßig deaktivierten OTLP/HTTP-JSON-Debug-Exporter
+  `otlphttp/otel_mcp` und `scripts/toggle-otel-debug.sh` zum Umschalten. Bei
+  laufendem Collector wird die Konfiguration validiert und per `SIGHUP` live
+  neu geladen.
 - Projekt-Fundament mit `.gitignore`, `.editorconfig`, `config/env-template` und
   `pyproject.toml`.
 - Kanonische Python-3.12-Umgebung (`.venv`) mit reproduzierbarem `uv.lock`.

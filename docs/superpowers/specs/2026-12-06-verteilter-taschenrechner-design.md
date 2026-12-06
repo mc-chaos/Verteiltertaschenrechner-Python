@@ -133,7 +133,7 @@ Im `backend` läuft der Berechnungs-Worker über `asyncio.create_task` (mit geha
 - **`POST /api/calculate`:** Body `{"operand_a": "12.5", "operator": "*", "operand_b": "4"}` → `200 OK` mit `calculation_id`, `operand_a`, `operator`, `operand_b`, `result`, `created_at`; `422` bei ungültiger Eingabe oder `/ 0`; `502`/`504` bei Infrastrukturfehler/Timeout.
 - **`GET /api/history`:** → `200 OK` `{"items": [...]}` (max. 10 neueste Einträge aus `db`, sortiert nach `created_at DESC, id DESC`).
 - **`GET /api/health`:** Readiness-Prüfung (`db` + `mq` + Collector-Healthcheck via `core_net`, inkl. `accepted_spans`- und `failed_spans`-Zähler aus `http://otel-collector:8888/metrics` für E2E-Verifikation ohne offenen Collector-Port).
-- **`POST /otel/v1/traces`:** Gehärteter Browser-OTLP-Weiterleitungspfad (`webui` Nginx Exact-Match, `limit_except POST`, `client_max_body_size 256k`, Rate-Limit `10r/s` → `frontend:8000/otel/v1/traces` → `otel-collector:4318/v1/traces`).
+- **`POST /otel/v1/traces`:** Gehärteter Browser-OTLP-Weiterleitungspfad (`webui` Nginx Exact-Match, `limit_except POST`, `client_max_body_size 256k`, eigenes Rate-Limit `30r/s` mit `burst=60 nodelay` → `frontend:8000/otel/v1/traces` → `otel-collector:4318/v1/traces`).
 
 #### Intern `frontend` → `backend` via **SOAP 1.1 (`http://backend:8001/ws/calculator`)**
 - **`GET http://backend:8001/ws/calculator.wsdl`:** Liefert die formale **WSDL-1.1-Spezifikation** (`targetNamespace="urn:verteilter-taschenrechner:soap:v1"`, Service `CalculatorSoapService`, Operation `SubmitCalculation`).

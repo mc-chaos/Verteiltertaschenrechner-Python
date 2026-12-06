@@ -18,10 +18,9 @@ Zusätzlich werden Server-Metriken von PostgreSQL und Redis erfasst.
 
 Der Collector ist ausschließlich im `core_net` erreichbar. Nach außen wird nur
 der gehärtete Pfad `POST /otel/v1/traces` über die WebUI angeboten. Für diesen
-Ingest-Pfad sind Nginx-Tracing und Trace-Kontext-Verarbeitung abgeschaltet; der
-Proxy leitet weder `traceparent` noch `tracestate` weiter. Andere Pfade unter
-`/otel/` liefern unmittelbar `404`, ohne auf die WebUI-Dateiauslieferung
-zurückzufallen oder Nginx-Spans zu erzeugen.
+Ingest-Pfad sind Nginx-Tracing und Trace-Kontext-Verarbeitung abgeschaltet.
+Andere Pfade unter `/otel/` liefern unmittelbar `404`, ohne auf die
+WebUI-Dateiauslieferung zurückzufallen oder Nginx-Spans zu erzeugen.
 
 Auch das Frontend erzeugt beim Ingest keine eigenen Spans: FastAPI schließt
 `/otel/**` von eingehenden Server-Spans aus, und die HTTP-Weiterleitung des
@@ -33,7 +32,10 @@ somit keine zusätzlichen Ingest- oder Weiterleitungs-Spans.
 
 - **Receiver:** OTLP (gRPC und HTTP), PostgreSQL, Redis.
 - **Prozessoren:** `memory_limiter`, `filter/drop_healthz`, `batch`.
-- **Exporter:** OTLP nach `oteltui`.
+- **Standard-Exporter:** OTLP nach `oteltui`.
+- **Optionaler Debug-Exporter:** `otlphttp/otel_mcp` für Traces; standardmäßig
+  deaktiviert. Details zur Umschaltung stehen unter
+  [Debugging mit `otel-mcp`](#debugging-mit-otel-mcp).
 
 Der Trace-Filter verwirft Spans für `/healthz`, sowohl anhand der URL-Attribute
 (`url.path`, `http.target`, `http.route`) als auch anhand des Span-Namens. Damit
@@ -60,6 +62,27 @@ im laufenden Collector-Container. Nur bei erfolgreicher Validierung sendet es
 anschließend `SIGHUP` an den Collector; der Container wird dabei nicht neu
 gestartet.
 
+## Debugging mit `otel-mcp`
+
+Der Collector enthält den optionalen OTLP/HTTP-JSON-Exporter `otlphttp/otel_mcp`
+mit dem Endpoint `http://host.containers.internal:4319`. Er sendet JSON ohne
+Kompression und wiederholt fehlgeschlagene Exporte nicht. Der Exporter ist
+standardmäßig deaktiviert; `oteltui` bleibt der normale Exportpfad.
+
+Mit dem Toggle lässt sich die markierte Zeile in der Traces-Pipeline aktivieren,
+deaktivieren oder der Zustand abfragen:
+
+```bash
+scripts/toggle-otel-debug.sh on
+scripts/toggle-otel-debug.sh status
+scripts/toggle-otel-debug.sh off
+```
+
+Bei laufendem `otel-collector` validiert das Skript die Konfiguration und löst
+eine Live-Neuladung per `SIGHUP` aus. Ein Neustart des Containers ist nicht
+erforderlich. Die Entscheidung und Details zum Toggle sind in
+[`ADR-004`](adr/ADR-004-otel-mcp-debug-exporter.md) festgehalten.
+
 ## Trace-Korrelation
 
 - HTTP-`traceparent` wird über `httpx` automatisch propagiert.
@@ -69,6 +92,15 @@ gestartet.
 - Bei Anwendungsanfragen teilen Browser-Span (`calculator-webui-browser`) und
   Nginx-Span (`calculator-webui-nginx`) denselben Trace. Der separate OTLP-Upload
   erzeugt keinen Nginx-Proxy-Span.
+- Für den initialen Seitenaufruf injiziert Nginx die Trace- und Span-ID in das
+  `otel-traceparent`-Meta-Element der HTML-Seite. Der beim `DOMContentLoaded`
+  ausgelöste Browser-Span für `GET /api/history` übernimmt diese `traceId` und
+  wird damit dem initialen Seitenaufruf zugeordnet. Statische Assets und
+  `/healthz` werden ohne Nginx-Tracing ausgeliefert.
+- Eine Berechnungsinteraktion wird von `ui.calculate` umfasst. Der
+  `POST /api/calculate` und der anschließende `GET /api/history` verwenden
+  dieselbe `traceId` und werden als Kind-Spans über `parentSpanId` unter diesem
+  Interaktions-Span erfasst. Diese Interaktion bildet ihren eigenen Trace.
 
 ## Sichtbare Services in `otel-tui`
 

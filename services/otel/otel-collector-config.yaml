@@ -50,6 +50,18 @@ exporters:
     endpoint: oteltui:4317
     tls:
       insecure: true
+  #Debugging otel-traces: OTLP/HTTP-JSON-Exporter fuer lokalen otel-mcp (Port 4319).
+  # Aktivierung: scripts/toggle-otel-debug.sh on (oder Zeile in pipelines.traces.exporters
+  # einkommentieren + scripts/reload-otel-collector.sh)
+  otlphttp/otel_mcp:
+    endpoint: http://host.containers.internal:4319
+    encoding: json
+    # otel-mcp parst nur unkomprimiertes JSON; der Default waere gzip.
+    compression: none
+    tls:
+      insecure: true
+    retry_on_failure:
+      enabled: false
 
 service:
   extensions:
@@ -73,6 +85,7 @@ service:
         - batch
       exporters:
         - otlp
+        # - otlphttp/otel_mcp  #Debugging otel-traces
     metrics:
       receivers:
         - otlp
