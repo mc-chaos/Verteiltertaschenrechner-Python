@@ -55,6 +55,13 @@ def test_submit_request_roundtrip() -> None:
     assert parsed == command
 
 
+def test_submit_request_builder_accepts_cmd_keyword() -> None:
+    """Der Builder akzeptiert das im Brief festgelegte Schlüsselwort ``cmd``."""
+    command = _make_command()
+    xml_bytes = build_submit_request_xml(cmd=command)
+    assert parse_submit_request_xml(xml_bytes) == command
+
+
 def test_xxe_payload_rejected_safely() -> None:
     """Ein XXE-Payload wird von defusedxml kontrolliert abgewiesen."""
     malicious = (

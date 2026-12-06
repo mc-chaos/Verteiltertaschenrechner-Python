@@ -176,11 +176,11 @@ def generate_calculator_wsdl(service_url: str) -> str:
 """
 
 
-def build_submit_request_xml(command: SubmitCalculationCommand) -> bytes:
+def build_submit_request_xml(cmd: SubmitCalculationCommand) -> bytes:
     """Serialisiert einen Berechnungsauftrag als SOAP-1.1-Request.
 
     Args:
-        command: Zu übertragender, bereits validierter Auftrag.
+        cmd: Zu übertragender, bereits validierter Auftrag.
 
     Returns:
         UTF-8-kodierte XML-Bytes mit SOAP-Envelope und Calc-Body.
@@ -193,13 +193,13 @@ def build_submit_request_xml(command: SubmitCalculationCommand) -> bytes:
     ElementTree.SubElement(
         request,
         _qualified(CALC_NAMESPACE, "calculation_id"),
-    ).text = str(command.calculation_id)
+    ).text = str(cmd.calculation_id)
     ElementTree.SubElement(request, _qualified(CALC_NAMESPACE, "operand_a")).text = str(
-        command.operand_a
+        cmd.operand_a
     )
-    ElementTree.SubElement(request, _qualified(CALC_NAMESPACE, "operator")).text = command.operator
+    ElementTree.SubElement(request, _qualified(CALC_NAMESPACE, "operator")).text = cmd.operator
     ElementTree.SubElement(request, _qualified(CALC_NAMESPACE, "operand_b")).text = str(
-        command.operand_b
+        cmd.operand_b
     )
     return _serialize(envelope)
 
