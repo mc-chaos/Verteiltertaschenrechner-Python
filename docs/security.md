@@ -54,13 +54,17 @@ verwendet eine eigene Zone und gilt zusätzlich zum separaten Limit für
 ## Gehärteter OTLP-Pfad
 
 `POST /otel/v1/traces` ist auf exakte Methode (`POST`) beschränkt, akzeptiert
-maximal 256 KiB und ist mit `10r/s` sowie `burst=20 nodelay` rate-limitiert.
-Nicht-`POST`-Aufrufe und zu große Payloads werden am Gateway abgewiesen, bevor
-sie den Collector erreichen.
+maximal 256 KiB und ist mit `30r/s` sowie `burst=60 nodelay` rate-limitiert.
+Das Rate-Limit verwendet eine eigene Zone. Nicht-`POST`-Aufrufe und zu große
+Payloads werden am Gateway abgewiesen, bevor sie den Collector erreichen.
 Für diesen Ingest-Pfad sind Nginx-Tracing und die Verarbeitung des Trace-Kontexts
-abgeschaltet; `traceparent` und `tracestate` werden vom Proxy nicht
-weitergeleitet. Alle anderen Pfade unter `/otel/` antworten unmittelbar mit
-HTTP `404` und fallen weder auf `location /` zurück noch erzeugen sie Nginx-Spans.
+abgeschaltet. Alle anderen Pfade unter `/otel/` antworten unmittelbar mit HTTP
+`404` und fallen weder auf `location /` zurück noch erzeugen sie Nginx-Spans.
+
+Der zusätzliche `otel-mcp`-Trace-Exporter ist standardmäßig deaktiviert und wird
+nur bei Bedarf mit `scripts/toggle-otel-debug.sh` zugeschaltet. Er sendet Traces
+an den lokalen `otel-mcp`-Dienst; die Aktivierung und Live-Neuladung sind in
+[Observability](observability.md#debugging-mit-otel-mcp) beschrieben.
 
 ## Secret-Scan
 

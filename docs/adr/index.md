@@ -10,6 +10,7 @@ Entscheidungen mit Kontext und Konsequenzen.
 | [ADR-001](ADR-001-stack-redis-streams.md) | Redis Streams statt AMQP/NATS | Akzeptiert | 2026-12-06 |
 | [ADR-002](ADR-002-soap-frontend-backend.md) | SOAP 1.1 zwischen Frontend und Backend | Akzeptiert | 2026-12-06 |
 | [ADR-003](ADR-003-single-port-otel-gateway.md) | Single-Port-Expose mit internem OTel-Gateway | Akzeptiert | 2026-12-06 |
+| [ADR-004](ADR-004-otel-mcp-debug-exporter.md) | Schaltbarer Debug-Exporter für `otel-mcp` | Akzeptiert | 2026-12-06 |
 
 ## Format
 
