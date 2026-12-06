@@ -366,10 +366,12 @@ async def test_all_operators_and_decimal_precision_end_to_end() -> None:
         ("9", "/", "3", "3"),
     ]
     async with _harness() as harness:
+        bodies: list[dict[str, object]] = []
         for operand_a, operator, operand_b, expected in cases:
             response = await _calculate(harness, operand_a, operator, operand_b)
             assert response.status_code == 200, response.text
             body = cast(dict[str, object], response.json())
+            bodies.append(body)
             assert body["operand_a"] == operand_a
             assert body["operator"] == operator
             assert body["operand_b"] == operand_b
@@ -383,6 +385,7 @@ async def test_all_operators_and_decimal_precision_end_to_end() -> None:
     assert history.status_code == 200
     items = cast(dict[str, list[dict[str, object]]], history.json())["items"]
     assert [item["result"] for item in items] == ["3", "0.3", "-2", "50"]
+    assert bodies[-1]["created_at"] == items[0]["created_at"]
     assert len(harness.store.rows) == 4
     assert len(harness.broker.expire_calls) == 4
     assert all(seconds == 60 for _, seconds in harness.broker.expire_calls)

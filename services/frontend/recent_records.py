@@ -11,7 +11,7 @@ from typing import Protocol, runtime_checkable
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 
-from services.shared.decimal_math import format_decimal_fixed
+from services.shared.decimal_math import format_decimal_fixed, format_utc_timestamp
 from services.shared.models import CalculationRecord
 
 _QUERY = """
@@ -60,9 +60,9 @@ def _format_number(value: object) -> str:
 
 
 def _format_timestamp(value: object) -> str:
-    """Formatiert einen ``created_at``-Wert als ISO-8601-String."""
+    """Formatiert einen ``created_at``-Wert bitidentisch zur API-Antwort."""
     if isinstance(value, datetime):
-        return value.isoformat()
+        return format_utc_timestamp(value)
     return str(value)
 
 

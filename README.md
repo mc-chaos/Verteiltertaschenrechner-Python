@@ -70,7 +70,7 @@ WebUI auf Loopback (`${LOOPBACK_BIND}:${WEBUI_PORT}:8080`).
 ├── CHANGELOG.md      # Keep a Changelog
 ├── config/           # env-template (versioniert) + lokale Secrets (ignoriert)
 ├── docs/             # Dokumentations-Index und Themen-Shards
-├── scripts/          # doctor.sh, später Stack-Skripte
+├── scripts/          # doctor.sh, stack-up.sh, stack-down.sh, run-e2e.sh
 ├── tests/            # Unit-, Integrations- und E2E-Tests
 ├── backlog/          # Aufgabenverwaltung
 ├── pyproject.toml    # Projektmetadaten, ruff, pyright, pytest

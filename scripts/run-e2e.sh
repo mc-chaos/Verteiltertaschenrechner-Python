@@ -20,6 +20,7 @@ readonly SCRIPT_DIR GIT_ROOT MAIN_ROOT
 readonly STACK_UP="${GIT_ROOT}/scripts/stack-up.sh"
 readonly STACK_DOWN="${GIT_ROOT}/scripts/stack-down.sh"
 readonly PYTEST="${GIT_ROOT}/.venv/bin/pytest"
+readonly SECRETS_FILE="${GIT_ROOT}/config/local-secrets.conf"
 
 # 100 % projektlokal: Haupt-Checkout/tmp ist kurz genug fuer AF_UNIX-Sockets.
 export TMPDIR="${MAIN_ROOT}/tmp"
@@ -62,6 +63,15 @@ trap cleanup EXIT
 "${STACK_DOWN}" --volumes >/dev/null 2>&1 || true
 
 "${STACK_UP}" --init-local-secrets
+
+# WEBUI_PORT (und weitere Werte) fuer den E2E-Test exportieren; stack-up.sh hat
+# die Datei bei Bedarf gerade erzeugt.
+if [[ -f "${SECRETS_FILE}" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "${SECRETS_FILE}"
+  set +a
+fi
 
 CALC_RUN_E2E=1 TMPDIR="${TMPDIR}" "${PYTEST}" "${GIT_ROOT}/tests/e2e" -v
 

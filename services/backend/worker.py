@@ -6,7 +6,6 @@
 
 import asyncio
 import logging
-from datetime import UTC, datetime
 
 from opentelemetry import context as otel_context
 from opentelemetry.context import Context
@@ -14,7 +13,11 @@ from opentelemetry.trace import Span, Status, StatusCode, Tracer
 
 from services.backend.mq_publisher import ResultStreamPublisherProtocol
 from services.backend.repository import CalculationRepositoryProtocol
-from services.shared.decimal_math import compute_result, format_decimal_fixed
+from services.shared.decimal_math import (
+    compute_result,
+    format_decimal_fixed,
+    format_utc_timestamp,
+)
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 from services.shared.otel import current_traceparent
 
@@ -22,20 +25,6 @@ logger = logging.getLogger(__name__)
 
 _COMPUTE_SPAN_NAME = "calculator.compute"
 _ERROR_DETAIL = "Berechnung fehlgeschlagen"
-
-
-def format_utc_timestamp(value: datetime) -> str:
-    """Formatiert einen Zeitstempel als UTC-ISO-8601-String mit ``Z``-Suffix.
-
-    Args:
-        value: Zeitstempel aus der Datenbank, naiv oder zeitzonenbehaftet.
-
-    Returns:
-        ISO-8601-Darstellung in UTC, z. B. ``2026-12-06T12:00:00Z``.
-    """
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 class CalculationWorker:

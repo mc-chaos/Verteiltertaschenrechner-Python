@@ -4,7 +4,7 @@
 # Frameworks: shellcheck, bats
 #
 # Fuehrt die lokalen Qualitaetsschranken vor jedem Commit aus: shellcheck,
-# taplo, yamllint, Secret-Scan und ruff (nur wenn Python-Dateien betroffen sind).
+# taplo, yamllint, Secret-Scan, ruff, pyright und JSON-Syntaxpruefung.
 set -euo pipefail
 
 GIT_ROOT="$(git rev-parse --show-toplevel)"
@@ -117,6 +117,40 @@ if [ "${py_staged}" -eq 1 ]; then
     if ! "${venv_dir}/bin/ruff" format --check .; then
       error "ruff format --check ist fehlgeschlagen."
     fi
+  fi
+fi
+
+# 6) pyright, sobald Python-Dateien im Repository existieren.
+repo_py_files="$(git ls-files -- '*.py')"
+if [ -n "${repo_py_files}" ]; then
+  pyright_venv=""
+  if [ -x "${GIT_ROOT}/.venv/bin/pyright" ]; then
+    pyright_venv="${GIT_ROOT}/.venv"
+  elif [ -x "${MAIN_ROOT}/.venv/bin/pyright" ]; then
+    pyright_venv="${MAIN_ROOT}/.venv"
+  fi
+
+  if [ -z "${pyright_venv}" ]; then
+    error "pyright fehlt in ${GIT_ROOT}/.venv und ${MAIN_ROOT}/.venv; Typpruefung kann nicht laufen."
+  elif ! "${pyright_venv}/bin/pyright"; then
+    error "pyright ist fehlgeschlagen."
+  fi
+fi
+
+# 7) JSON-Syntaxpruefung fuer alle versionierten JSON-Dateien.
+json_files=()
+while IFS= read -r file; do
+  [ -n "${file}" ] && json_files+=("${file}")
+done < <(git ls-files -- '*.json')
+if [ "${#json_files[@]}" -gt 0 ]; then
+  if command -v python3 >/dev/null 2>&1; then
+    for file in "${json_files[@]}"; do
+      if ! python3 -m json.tool "${file}" >/dev/null; then
+        error "JSON-Syntaxfehler in ${file}."
+      fi
+    done
+  else
+    warn "python3 ist nicht installiert; ueberspringe JSON-Validierung."
   fi
 fi
 

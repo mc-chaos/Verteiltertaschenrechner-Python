@@ -2,8 +2,9 @@
 # Linting: ruff check services/shared/decimal_math.py
 # Testing: pytest tests/unit/
 # Frameworks: ruff, pytest
-"""Decimal-Arithmetik und normierte Festkommaformatierung."""
+"""Decimal-Arithmetik, Festkommaformatierung und UTC-Zeitstempel."""
 
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from services.shared.models import Operator
@@ -64,3 +65,21 @@ def format_decimal_fixed(value: Decimal) -> str:
     if "." in formatted:
         formatted = formatted.rstrip("0").rstrip(".")
     return formatted
+
+
+def format_utc_timestamp(value: datetime) -> str:
+    """Formatiert einen Zeitstempel als UTC-ISO-8601-String mit ``Z``-Suffix.
+
+    Diese Funktion ist die einzige Formatierungsquelle für ``created_at``, damit
+    ``POST /api/calculate`` und ``GET /api/history`` bitidentische Strings
+    liefern.
+
+    Args:
+        value: Zeitstempel aus der Datenbank, naiv oder zeitzonenbehaftet.
+
+    Returns:
+        ISO-8601-Darstellung in UTC, z. B. ``2026-12-06T12:00:00Z``.
+    """
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
