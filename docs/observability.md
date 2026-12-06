@@ -21,12 +21,33 @@ der gehärtete Pfad `POST /otel/v1/traces` über die WebUI angeboten.
 ## Pipeline
 
 - **Receiver:** OTLP (gRPC und HTTP), PostgreSQL, Redis.
-- **Prozessoren:** `memory_limiter`, `batch`.
+- **Prozessoren:** `memory_limiter`, `filter/drop_healthz`, `batch`.
 - **Exporter:** OTLP nach `oteltui`.
+
+Der Trace-Filter verwirft Spans für `/healthz`, sowohl anhand der URL-Attribute
+(`url.path`, `http.target`, `http.route`) als auch anhand des Span-Namens. Damit
+werden auch ASGI-Unterspans wie `GET /healthz http send` herausgefiltert. Der
+Filter ist ausschließlich in der `traces`-Pipeline eingebunden; Metriken und
+Logs durchlaufen ihn nicht.
 
 Die PostgreSQL-Monitoring-Rolle `otel_monitor` hat ausschließlich `pg_monitor`.
 Das Redis-Passwort wird über die Umgebung bereitgestellt und nicht im
 Collector-Konfigurationsfile hinterlegt.
+
+## Collector-Konfiguration neu laden
+
+Das Compose-Setup bindet das Verzeichnis `services/otel` schreibgeschützt in den
+Collector ein. Da das Verzeichnis und nicht die einzelne Konfigurationsdatei
+gemountet wird, bleibt auch ein atomarer Austausch der Host-Datei im laufenden
+Container sichtbar.
+
+Nach einer Änderung kann die Konfiguration mit
+`scripts/reload-otel-collector.sh` live übernommen werden. Das Skript validiert
+die Konfiguration zuerst mit
+`podman exec <collector> /otelcol-contrib validate --config=/etc/otelcol-contrib/otel-collector-config.yaml`
+im laufenden Collector-Container. Nur bei erfolgreicher Validierung sendet es
+anschließend `SIGHUP` an den Collector; der Container wird dabei nicht neu
+gestartet.
 
 ## Trace-Korrelation
 

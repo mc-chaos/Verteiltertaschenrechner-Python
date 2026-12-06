@@ -61,6 +61,12 @@ Der Stack besteht aus sieben Containern. `edge_net` enthaelt ausschliesslich
 `otel-collector` und `oteltui`. Einziger zum Host exponierter Port ist die
 WebUI auf Loopback (`${LOOPBACK_BIND}:${WEBUI_PORT}:8080`).
 
+Der Collector filtert `/healthz`-Traces einschließlich der ASGI-Unterspans
+heraus. Nach Änderungen an seiner Konfiguration lässt sie sich mit
+`scripts/reload-otel-collector.sh` validieren und live neu laden, ohne den
+Container neu zu starten. Einzelheiten stehen in
+[`docs/observability.md`](docs/observability.md#collector-konfiguration-neu-laden).
+
 ## Projektstruktur (Auszug)
 
 ```text
@@ -70,7 +76,7 @@ WebUI auf Loopback (`${LOOPBACK_BIND}:${WEBUI_PORT}:8080`).
 ├── CHANGELOG.md      # Keep a Changelog
 ├── config/           # env-template (versioniert) + lokale Secrets (ignoriert)
 ├── docs/             # Dokumentations-Index und Themen-Shards
-├── scripts/          # doctor.sh, stack-up.sh, stack-down.sh, run-e2e.sh
+├── scripts/          # doctor.sh, stack-up.sh, stack-down.sh, run-e2e.sh, reload-otel-collector.sh
 ├── tests/            # Unit-, Integrations- und E2E-Tests
 ├── backlog/          # Aufgabenverwaltung
 ├── pyproject.toml    # Projektmetadaten, ruff, pyright, pytest
