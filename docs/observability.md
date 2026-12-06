@@ -97,6 +97,14 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
   ausgelöste Browser-Span für `GET /api/history` übernimmt diese `traceId` und
   wird damit dem initialen Seitenaufruf zugeordnet. Statische Assets und
   `/healthz` werden ohne Nginx-Tracing ausgeliefert.
+- Die Cache-Regeln verhindern, dass ein Browser beim Neuladen einen veralteten
+  Wert des `otel-traceparent`-Meta-Elements wiederverwendet. `/` und
+  `/index.html` erhalten `Cache-Control: no-store, no-cache, must-revalidate`;
+  im HTML-Auslieferungs-`location /` deaktivieren `etag off;` und
+  `if_modified_since off;` ETag- und Last-Modified-Validierung. Statische
+  Assets erhalten `Cache-Control: no-cache`. Für `/api/*` und `/otel/*` wird
+  kein `Cache-Control`-Header gesetzt. Die serverweiten Sicherheitsheader
+  bleiben auch in den Locations wirksam.
 - Eine Berechnungsinteraktion wird von `ui.calculate` umfasst. Der
   `POST /api/calculate` und der anschließende `GET /api/history` verwenden
   dieselbe `traceId` und werden als Kind-Spans über `parentSpanId` unter diesem
