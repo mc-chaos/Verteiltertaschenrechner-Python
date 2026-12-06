@@ -11,7 +11,7 @@ damit weder PostgreSQL noch Redis für die schnellen Unit-Tests benötigt werden
 import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import httpx
@@ -20,6 +20,8 @@ from opentelemetry.sdk.trace import TracerProvider
 
 from services.backend.app import create_backend_app
 from services.backend.config import BackendSettings
+from services.backend.mq_publisher import ResultStreamPublisher
+from services.backend.repository import CalculationRepository
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 from services.shared.soap_protocol import (
     SOAP_ACTION_SUBMIT,
@@ -247,6 +249,168 @@ async def test_db_failure_after_202_publishes_error_stream() -> None:
     assert events == ["insert", "publish_error"]
     assert handled == []
     assert not any(task for task in app.state.worker_tasks if not task.done())
+
+
+class StubRedisClient:
+    """Minimaler asynchroner Redis-Ersatz, der ``xadd``/``expire`` protokolliert."""
+
+    def __init__(self) -> None:
+        """Initialisiert leere Aufrufprotokolle."""
+        self.xadd_calls: list[dict[str, Any]] = []
+        self.expire_calls: list[tuple[str, int]] = []
+
+    async def xadd(
+        self,
+        name: str,
+        fields: dict[str, str],
+        *,
+        maxlen: int | None = None,
+        approximate: bool = True,
+    ) -> str:
+        """Protokolliert einen Stream-Schreibvorgang und liefert eine Stream-ID."""
+        self.xadd_calls.append(
+            {
+                "name": name,
+                "fields": dict(fields),
+                "maxlen": maxlen,
+                "approximate": approximate,
+            }
+        )
+        return "1-0"
+
+    async def expire(self, name: str, time: int) -> bool:
+        """Protokolliert das Setzen der Stream-TTL."""
+        self.expire_calls.append((name, time))
+        return True
+
+
+class StubDatabasePool:
+    """Minimaler asyncpg-Pool-Ersatz, der ``fetchval`` protokolliert."""
+
+    def __init__(self, created_at: object) -> None:
+        """Speichert den zurückzugebenden Zeitstempel.
+
+        Args:
+            created_at: Wert, den ``fetchval`` zurückliefert.
+        """
+        self.created_at = created_at
+        self.fetchval_calls: list[tuple[str, tuple[object, ...]]] = []
+
+    async def fetchval(self, query: str, *args: object) -> object:
+        """Protokolliert SQL und Parameter und liefert den konfigurierten Wert."""
+        self.fetchval_calls.append((query, args))
+        return self.created_at
+
+
+async def test_result_stream_publisher_writes_success_and_error_payloads() -> None:
+    """Der echte Publisher schreibt korrekte XADD-Felder und exakt ``MAXLEN 1``."""
+    stub = StubRedisClient()
+    publisher = ResultStreamPublisher(cast(Any, stub))
+    record = CalculationRecord(
+        calculation_id=_CALCULATION_ID,
+        operand_a="12.5",
+        operator="*",
+        operand_b="4",
+        result="50",
+        created_at="2026-12-06T12:00:00Z",
+    )
+    traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+    await publisher.publish_success(record, traceparent)
+    await publisher.publish_error(_CALCULATION_ID, "Berechnung fehlgeschlagen", traceparent)
+
+    assert len(stub.xadd_calls) == 2
+    success_call, error_call = stub.xadd_calls
+    expected_key = f"calc:result:{_CALCULATION_ID}"
+    assert success_call["name"] == expected_key
+    assert success_call["maxlen"] == 1
+    assert success_call["approximate"] is False
+    assert success_call["fields"] == {
+        "status": "ok",
+        "calculation_id": str(_CALCULATION_ID),
+        "operand_a": "12.5",
+        "operator": "*",
+        "operand_b": "4",
+        "result": "50",
+        "created_at": "2026-12-06T12:00:00Z",
+        "traceparent": traceparent,
+    }
+    assert error_call["name"] == expected_key
+    assert error_call["maxlen"] == 1
+    assert error_call["approximate"] is False
+    assert error_call["fields"] == {
+        "status": "error",
+        "error_code": "INTERNAL_ERROR",
+        "detail": "Berechnung fehlgeschlagen",
+        "traceparent": traceparent,
+    }
+    assert stub.expire_calls == [(expected_key, 60), (expected_key, 60)]
+
+
+async def test_repository_inserts_and_returns_database_timestamp() -> None:
+    """Das echte Repository nutzt ``RETURNING created_at`` und reicht Decimal-Parameter durch."""
+    created_at = datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC)
+    stub = StubDatabasePool(created_at)
+    repository = CalculationRepository(cast(Any, stub))
+    command = SubmitCalculationCommand(
+        calculation_id=_CALCULATION_ID,
+        operand_a="12.5",
+        operator="*",
+        operand_b="4",
+    )
+
+    returned = await repository.insert_calculation(command, Decimal("50"))
+
+    assert returned is created_at
+    assert len(stub.fetchval_calls) == 1
+    sql, parameters = stub.fetchval_calls[0]
+    assert "INSERT INTO calculations" in sql
+    assert "RETURNING created_at" in sql
+    assert parameters == (
+        _CALCULATION_ID,
+        Decimal("12.5"),
+        "*",
+        Decimal("4"),
+        Decimal("50"),
+    )
+
+
+async def test_repository_rejects_unexpected_database_timestamp() -> None:
+    """Ein unerwarteter Rückgabetyp aus ``fetchval`` führt zu einem ``RuntimeError``."""
+    repository = CalculationRepository(cast(Any, StubDatabasePool("kein Zeitstempel")))
+    command = SubmitCalculationCommand(
+        calculation_id=_CALCULATION_ID,
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+
+    with pytest.raises(RuntimeError, match="created_at"):
+        await repository.insert_calculation(command, Decimal("3"))
+
+
+async def test_oversized_soap_body_returns_fault() -> None:
+    """Mehr als 64 KiB Request-Body werden mit einem SOAP-Fault abgewiesen."""
+    events: list[str] = []
+    repository = FakeRepository(events)
+    publisher = FakePublisher(events)
+    app = _make_app(repository, publisher)
+    oversized_body = b"<soapenv:Envelope>" + b"A" * (64 * 1024)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post(
+            "/ws/calculator",
+            content=oversized_body,
+            headers={"Content-Type": "text/xml; charset=utf-8"},
+        )
+
+    assert response.status_code == 400
+    assert response.headers["content-type"].startswith("text/xml")
+    assert "Fault" in response.text
+    assert "Größenlimit" in response.text
+    assert repository.calls == []
+    assert publisher.success == []
+    assert publisher.errors == []
 
 
 if __name__ == "__main__":

@@ -46,6 +46,24 @@ _WSDL_MEDIA_TYPE = "text/xml"
 _ACCEPTED_STATUS = 202
 _FAULT_STATUS = 400
 _UNAVAILABLE_STATUS = 503
+_MAX_SOAP_BODY_BYTES = 64 * 1024
+
+
+def _soap_fault_response(detail: str, status_code: int = _FAULT_STATUS) -> Response:
+    """Erzeugt eine standardkonforme SOAP-Fault-Antwort.
+
+    Args:
+        detail: Deutschsprachige Fehlerbeschreibung.
+        status_code: HTTP-Statuscode der Antwort.
+
+    Returns:
+        ``text/xml``-Antwort mit ``soapenv:Client``-Fault.
+    """
+    return Response(
+        content=build_soap_fault_xml("soapenv:Client", detail),
+        status_code=status_code,
+        media_type=_WSDL_MEDIA_TYPE,
+    )
 
 
 def create_backend_app(
@@ -184,14 +202,14 @@ def create_backend_app(
     async def submit_calculation(request: Request) -> Response:
         """Validiert den SOAP-Request und nimmt ihn zur asynchronen Berechnung an."""
         body = await request.body()
+        if len(body) > _MAX_SOAP_BODY_BYTES:
+            return _soap_fault_response(
+                "Der SOAP-Request überschreitet das erlaubte Größenlimit von 64 KiB."
+            )
         try:
             command = parse_submit_request_xml(body)
         except (SoapEnvelopeError, SoapClientFaultError, ValidationError) as exc:
-            return Response(
-                content=build_soap_fault_xml("soapenv:Client", str(exc)),
-                status_code=_FAULT_STATUS,
-                media_type=_WSDL_MEDIA_TYPE,
-            )
+            return _soap_fault_response(str(exc))
 
         active_worker = cast(CalculationWorker | None, app.state.worker)
         if active_worker is None:

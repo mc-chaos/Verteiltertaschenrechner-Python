@@ -128,14 +128,24 @@ class CalculationWorker:
                     )
                     return
 
-                record = CalculationRecord(
-                    calculation_id=cmd.calculation_id,
-                    operand_a=format_decimal_fixed(cmd.operand_a),
-                    operator=cmd.operator,
-                    operand_b=format_decimal_fixed(cmd.operand_b),
-                    result=format_decimal_fixed(result),
-                    created_at=format_utc_timestamp(created_at),
-                )
+                try:
+                    record = CalculationRecord(
+                        calculation_id=cmd.calculation_id,
+                        operand_a=format_decimal_fixed(cmd.operand_a),
+                        operator=cmd.operator,
+                        operand_b=format_decimal_fixed(cmd.operand_b),
+                        result=format_decimal_fixed(result),
+                        created_at=format_utc_timestamp(created_at),
+                    )
+                except Exception as exc:
+                    await self._fail(
+                        span,
+                        exc,
+                        cmd,
+                        "Berechnungsergebnis konnte nicht formatiert werden.",
+                    )
+                    return
+
                 try:
                     await self._publisher.publish_success(record, current_traceparent())
                 except Exception:
