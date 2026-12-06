@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+# Linting: ruff check tests/unit/test_webui_assets.py
+# Testing: pytest tests/unit/test_webui_assets.py
+# Frameworks: ruff, pytest
+"""Statische Vertragstests für die WebUI-Assets und das Nginx-Gateway."""
+
+import re
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+WEBUI_ROOT = PROJECT_ROOT / "services" / "webui"
+REQUIRED_DOM_IDS = {
+    "top-calculator-pane",
+    "bottom-records-pane",
+    "operand-a",
+    "operator",
+    "operand-b",
+    "calculate-btn",
+    "current-result",
+    "error-banner",
+    "records-body",
+    "records-empty",
+}
+
+
+def read_webui_asset(relative_path: str) -> str:
+    """Liest ein versioniertes WebUI-Asset als UTF-8-Text.
+
+    Args:
+        relative_path: Pfad des Assets relativ zum WebUI-Serviceverzeichnis.
+
+    Returns:
+        Vollständiger Textinhalt des Assets.
+    """
+    return (WEBUI_ROOT / relative_path).read_text(encoding="utf-8")
+
+
+def test_html_exposes_all_required_dom_ids() -> None:
+    """Prüft die stabilen Selektoren für Bedienung, Ergebnis und Datensätze."""
+    html = read_webui_asset("static/index.html")
+    dom_ids = set(re.findall(r'\bid="([^"]+)"', html))
+
+    assert dom_ids >= REQUIRED_DOM_IDS
+    assert html.index('id="top-calculator-pane"') < html.index('id="bottom-records-pane"')
+
+
+def test_operator_options_and_vertical_pane_layout_match_contract() -> None:
+    """Prüft die vier Operatoren und die horizontale Trennung auf allen Breiten."""
+    html = read_webui_asset("static/index.html")
+    styles = read_webui_asset("static/styles.css")
+    operator_match = re.search(
+        r'<select\b[^>]*\bid="operator"[^>]*>(.*?)</select>',
+        html,
+        re.DOTALL,
+    )
+
+    assert operator_match is not None
+    assert re.findall(r'<option\b[^>]*\bvalue="([^"]+)"', operator_match.group(1)) == [
+        "+",
+        "-",
+        "*",
+        "/",
+    ]
+
+    workspace_rules = re.findall(r"\.workspace\s*\{([^}]*)\}", styles)
+    assert workspace_rules
+    assert any("flex-direction: column" in rule for rule in workspace_rules)
+    assert all("flex-direction: row" not in rule for rule in workspace_rules)
+    assert re.search(r"#top-calculator-pane\s*\{[^}]*border-bottom:", styles, re.DOTALL)
+
+
+def test_app_guards_zero_divisor_and_renders_calculation_records() -> None:
+    """Prüft Validierung, Ergebnisdarstellung und die begrenzte Datensatzliste."""
+    app = read_webui_asset("static/app.js")
+
+    assert "Null ist als Divisor nicht erlaubt." in app
+    assert "event.preventDefault()" in app
+    assert 'operator.value === "/"' in app
+    assert "Number(normalizeDecimal(operandB.value)) === 0" in app
+    assert 'tracedFetch("/api/calculate"' in app
+    assert 'tracedFetch(\n        "/api/' in app
+    assert "currentResult.textContent = String(data.result)" in app
+    assert "await loadRecentRecords()" in app
+    assert "data.items.slice(0, 10)" in app
+    assert 'row.className = "record-row"' in app
+    assert "item.created_at" in app
+    assert 'document.addEventListener("DOMContentLoaded"' in app
+
+
+def test_browser_tracer_creates_and_propagates_w3c_trace_context() -> None:
+    """Prüft Zufalls-IDs, das W3C-Format und die Header-Weitergabe."""
+    tracer = read_webui_asset("static/otel-browser.js")
+
+    assert "export function createTraceContext()" in tracer
+    assert "export async function tracedFetch(" in tracer
+    assert "crypto.getRandomValues" in tracer
+    assert "randomHex(16)" in tracer
+    assert "randomHex(8)" in tracer
+    assert "00-${traceId}-${spanId}-01" in tracer
+    assert 'headers.set("traceparent", traceparent)' in tracer
+
+
+def test_browser_tracer_exports_nonblocking_standard_otlp_json() -> None:
+    """Prüft den OTLP-Client-Span und die isolierte Telemetrie-Fehlerbehandlung."""
+    tracer = read_webui_asset("static/otel-browser.js")
+
+    for required_token in (
+        "resourceSpans",
+        "scopeSpans",
+        "service.name",
+        "calculator-webui-browser",
+        "traceId",
+        "spanId",
+        "startTimeUnixNano",
+        "endTimeUnixNano",
+        "kind: 3",
+        'fetch("/otel/v1/traces"',
+        'method: "POST"',
+        '"Content-Type": "application/json"',
+        "void exportBrowserSpan(",
+        ".catch(() => undefined)",
+    ):
+        assert required_token in tracer
+
+    assert "BigInt(Date.now()) * 1_000_000n" in tracer
+    assert ".toString()" in tracer
+
+
+def test_nginx_loads_otel_and_defines_read_only_runtime_settings() -> None:
+    """Prüft OTel-Modul, Prozesspfade und Ratenbegrenzung des Gateways."""
+    config = read_webui_asset("nginx.conf")
+
+    for required_directive in (
+        "load_module modules/ngx_http_otel_module.so;",
+        "pid /tmp/nginx.pid;",
+        "client_body_temp_path /tmp/client_body;",
+        "proxy_temp_path /tmp/proxy;",
+        "fastcgi_temp_path /tmp/fastcgi;",
+        "uwsgi_temp_path /tmp/uwsgi;",
+        "scgi_temp_path /tmp/scgi;",
+        "server_tokens off;",
+        "limit_req_zone $binary_remote_addr zone=otel_limit:1m rate=10r/s;",
+        "otel_exporter {",
+        "endpoint frontend:4317;",
+        "otel_service_name calculator-webui-nginx;",
+        "otel_trace on;",
+        "otel_trace_context propagate;",
+    ):
+        assert required_directive in config
+
+
+def test_nginx_hardens_api_and_exact_otlp_proxy_routes() -> None:
+    """Prüft Proxy-Ziele, Methodenschutz, Größenlimit und Trace-Header."""
+    config = read_webui_asset("nginx.conf")
+
+    for required_directive in (
+        "location /api/ {",
+        "proxy_pass http://frontend:8000/api/;",
+        "location = /otel/v1/traces {",
+        "limit_except POST { deny all; }",
+        "client_max_body_size 256k;",
+        "limit_req zone=otel_limit burst=20 nodelay;",
+        "proxy_pass http://frontend:8000/otel/v1/traces;",
+        "proxy_set_header Host $host;",
+        "proxy_set_header traceparent $http_traceparent;",
+        "proxy_set_header tracestate $http_tracestate;",
+    ):
+        assert required_directive in config
+
+
+def test_containerfile_uses_pinned_unprivileged_otel_image() -> None:
+    """Prüft das gepinnte Basis-Image und den vollständigen Asset-Copy-Schritt."""
+    containerfile = read_webui_asset("Containerfile")
+
+    assert "FROM docker.io/nginxinc/nginx-unprivileged:1.27.5-alpine-otel" in containerfile
+    assert "COPY nginx.conf /etc/nginx/nginx.conf" in containerfile
+    assert "COPY static/ /usr/share/nginx/html/" in containerfile
+    assert "USER 101" in containerfile
