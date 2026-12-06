@@ -147,7 +147,7 @@ def test_nginx_loads_otel_and_defines_read_only_runtime_settings() -> None:
         "uwsgi_temp_path /tmp/uwsgi;",
         "scgi_temp_path /tmp/scgi;",
         "server_tokens off;",
-        "limit_req_zone $binary_remote_addr zone=otel_limit:1m rate=10r/s;",
+        "limit_req_zone $binary_remote_addr zone=otel_limit:1m rate=30r/s;",
         "limit_req_zone $binary_remote_addr zone=api_limit:1m rate=30r/s;",
         "otel_exporter {",
         "endpoint frontend:4317;",
@@ -222,7 +222,7 @@ def test_nginx_hardens_api_and_exact_otlp_proxy_routes() -> None:
         "location = /otel/v1/traces {",
         "limit_except POST { deny all; }",
         "client_max_body_size 256k;",
-        "limit_req zone=otel_limit burst=20 nodelay;",
+        "limit_req zone=otel_limit burst=60 nodelay;",
         "proxy_pass http://frontend:8000/otel/v1/traces;",
     ):
         assert required_directive in config
@@ -264,7 +264,7 @@ def test_nginx_disables_spans_for_exact_otlp_ingest_route() -> None:
     for required_directive in (
         "limit_except POST { deny all; }",
         "client_max_body_size 256k;",
-        "limit_req zone=otel_limit burst=20 nodelay;",
+        "limit_req zone=otel_limit burst=60 nodelay;",
         "proxy_set_header Host $host;",
         'proxy_set_header Connection "";',
         "proxy_pass http://frontend:8000/otel/v1/traces;",
