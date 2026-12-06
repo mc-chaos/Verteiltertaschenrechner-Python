@@ -1,0 +1,21 @@
+# Virtual environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+
+# Project-local scratch, worktrees & SDD workspace
+tmp/
+worktrees/
+.slim/
+.superpowers/
+
+# Local secrets (never commit)
+config/local-secrets.conf
+
+# Non-portable local LLM configs
+.claude/
+.opencode/
+.cursor/
