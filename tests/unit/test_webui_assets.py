@@ -80,7 +80,9 @@ def test_app_guards_zero_divisor_and_renders_calculation_records() -> None:
     assert 'tracedFetch("/api/calculate"' in app
     assert 'tracedFetch(\n        "/api/' in app
     assert "currentResult.textContent = String(data.result)" in app
-    assert "await loadRecentRecords()" in app
+    assert "await loadRecentRecords(calcCtx)" in app
+    assert 'withInteractionSpan("ui.calculate"' in app
+    assert "void loadRecentRecords(readInitialPageTraceContext())" in app
     assert "data.items.slice(0, 10)" in app
     assert 'row.className = "record-row"' in app
     assert "item.created_at" in app
@@ -91,13 +93,18 @@ def test_browser_tracer_creates_and_propagates_w3c_trace_context() -> None:
     """Prüft Zufalls-IDs, das W3C-Format und die Header-Weitergabe."""
     tracer = read_webui_asset("static/otel-browser.js")
 
-    assert "export function createTraceContext()" in tracer
+    assert "export function createTraceContext(parentContext = null)" in tracer
+    assert "parentContext?.traceId" in tracer
+    assert "parentContext?.parentSpanId" in tracer
     assert "export async function tracedFetch(" in tracer
+    assert "export function readInitialPageTraceContext(doc = document)" in tracer
+    assert "export async function withInteractionSpan(name, fn, parentContext = null)" in tracer
+    assert "span.parentSpanId = parentSpanId" in tracer
     assert "crypto.getRandomValues" in tracer
     assert "randomHex(16)" in tracer
     assert "randomHex(8)" in tracer
     assert "00-${traceId}-${spanId}-01" in tracer
-    assert 'headers.set("traceparent", traceparent)' in tracer
+    assert 'headers.set("traceparent", context.traceparent)' in tracer
 
 
 def test_browser_tracer_exports_nonblocking_standard_otlp_json() -> None:
@@ -111,9 +118,10 @@ def test_browser_tracer_exports_nonblocking_standard_otlp_json() -> None:
         "calculator-webui-browser",
         "traceId",
         "spanId",
+        "parentSpanId",
         "startTimeUnixNano",
         "endTimeUnixNano",
-        "kind: 3",
+        "kind = 3",
         'fetch("/otel/v1/traces"',
         'method: "POST"',
         '"Content-Type": "application/json"',
@@ -150,23 +158,72 @@ def test_nginx_loads_otel_and_defines_read_only_runtime_settings() -> None:
         assert required_directive in config
 
 
+def test_html_exposes_otel_traceparent_meta_placeholder() -> None:
+    """Prüft den leeren Meta-Platzhalter, den Nginx pro Request befüllt."""
+    html = read_webui_asset("static/index.html")
+    head = html.split("</head>", 1)[0]
+
+    assert '<meta name="otel-traceparent" content="">' in head
+
+
+def test_nginx_injects_initial_traceparent_and_skips_static_assets() -> None:
+    """Prüft Initial-Contact-Handoff, Sub-Filter und ungetracte Statik."""
+    config = read_webui_asset("nginx.conf")
+
+    assert 'sub_filter \'<meta name="otel-traceparent" content="">\'' in config
+    assert (
+        '\'<meta name="otel-traceparent" content="00-$otel_trace_id-$otel_span_id-01">\'' in config
+    )
+    assert "sub_filter_once on;" in config
+
+    static_block = extract_location_block(
+        config,
+        r"location ~* \.(?:css|js|mjs|ico|svg|png|woff2?)$ {",
+    )
+    assert "otel_trace off;" in static_block
+    assert "otel_trace_context ignore;" in static_block
+    assert "try_files $uri =404;" in static_block
+    assert "add_header" not in static_block
+
+    root_block = extract_location_block(config, "location / {")
+    assert "sub_filter" in root_block
+    assert "add_header" not in root_block
+
+
+def test_nginx_disables_tracing_for_healthz() -> None:
+    """Prüft, dass der Liveness-Endpunkt weder Span noch Kontext erzeugt."""
+    config = read_webui_asset("nginx.conf")
+    block = extract_location_block(config, "location = /healthz {")
+
+    assert "otel_trace off;" in block
+    assert "otel_trace_context ignore;" in block
+
+
 def test_nginx_hardens_api_and_exact_otlp_proxy_routes() -> None:
     """Prüft Proxy-Ziele, Methodenschutz, Größenlimit und Trace-Header."""
     config = read_webui_asset("nginx.conf")
+    api_block = extract_location_block(config, "location /api/ {")
 
     for required_directive in (
-        "location /api/ {",
         "limit_req zone=api_limit burst=60 nodelay;",
         "limit_req_status 429;",
         "proxy_pass http://frontend:8000/api/;",
+        "proxy_set_header Host $host;",
+        'proxy_set_header Connection "";',
+    ):
+        assert required_directive in api_block
+
+    # `otel_trace_context propagate` übernimmt Extraktion und Injektion; manuelle
+    # Header würden doppelte `traceparent`-Werte erzeugen.
+    assert "proxy_set_header traceparent" not in api_block
+    assert "proxy_set_header tracestate" not in api_block
+
+    for required_directive in (
         "location = /otel/v1/traces {",
         "limit_except POST { deny all; }",
         "client_max_body_size 256k;",
         "limit_req zone=otel_limit burst=20 nodelay;",
         "proxy_pass http://frontend:8000/otel/v1/traces;",
-        "proxy_set_header Host $host;",
-        "proxy_set_header traceparent $http_traceparent;",
-        "proxy_set_header tracestate $http_tracestate;",
     ):
         assert required_directive in config
 

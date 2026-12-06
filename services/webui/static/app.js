@@ -1,4 +1,8 @@
-import { tracedFetch } from "/otel-browser.js";
+import {
+  readInitialPageTraceContext,
+  tracedFetch,
+  withInteractionSpan,
+} from "/otel-browser.js";
 
 const ZERO_DIVISOR_MESSAGE = "Null ist als Divisor nicht erlaubt.";
 const DECIMAL_PATTERN = /^[+-]?(?:\d+(?:\.\d{1,10})?|\.\d{1,10})$/;
@@ -126,7 +130,7 @@ function renderRecord(item, index) {
   return row;
 }
 
-async function loadRecentRecords() {
+async function loadRecentRecords(parentContext = null) {
   recordsBody.setAttribute("aria-busy", "true");
   if (recordsBody.childElementCount === 0) {
     recordsEmpty.textContent = "Berechnungen werden geladen …";
@@ -138,6 +142,7 @@ async function loadRecentRecords() {
         "/api/history",
         { method: "GET" },
         "records.load",
+        parentContext,
     );
     let data = null;
     try {
@@ -190,34 +195,36 @@ calculatorForm.addEventListener("submit", async (event) => {
   setLoading(true);
 
   try {
-    const response = await tracedFetch("/api/calculate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        operand_a: normalizedA,
-        operator: operator.value,
-        operand_b: normalizedB,
-      }),
-    }, "calculator.calculate");
+    await withInteractionSpan("ui.calculate", async (calcCtx) => {
+      const response = await tracedFetch("/api/calculate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operand_a: normalizedA,
+          operator: operator.value,
+          operand_b: normalizedB,
+        }),
+      }, "calculator.calculate", calcCtx);
 
-    let data = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
 
-    if (!response.ok) {
-      showError(apiErrorMessage(data, "Die Berechnung konnte nicht ausgeführt werden."));
-      return;
-    }
-    if (!data || data.result === undefined || data.result === null) {
-      showError("Die Berechnung hat kein gültiges Ergebnis geliefert.");
-      return;
-    }
+      if (!response.ok) {
+        showError(apiErrorMessage(data, "Die Berechnung konnte nicht ausgeführt werden."));
+        return;
+      }
+      if (!data || data.result === undefined || data.result === null) {
+        showError("Die Berechnung hat kein gültiges Ergebnis geliefert.");
+        return;
+      }
 
-    currentResult.textContent = String(data.result);
-    await loadRecentRecords();
+      currentResult.textContent = String(data.result);
+      await loadRecentRecords(calcCtx);
+    });
   } catch {
     showError("Der Rechendienst ist momentan nicht erreichbar.");
   } finally {
@@ -234,5 +241,5 @@ operator.addEventListener("change", updateZeroDivisionGuard);
 
 document.addEventListener("DOMContentLoaded", () => {
   updateZeroDivisionGuard();
-  void loadRecentRecords();
+  void loadRecentRecords(readInitialPageTraceContext());
 });
