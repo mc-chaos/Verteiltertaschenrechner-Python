@@ -11,6 +11,7 @@
 | Shell-Tests | `bats` | `tests/unit/*.bats` |
 | TOML | `taplo` | `taplo check pyproject.toml` |
 | YAML | `yamllint` | `.yamllint` |
+| JSON | `python3 -m json.tool` | pre-commit Hook |
 | Umgebung | `scripts/doctor.sh` | Exit `0` bei gesunder Basis |
 
 Alle Caches liegen projektlokal unter `tmp/` (`TMPDIR`, `UV_CACHE_DIR`,
@@ -30,9 +31,12 @@ Alle Caches liegen projektlokal unter `tmp/` (`TMPDIR`, `UV_CACHE_DIR`,
 
 - **pre-push:** blockiert Pushes auf `refs/heads/main`.
 - **commit-msg:** validiert Conventional Commits.
-- **pre-commit:** `shellcheck`, `taplo check pyproject.toml`, `yamllint`
-  (ohne `backlog/`), Secret-Scan der gestagten Dateien und – sobald
-  Python-Dateien betroffen sind – `ruff check` plus `ruff format --check`.
+- **pre-commit:** `shellcheck` für alle Shell-Skripte und Hooks,
+  `taplo check pyproject.toml uv.toml`, `yamllint` (ohne `backlog/`),
+  Secret-Scan der gestagten Dateien, `ruff check` plus `ruff format --check`
+  (sobald Python-Dateien gestagt sind), `pyright` (sobald Python-Dateien im
+  Repository existieren) und `python3 -m json.tool` für alle versionierten
+  `*.json`-Dateien.
 
 Installation:
 

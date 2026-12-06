@@ -3,9 +3,10 @@ id: TASK-4
 title: >-
   Frontend-Service — REST-API, Async-SOAP-Client, Redis-XREAD, DB-Verlauf &
   OTel-Gateway
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06 16:02'
+updated_date: '2026-12-06 17:47'
 labels: []
 dependencies: []
 ordinal: 4000

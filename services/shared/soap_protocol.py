@@ -313,7 +313,14 @@ def parse_submit_response_or_fault(status_code: int, xml_bytes: bytes) -> UUID:
     if fault is not None:
         fault_code = _fault_child_text(fault, "faultcode") or "soapenv:Client"
         fault_string = _fault_child_text(fault, "faultstring") or "Unbekannter SOAP-Fault."
+        fault_kind = fault_code.rsplit(":", 1)[-1].strip().lower()
+        if fault_kind == "server" or status_code >= 500:
+            raise SoapEnvelopeError(f"SOAP Server-Fehler ({fault_code}): {fault_string}")
+        if fault_kind == "client":
+            raise SoapClientFaultError(fault_string)
         raise SoapClientFaultError(f"{fault_code}: {fault_string}")
+    if status_code >= 500:
+        raise SoapEnvelopeError(f"SOAP-Aufruf fehlgeschlagen (HTTP {status_code}).")
     if status_code >= 400:
         raise SoapClientFaultError(f"SOAP-Aufruf fehlgeschlagen (HTTP {status_code}).")
 

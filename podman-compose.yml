@@ -1,0 +1,197 @@
+---
+# Vollstaendiger 7-Container-Stack des verteilten Taschenrechners.
+# Einziger Host-Port ist die WebUI auf Loopback; alle anderen Dienste sind
+# ausschliesslich intern ueber edge_net bzw. core_net erreichbar.
+networks:
+  edge_net:
+    driver: bridge
+  core_net:
+    driver: bridge
+
+volumes:
+  calc_pgdata:
+
+services:
+  webui:
+    build:
+      context: ./services/webui
+      dockerfile: Containerfile
+    ports:
+      - "${LOOPBACK_BIND:-127.0.0.1}:${WEBUI_PORT:-8080}:8080"
+    networks:
+      - edge_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: services/frontend/Containerfile
+    env_file:
+      - config/local-secrets.conf
+    environment:
+      OTEL_SERVICE_NAME: calculator-frontend
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+      BACKEND_SOAP_URL: "http://backend:8001/ws/calculator"
+    networks:
+      - edge_net
+      - core_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      db:
+        condition: service_healthy
+      mq:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: services/backend/Containerfile
+    env_file:
+      - config/local-secrets.conf
+    environment:
+      OTEL_SERVICE_NAME: calculator-backend
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+    networks:
+      - core_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      db:
+        condition: service_healthy
+      mq:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+    restart: unless-stopped
+
+  db:
+    image: docker.io/library/postgres:16.6-alpine
+    env_file:
+      - config/local-secrets.conf
+    volumes:
+      - calc_pgdata:/var/lib/postgresql/data
+      - ./services/db/01-init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro,Z
+    networks:
+      - core_net
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  mq:
+    image: docker.io/library/redis:7.4.1-alpine
+    env_file:
+      - config/local-secrets.conf
+    command:
+      - sh
+      - -c
+      - 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no'
+    networks:
+      - core_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG'
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  otel-collector:
+    image: docker.io/otel/opentelemetry-collector-contrib:0.114.0
+    command:
+      - --config=/etc/otelcol-contrib/config.yaml
+    env_file:
+      - config/local-secrets.conf
+    volumes:
+      - ./services/otel/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro,Z
+    networks:
+      - core_net
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+      mq:
+        condition: service_healthy
+      oteltui:
+        condition: service_started
+    restart: unless-stopped
+
+  oteltui:
+    image: docker.io/ymtdzzz/otel-tui:v0.7.6
+    container_name: calc-oteltui
+    tty: true
+    stdin_open: true
+    networks:
+      - core_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

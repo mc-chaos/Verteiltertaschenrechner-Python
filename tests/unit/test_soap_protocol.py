@@ -158,10 +158,24 @@ def test_fault_xml_escapes_special_characters() -> None:
     assert message == "Wert < 0 & ungültig"
 
 
-def test_http_error_without_fault_raises_client_fault() -> None:
-    """Ein HTTP-Fehlerstatus ohne Fault-Body wird ebenfalls als Client-Fault behandelt."""
+def test_http_4xx_without_fault_raises_client_fault() -> None:
+    """Ein HTTP-4xx-Status ohne Fault-Body ist ein Client-Fault."""
     xml_bytes = build_submit_response_xml(_CALCULATION_ID)
-    with pytest.raises(SoapClientFaultError, match="HTTP 500"):
+    with pytest.raises(SoapClientFaultError, match="HTTP 400"):
+        parse_submit_response_or_fault(400, xml_bytes)
+
+
+def test_server_fault_raises_envelope_error() -> None:
+    """Ein ``soapenv:Server``-Fault wird als Envelope-Fehler fuer HTTP 502 gemeldet."""
+    xml_bytes = build_soap_fault_xml("soapenv:Server", "Backend ausgefallen")
+    with pytest.raises(SoapEnvelopeError, match="Server-Fehler"):
+        parse_submit_response_or_fault(500, xml_bytes)
+
+
+def test_http_500_without_fault_raises_envelope_error() -> None:
+    """Ein HTTP-500-Status ohne Fault-Body wird als Envelope-Fehler fuer HTTP 502 gemeldet."""
+    xml_bytes = build_submit_response_xml(_CALCULATION_ID)
+    with pytest.raises(SoapEnvelopeError, match="HTTP 500"):
         parse_submit_response_or_fault(500, xml_bytes)
 
 

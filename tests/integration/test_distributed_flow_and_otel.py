@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+# Linting: ruff check tests/integration/test_distributed_flow_and_otel.py
+# Testing: pytest tests/integration/test_distributed_flow_and_otel.py
+# Frameworks: ruff, pytest, opentelemetry
+"""Integrations-Tests für den verteilten Rechenfluss und die OTel-Korrelation.
+
+Der Test koppelt die echte ``create_frontend_app`` über einen ASGI-``httpx``-
+Transport mit der echten ``create_backend_app``. Dadurch laufen die echte
+SOAP-1.1-Serialisierung, der WSDL-Endpunkt, der asynchrone Worker, die
+In-Memory-Persistenz und der In-Memory-Redis-Stream zusammen. Ein echter
+``TracerProvider`` mit ``SimpleSpanProcessor`` und ``InMemorySpanExporter``
+macht die durchgehende ``trace_id`` und den Span-Link sichtbar.
+"""
+
+import asyncio
+from collections.abc import Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any, cast
+from uuid import UUID
+
+import httpx
+import pytest
+from defusedxml import ElementTree as DefusedElementTree
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.httpx import AsyncOpenTelemetryTransport
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanContext, SpanKind
+
+from services.backend.app import create_backend_app
+from services.backend.config import BackendSettings
+from services.backend.mq_publisher import ResultStreamPublisher
+from services.backend.worker import CalculationWorker
+from services.frontend.app import create_frontend_app
+from services.frontend.config import FrontendSettings
+from services.frontend.mq_reader import ResultStreamReader
+from services.frontend.otel_gateway import CollectorStatus
+from services.frontend.recent_records import RecentCalculationsReader
+from services.frontend.soap_client import BackendSoapClient
+from services.shared.models import SubmitCalculationCommand
+from services.shared.soap_protocol import CALC_NAMESPACE
+
+MAX_OTEL_BYTES = 262_144
+WSDL_NAMESPACE = "http://schemas.xmlsoap.org/wsdl/"
+BACKEND_BASE_URL = "http://backend:8001"
+SOAP_ENDPOINT = f"{BACKEND_BASE_URL}/ws/calculator"
+
+
+class InMemoryCalculations:
+    """Gemeinsame In-Memory-Datenbank für Backend-Repository und Historien-Reader."""
+
+    def __init__(self) -> None:
+        """Initialisiert die leere Tabelle mit einer monotonen UTC-Uhr."""
+        self.rows: list[dict[str, object]] = []
+        self._clock = datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC)
+
+    def insert(self, command: SubmitCalculationCommand, result: Decimal) -> datetime:
+        """Persistiert einen Datensatz und liefert den erzeugten Zeitstempel.
+
+        Args:
+            command: Validierter Berechnungsauftrag.
+            result: Exakt berechnetes Ergebnis.
+
+        Returns:
+            Der monoton steigende UTC-Zeitstempel des neuen Datensatzes.
+        """
+        self._clock += timedelta(seconds=1)
+        row: dict[str, object] = {
+            "id": len(self.rows) + 1,
+            "calculation_id": command.calculation_id,
+            "operand_a": command.operand_a,
+            "operator": command.operator,
+            "operand_b": command.operand_b,
+            "result": result,
+            "created_at": self._clock,
+        }
+        self.rows.append(row)
+        return self._clock
+
+    async def fetch(
+        self,
+        query: str,
+        *args: object,
+    ) -> Sequence[Mapping[str, object]]:
+        """Liefert die zehn neuesten Zeilen absteigend nach Zeitstempel und ID."""
+        del query, args
+        ordered = sorted(
+            self.rows,
+            key=lambda row: (cast(datetime, row["created_at"]), cast(int, row["id"])),
+            reverse=True,
+        )
+        return ordered[:10]
+
+    async def fetchval(self, query: str, *args: object) -> object:
+        """Beantwortet den Readiness-Ping mit ``SELECT 1`` → ``1``."""
+        del query, args
+        return 1
+
+
+class InMemoryRepository:
+    """Repository-Ersatz mit optional erzwungenem Datenbankfehler."""
+
+    def __init__(self, store: InMemoryCalculations, *, fail: bool = False) -> None:
+        """Speichert Zielspeicher und Fehlermodus.
+
+        Args:
+            store: Gemeinsame In-Memory-Tabelle.
+            fail: Ob ``insert_calculation`` einen Fehler auslösen soll.
+        """
+        self._store = store
+        self._fail = fail
+
+    async def insert_calculation(
+        self,
+        cmd: SubmitCalculationCommand,
+        result: Decimal,
+    ) -> datetime:
+        """Persistiert den Datensatz oder löst den konfigurierten DB-Fehler aus."""
+        if self._fail:
+            raise RuntimeError("Datenbank nicht erreichbar")
+        return self._store.insert(cmd, result)
+
+
+class InMemoryStreamBroker:
+    """Minimaler Redis-Streams-Ersatz mit blockierendem ``XREAD``-Verhalten."""
+
+    def __init__(self) -> None:
+        """Initialisiert leere Streams und Ereignisse je Stream-Key."""
+        self.entries: dict[str, tuple[str, dict[str, str]]] = {}
+        self.events: dict[str, Any] = {}
+        self.expire_calls: list[tuple[str, int]] = []
+
+    async def xadd(
+        self,
+        name: str,
+        fields: dict[str, str],
+        *,
+        maxlen: int | None = None,
+        approximate: bool = True,
+    ) -> str:
+        """Schreibt genau einen Stream-Eintrag und weckt blockierende Leser."""
+        del maxlen, approximate
+        self.entries[name] = ("1-0", {str(key): str(value) for key, value in fields.items()})
+        self.events.setdefault(name, asyncio.Event()).set()
+        return "1-0"
+
+    async def expire(self, name: str, time: int) -> bool:
+        """Protokolliert die TTL eines Stream-Keys."""
+        self.expire_calls.append((name, time))
+        return True
+
+    async def xread(
+        self,
+        streams: dict[str, str],
+        *,
+        count: int | None = None,
+        block: int | None = None,
+    ) -> list[tuple[str, list[tuple[str, dict[str, str]]]]] | None:
+        """Liest den angeforderten Key und blockiert bis zum Eintrag oder Timeout."""
+        del count
+        key = next(iter(streams))
+        entry = self.entries.get(key)
+        if entry is None:
+            event = self.events.setdefault(key, asyncio.Event())
+            timeout = None if block is None else block / 1000
+            try:
+                await asyncio.wait_for(event.wait(), timeout)
+            except TimeoutError:
+                return None
+            entry = self.entries.get(key)
+        if entry is None:
+            return None
+        return [(key, [entry])]
+
+    async def ping(self) -> bool:
+        """Meldet den Broker als erreichbar."""
+        return True
+
+
+class FakeOtelGateway:
+    """OTel-Gateway-Ersatz, der Collector-Status und Weiterleitungen aufzeichnet."""
+
+    def __init__(self) -> None:
+        """Initialisiert einen gesunden Collector-Status."""
+        self.forward_calls: list[tuple[bytes, str]] = []
+        self.status = CollectorStatus(healthy=True, accepted_spans=42, failed_spans=0)
+
+    async def forward_traces(self, body: bytes, content_type: str) -> int:
+        """Zeichnet den OTLP-Payload auf und bestätigt ihn mit ``202``."""
+        self.forward_calls.append((body, content_type))
+        return 202
+
+    async def check_collector_status(self) -> CollectorStatus:
+        """Liefert den vorbereiteten Collector-Status."""
+        return self.status
+
+
+@dataclass
+class Harness:
+    """Gebündelte Testumgebung für einen isolierten Integrationslauf."""
+
+    frontend: httpx.AsyncClient
+    backend: httpx.AsyncClient
+    provider: TracerProvider
+    exporter: InMemorySpanExporter
+    store: InMemoryCalculations
+    broker: InMemoryStreamBroker
+    otel: FakeOtelGateway
+    backend_app: Any
+    _frontend_app: Any
+    _soap_http: httpx.AsyncClient
+
+    async def drain(self) -> None:
+        """Wartet alle Hintergrund-Tasks des Backend-Workers ab."""
+        worker = cast(CalculationWorker, self.backend_app.state.worker)
+        await worker.drain()
+
+    async def aclose(self) -> None:
+        """Schließt Clients, entfernt Instrumentierung und fährt den Provider herunter."""
+        await self.frontend.aclose()
+        await self.backend.aclose()
+        await self._soap_http.aclose()
+        FastAPIInstrumentor.uninstrument_app(self._frontend_app)
+        FastAPIInstrumentor.uninstrument_app(self.backend_app)
+        self.provider.shutdown()
+
+
+class HarnessContext(AbstractAsyncContextManager[Harness]):
+    """Async-Kontextmanager-Fabrik für :class:`Harness`."""
+
+    def __init__(self, *, fail_repository: bool = False) -> None:
+        """Speichert den gewünschten Repository-Fehlermodus."""
+        self._fail_repository = fail_repository
+        self._harness: Harness | None = None
+
+    async def __aenter__(self) -> Harness:
+        """Baut Backend, Frontend, gemeinsame Fakes und echte Tracer auf."""
+        provider = TracerProvider()
+        exporter = InMemorySpanExporter()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+
+        store = InMemoryCalculations()
+        broker = InMemoryStreamBroker()
+        repository = InMemoryRepository(store, fail=self._fail_repository)
+        publisher = ResultStreamPublisher(cast(Any, broker))
+        backend_app = create_backend_app(
+            settings=BackendSettings(),
+            repository=repository,
+            publisher=publisher,
+            tracer_provider=provider,
+        )
+        soap_transport = AsyncOpenTelemetryTransport(
+            httpx.ASGITransport(app=backend_app),
+            tracer_provider=provider,
+        )
+        soap_http = httpx.AsyncClient(
+            transport=soap_transport,
+            base_url=BACKEND_BASE_URL,
+        )
+        soap_client = BackendSoapClient(soap_http, SOAP_ENDPOINT)
+        mq_reader = ResultStreamReader(
+            cast(Any, broker),
+            tracer=provider.get_tracer("calculator.frontend.mq"),
+        )
+        recent_reader = RecentCalculationsReader(cast(Any, store))
+        otel = FakeOtelGateway()
+        settings = FrontendSettings(
+            enable_grpc_relay=False,
+            enable_trace_export=False,
+            enable_instrumentation=False,
+            mq_timeout_ms=3000,
+        )
+        frontend_app = create_frontend_app(
+            settings=settings,
+            soap_client=soap_client,
+            mq_reader=mq_reader,
+            recent_reader=recent_reader,
+            otel_gateway=otel,
+            tracer_provider=provider,
+        )
+        FastAPIInstrumentor.instrument_app(frontend_app, tracer_provider=provider)
+
+        frontend = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=frontend_app),
+            base_url="http://webui",
+        )
+        backend = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=backend_app),
+            base_url=BACKEND_BASE_URL,
+        )
+        self._harness = Harness(
+            frontend=frontend,
+            backend=backend,
+            provider=provider,
+            exporter=exporter,
+            store=store,
+            broker=broker,
+            otel=otel,
+            backend_app=backend_app,
+            _frontend_app=frontend_app,
+            _soap_http=soap_http,
+        )
+        return self._harness
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        """Schließt die Testumgebung."""
+        del exc_info
+        if self._harness is not None:
+            await self._harness.aclose()
+
+
+def _harness(*, fail_repository: bool = False) -> HarnessContext:
+    """Erzeugt einen frischen, isolierten Integrations-Harness."""
+    return HarnessContext(fail_repository=fail_repository)
+
+
+async def _calculate(
+    harness: Harness,
+    operand_a: str,
+    operator: str,
+    operand_b: str,
+) -> httpx.Response:
+    """Sendet eine Berechnung über die echte Frontend-REST-API."""
+    return await harness.frontend.post(
+        "/api/calculate",
+        json={"operand_a": operand_a, "operator": operator, "operand_b": operand_b},
+    )
+
+
+async def test_wsdl_endpoint_delivers_valid_wsdl_1_1() -> None:
+    """``GET /ws/calculator.wsdl`` liefert eine gültige WSDL-1.1-Beschreibung."""
+    async with _harness() as harness:
+        response = await harness.backend.get("/ws/calculator.wsdl")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/xml")
+
+    root = DefusedElementTree.fromstring(response.content)
+    assert root.tag == f"{{{WSDL_NAMESPACE}}}definitions"
+    assert root.attrib["targetNamespace"] == CALC_NAMESPACE
+
+    service = root.find(f"{{{WSDL_NAMESPACE}}}service")
+    assert service is not None
+    assert service.attrib["name"] == "CalculatorSoapService"
+
+    operations = root.findall(f".//{{{WSDL_NAMESPACE}}}operation")
+    assert any(operation.attrib.get("name") == "SubmitCalculation" for operation in operations)
+
+    binding = root.find(f"{{{WSDL_NAMESPACE}}}binding")
+    assert binding is not None
+    soap_binding = binding.find("{http://schemas.xmlsoap.org/wsdl/soap/}binding")
+    assert soap_binding is not None
+    assert soap_binding.attrib["style"] == "document"
+
+
+async def test_all_operators_and_decimal_precision_end_to_end() -> None:
+    """Alle vier Operatoren laufen über SOAP, Worker, DB und Redis bis zur API."""
+    cases = [
+        ("12.5", "*", "4", "50"),
+        ("7", "-", "9", "-2"),
+        ("0.1", "+", "0.2", "0.3"),
+        ("9", "/", "3", "3"),
+    ]
+    async with _harness() as harness:
+        bodies: list[dict[str, object]] = []
+        for operand_a, operator, operand_b, expected in cases:
+            response = await _calculate(harness, operand_a, operator, operand_b)
+            assert response.status_code == 200, response.text
+            body = cast(dict[str, object], response.json())
+            bodies.append(body)
+            assert body["operand_a"] == operand_a
+            assert body["operator"] == operator
+            assert body["operand_b"] == operand_b
+            assert body["result"] == expected
+            assert isinstance(body["created_at"], str)
+            assert str(body["created_at"]).endswith("Z")
+
+        await harness.drain()
+        history = await harness.frontend.get("/api/history")
+
+    assert history.status_code == 200
+    items = cast(dict[str, list[dict[str, object]]], history.json())["items"]
+    assert [item["result"] for item in items] == ["3", "0.3", "-2", "50"]
+    assert bodies[-1]["created_at"] == items[0]["created_at"]
+    assert len(harness.store.rows) == 4
+    assert len(harness.broker.expire_calls) == 4
+    assert all(seconds == 60 for _, seconds in harness.broker.expire_calls)
+    assert {key for key, _ in harness.broker.expire_calls} == {
+        f"calc:result:{row['calculation_id']}" for row in harness.store.rows
+    }
+
+
+async def test_division_by_zero_is_rejected_and_never_persisted() -> None:
+    """``/ 0`` und ``/ -0.0`` liefern ``422`` und erzeugen keinen Datensatz."""
+    async with _harness() as harness:
+        zero_response = await _calculate(harness, "5", "/", "0")
+        negative_zero_response = await _calculate(harness, "5", "/", "-0.0")
+        history = await harness.frontend.get("/api/history")
+
+    assert zero_response.status_code == 422
+    assert negative_zero_response.status_code == 422
+    assert harness.store.rows == []
+    items = cast(dict[str, list[dict[str, object]]], history.json())["items"]
+    assert items == []
+
+
+async def test_database_failure_after_202_yields_error_stream_and_502() -> None:
+    """Ein DB-Fehler nach ``202`` erzeugt einen Fehlerstream und HTTP ``502``."""
+    async with _harness(fail_repository=True) as harness:
+        response = await _calculate(harness, "7", "+", "8")
+        await harness.drain()
+
+    assert response.status_code == 502
+    error_entries = [
+        entry for entry in harness.broker.entries.values() if entry[1].get("status") == "error"
+    ]
+    assert len(error_entries) == 1
+    assert error_entries[0][1]["detail"] == "Berechnung fehlgeschlagen"
+    assert harness.store.rows == []
+
+
+async def test_history_returns_latest_ten_in_descending_order() -> None:
+    """Nach zwölf Berechnungen liefert die Historie exakt die neuesten zehn."""
+    cases = [(str(index), "+", "1") for index in range(1, 13)]
+    async with _harness() as harness:
+        calculation_ids: list[str] = []
+        for operand_a, operator, operand_b in cases:
+            response = await _calculate(harness, operand_a, operator, operand_b)
+            assert response.status_code == 200, response.text
+            body = cast(dict[str, object], response.json())
+            calculation_ids.append(str(body["calculation_id"]))
+
+        history = await harness.frontend.get("/api/history")
+
+    assert history.status_code == 200
+    items = cast(dict[str, list[dict[str, object]]], history.json())["items"]
+    assert len(items) == 10
+    assert [str(item["calculation_id"]) for item in items] == list(reversed(calculation_ids[-10:]))
+    timestamps = [datetime.fromisoformat(str(item["created_at"])) for item in items]
+    assert timestamps == sorted(timestamps, reverse=True)
+
+
+async def test_otel_gateway_rejects_oversized_payload_and_wrong_method() -> None:
+    """Mehr als 256 KiB liefern ``413``; andere Methoden liefern ``405``."""
+    async with _harness() as harness:
+        oversized = await harness.frontend.post(
+            "/otel/v1/traces",
+            content=b"x" * (MAX_OTEL_BYTES + 1),
+            headers={"content-type": "application/x-protobuf"},
+        )
+        wrong_method = await harness.frontend.get("/otel/v1/traces")
+
+    assert oversized.status_code == 413
+    assert wrong_method.status_code == 405
+    assert harness.otel.forward_calls == []
+
+
+def _span_url(span: ReadableSpan) -> str:
+    """Liest die HTTP-URL aus den Attributen eines Spans."""
+    attributes = span.attributes or {}
+    for key in ("http.url", "url.full"):
+        value = attributes.get(key)
+        if isinstance(value, str):
+            return value
+    return ""
+
+
+def _context(span: ReadableSpan) -> SpanContext:
+    """Liefert den nicht-optionalen ``SpanContext`` eines beendeten Spans."""
+    assert span.context is not None
+    return span.context
+
+
+async def test_trace_id_and_span_link_are_continuous_across_services() -> None:
+    """Frontend, SOAP, Backend, Compute und MQ-Consume teilen eine ``trace_id``."""
+    async with _harness() as harness:
+        response = await _calculate(harness, "6", "*", "7")
+        assert response.status_code == 200, response.text
+        await harness.drain()
+        spans = list(harness.exporter.get_finished_spans() or ())
+
+    frontend_server = next(
+        span
+        for span in spans
+        if span.name == "POST /api/calculate" and span.kind is SpanKind.SERVER
+    )
+    soap_client = next(
+        span
+        for span in spans
+        if span.kind is SpanKind.CLIENT and _span_url(span).endswith("/ws/calculator")
+    )
+    backend_server = next(
+        span
+        for span in spans
+        if span.name == "POST /ws/calculator"
+        and _span_url(span).endswith("/ws/calculator")
+        and span.kind is not SpanKind.CLIENT
+    )
+    compute = next(span for span in spans if span.name == "calculator.compute")
+    consume = next(span for span in spans if span.name == "frontend.result.consume")
+
+    trace_ids = {
+        _context(frontend_server).trace_id,
+        _context(soap_client).trace_id,
+        _context(backend_server).trace_id,
+        _context(compute).trace_id,
+        _context(consume).trace_id,
+    }
+    assert len(trace_ids) == 1
+    trace_id = trace_ids.pop()
+
+    consume_links = consume.links or ()
+    assert consume_links
+    assert any(link.context.trace_id == trace_id for link in consume_links)
+
+    assert soap_client.parent is not None
+    assert soap_client.parent.span_id == _context(frontend_server).span_id
+    assert backend_server.parent is not None
+    assert backend_server.parent.span_id == _context(soap_client).span_id
+    assert compute.parent is not None
+    assert compute.parent.span_id == _context(backend_server).span_id
+
+
+async def test_records_uuid_shape_is_preserved_between_api_and_history() -> None:
+    """Die ``calculation_id`` bleibt zwischen API-Antwort und Historie identisch."""
+    async with _harness() as harness:
+        response = await _calculate(harness, "2", "+", "3")
+        body = cast(dict[str, object], response.json())
+        history = await harness.frontend.get("/api/history")
+
+    calculation_id = UUID(str(body["calculation_id"]))
+    items = cast(dict[str, list[dict[str, object]]], history.json())["items"]
+    assert len(items) == 1
+    assert UUID(str(items[0]["calculation_id"])) == calculation_id
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))

@@ -4,12 +4,17 @@
 # Frameworks: ruff, pytest
 """Unit-Tests für die Decimal-Arithmetik und die Eingabevalidierung."""
 
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
 
-from services.shared.decimal_math import compute_result, format_decimal_fixed
+from services.shared.decimal_math import (
+    compute_result,
+    format_decimal_fixed,
+    format_utc_timestamp,
+)
 from services.shared.models import (
     CalculateApiRequest,
     CalculationRecord,
@@ -32,6 +37,17 @@ def test_negative_zero_divisor_rejected_and_zero_result_unsigned() -> None:
     ok = CalculateApiRequest(operand_a="0", operator="/", operand_b="5")
     assert format_decimal_fixed(compute_result(ok.operand_a, ok.operator, ok.operand_b)) == "0"
     assert format_decimal_fixed(compute_result(Decimal("0"), "*", Decimal("-5"))) == "0"
+
+
+def test_format_utc_timestamp_normalizes_to_z_suffix() -> None:
+    """Die gemeinsame Zeitstempel-Helferfunktion liefert immer das ``Z``-Suffix."""
+    aware = datetime(2026, 12, 6, 14, 0, 0, tzinfo=timezone(timedelta(hours=2)))
+    naive = datetime(2026, 12, 6, 12, 0, 0)
+    utc_aware = datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC)
+
+    assert format_utc_timestamp(aware) == "2026-12-06T12:00:00Z"
+    assert format_utc_timestamp(naive) == "2026-12-06T12:00:00Z"
+    assert format_utc_timestamp(utc_aware) == "2026-12-06T12:00:00Z"
 
 
 def test_more_than_10_decimal_places_rejected() -> None:

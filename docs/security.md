@@ -28,7 +28,10 @@ Alle Anwendungscontainer laufen nach dem Prinzip der geringsten Rechte:
 - dedizierte Non-Root-User (z. B. `uid 10001`),
 - gepinnte Image-Tags, keine `:latest`-Tags,
 - SELinux-` :Z`-Label auf exklusiven Bind-Mounts,
-- Healthchecks für jeden Dienst.
+- Healthchecks für `db`, `mq`, `frontend` und `backend`; die distroless
+  Container `otel-collector`/`oteltui` sowie `webui` werden über
+  Readiness-/HTTP-Gates (Collector-Health-Endpunkt, Nginx-`/healthz`,
+  `depends_on`-Bedingungen) geprüft.
 
 `webui` nutzt ein unprivilegiertes Nginx-Image (`1.27.5-alpine-otel`) mit
 `server_tokens off`.

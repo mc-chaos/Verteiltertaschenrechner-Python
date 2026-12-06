@@ -407,6 +407,20 @@ async def test_calculate_maps_soap_transport_error_to_502() -> None:
     assert response.status_code == 502
 
 
+async def test_calculate_maps_soap_envelope_error_to_502() -> None:
+    """Ein SOAP-Server-/Envelope-Fehler wird auf HTTP 502 abgebildet."""
+    soap = FakeSoapClient(error=SoapEnvelopeError("SOAP Server-Fehler (soapenv:Server)"))
+    app = _make_app(soap=soap)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 502
+
+
 async def test_calculate_maps_backend_computation_error_to_502() -> None:
     """Ein ``status=error``-Payload aus dem Stream wird auf HTTP 502 abgebildet."""
     mq = FakeMqReader(error=BackendComputationError("Berechnung fehlgeschlagen"))
@@ -493,7 +507,7 @@ async def test_recent_reader_orders_limits_and_formats_database_rows() -> None:
     assert [record.calculation_id for record in records] == [first_id, second_id]
     assert records[0].operand_a == "2.5"
     assert records[0].result == "5.5"
-    assert records[0].created_at == "2026-01-02T00:00:00+00:00"
+    assert records[0].created_at == "2026-01-02T00:00:00Z"
 
 
 # ---------------------------------------------------------------------------
@@ -713,6 +727,28 @@ async def test_soap_client_maps_fault_response_to_client_fault() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapClientFaultError):
+            await client.submit_calculation(command)
+
+
+async def test_soap_client_maps_server_fault_to_envelope_error() -> None:
+    """Ein ``soapenv:Server``-Fault wird als ``SoapEnvelopeError`` (502) gemeldet."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            500,
+            content=build_soap_fault_xml("soapenv:Server", "Backend ausgefallen."),
+            headers={"content-type": "text/xml"},
+        )
+
+    command = SubmitCalculationCommand(
+        calculation_id=uuid4(),
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        with pytest.raises(SoapEnvelopeError, match="Server-Fehler"):
             await client.submit_calculation(command)
 
 
