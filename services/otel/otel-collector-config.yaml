@@ -28,6 +28,15 @@ processors:
     check_interval: 1s
     limit_mib: 128
     spike_limit_mib: 32
+  filter/drop_healthz:
+    error_mode: ignore
+    traces:
+      span:
+        - 'attributes["url.path"] == "/healthz"'
+        - 'attributes["http.target"] == "/healthz"'
+        - 'attributes["http.route"] == "/healthz"'
+        - 'IsMatch(name, ".* /healthz$")'
+        - 'IsMatch(name, ".* /healthz http send$")'
   batch:
     timeout: 5s
     send_batch_size: 512
@@ -60,6 +69,7 @@ service:
         - otlp
       processors:
         - memory_limiter
+        - filter/drop_healthz
         - batch
       exporters:
         - otlp

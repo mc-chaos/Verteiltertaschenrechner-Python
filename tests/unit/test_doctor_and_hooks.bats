@@ -54,3 +54,29 @@ setup() {
   cache_path="$(realpath -m "$output")"
   [[ "$cache_path" == "${MAIN_ROOT}"/* ]]
 }
+
+@test "otel-collector Config definiert filter/drop_healthz" {
+  config="$(pwd)/services/otel/otel-collector-config.yaml"
+  run grep -Eq '^  filter/drop_healthz:' "${config}"
+  [ "$status" -eq 0 ]
+}
+
+@test "otel-collector traces-Pipeline bindet filter/drop_healthz ein" {
+  config="$(pwd)/services/otel/otel-collector-config.yaml"
+  run awk '
+    /^    traces:$/ { in_traces = 1; next }
+    in_traces && /^    [^ ]/ { in_traces = 0 }
+    in_traces && /^      processors:$/ { in_proc = 1; next }
+    in_proc && /^      [a-zA-Z_]/ { in_proc = 0 }
+    in_proc && /^        - filter\/drop_healthz$/ { found = 1 }
+    END { exit(found ? 0 : 1) }
+  ' "${config}"
+  [ "$status" -eq 0 ]
+}
+
+@test "reload-otel-collector.sh --help zeigt Verwendung" {
+  [ -x scripts/reload-otel-collector.sh ]
+  run scripts/reload-otel-collector.sh --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Validiert services/otel"* ]]
+}
