@@ -9,6 +9,10 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Changed
 
+- Der OTLP-Ingest-Pfad erzeugt beim Hochladen von Browser-Spans keine
+  Selbst-Tracing-Spans: FastAPI schließt `/otel/**` von Server-Spans aus,
+  die Collector-Weiterleitung unterdrückt `httpx`-Client-Spans und Nginx-Tracing
+  ist für den Pfad abgeschaltet.
 - Nginx instrumentiert den OTLP-Ingest-Pfad nicht mehr und leitet dort
   `traceparent`/`tracestate` nicht weiter. Andere Pfade unter `/otel/` liefern
   unmittelbar HTTP `404`, ohne auf `location /` zurückzufallen oder Nginx-Spans

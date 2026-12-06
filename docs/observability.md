@@ -23,6 +23,12 @@ Proxy leitet weder `traceparent` noch `tracestate` weiter. Andere Pfade unter
 `/otel/` liefern unmittelbar `404`, ohne auf die WebUI-Dateiauslieferung
 zurückzufallen oder Nginx-Spans zu erzeugen.
 
+Auch das Frontend erzeugt beim Ingest keine eigenen Spans: FastAPI schließt
+`/otel/**` von eingehenden Server-Spans aus, und die HTTP-Weiterleitung des
+OTLP-Payloads an den Collector läuft mit unterdrückter `httpx`-Instrumentierung.
+Zusammen mit `otel_trace off;` in Nginx erzeugt das Hochladen eines Browser-Spans
+somit keine zusätzlichen Ingest- oder Weiterleitungs-Spans.
+
 ## Pipeline
 
 - **Receiver:** OTLP (gRPC und HTTP), PostgreSQL, Redis.
