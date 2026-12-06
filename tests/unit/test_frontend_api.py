@@ -5,10 +5,13 @@
 """Unit-Tests für den Frontend-Service: REST-API, SOAP-Client, MQ und OTel.
 
 Die Tests injizieren ausschließlich Fakes bzw. ``httpx.MockTransport`` in
-``create_frontend_app``. Dadurch laufen sie vollständig ohne Netzwerkzugriff,
-Datenbank, Redis oder OTel-Collector.
+``create_frontend_app``. Dadurch laufen sie ohne externen Netzwerkzugriff,
+Datenbank, Redis oder OTel-Collector. Der Test des HTTPX-Instrumentors nutzt
+einen lokalen Loopback-Sink, weil ``MockTransport`` die Instrumentierung umgeht.
 """
 
+import asyncio
+import socket
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -20,7 +23,16 @@ import httpx
 import pytest
 import redis.asyncio as redis_asyncio
 from fastapi import FastAPI
+from opentelemetry.instrumentation.asyncpg import (  # pyright: ignore[reportMissingTypeStubs]
+    AsyncPGInstrumentor,
+)
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.instrumentation.redis import RedisInstrumentor
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind
 
 from services.frontend.app import (
     FrontendServices,
@@ -1049,3 +1061,132 @@ def test_fake_pool_matches_database_protocol() -> None:
     """Der Test-Fake erfüllt das strukturelle ``DatabasePool``-Protokoll."""
     pool: DatabasePool = FakePool([])
     assert pool is not None
+
+
+# ---------------------------------------------------------------------------
+# Selbsttracing von /otel/**
+# ---------------------------------------------------------------------------
+
+
+def _tracing_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
+    """Erzeugt einen Provider, der alle Spans sofort im Speicher sammelt."""
+    provider = TracerProvider()
+    exporter = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    return provider, exporter
+
+
+def _server_span_names(exporter: InMemorySpanExporter) -> list[str]:
+    """Liefert die Namen aller beendeten SERVER-Spans."""
+    return [span.name for span in exporter.get_finished_spans() if span.kind == SpanKind.SERVER]
+
+
+def _client_spans(exporter: InMemorySpanExporter) -> list[str]:
+    """Liefert die Namen aller beendeten CLIENT-Spans."""
+    return [span.name for span in exporter.get_finished_spans() if span.kind == SpanKind.CLIENT]
+
+
+async def _start_loopback_otlp_sink() -> tuple[asyncio.AbstractServer, str]:
+    """Startet einen OTLP-Sink auf dem Loopback-Interface und liefert seine URL.
+
+    ``HTTPXClientInstrumentor`` umhüllt ausschließlich die echte
+    ``AsyncHTTPTransport``-Klasse. Ein ``MockTransport`` würde den Instrumentor
+    daher umgehen; der Loopback-Server stellt einen echten HTTP-Transport ohne
+    Zugriff auf das externe Netz bereit.
+    """
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        header_blob = await reader.readuntil(b"\r\n\r\n")
+        content_length = 0
+        for line in header_blob.split(b"\r\n"):
+            if line.lower().startswith(b"content-length:"):
+                content_length = int(line.split(b":", 1)[1])
+        if content_length:
+            await reader.readexactly(content_length)
+        writer.write(b"HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, host="localhost", port=0, family=socket.AF_INET)
+    sockets = server.sockets
+    assert sockets
+    address = sockets[0].getsockname()
+    return server, f"http://localhost:{int(address[1])}/v1/traces"
+
+
+async def test_otel_routes_are_not_traced_while_api_routes_are() -> None:
+    """``/otel/**`` erzeugt keine ASGI-Spans; die REST-API bleibt instrumentiert."""
+    provider, exporter = _tracing_provider()
+    app = create_frontend_app(
+        settings=FrontendSettings(
+            enable_grpc_relay=False,
+            enable_trace_export=False,
+            enable_instrumentation=True,
+        ),
+        tracer_provider=provider,
+    )
+    try:
+        async with _client(app) as client:
+            traces_response = await client.post(
+                "/otel/v1/traces",
+                content=b'{"resourceSpans":[]}',
+                headers={"content-type": "application/json"},
+            )
+            unknown_response = await client.get("/otel/unknown")
+            history_response = await client.get("/api/history")
+            calculate_response = await client.post(
+                "/api/calculate",
+                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+            )
+        server_span_names = _server_span_names(exporter)
+    finally:
+        FastAPIInstrumentor.uninstrument_app(app)
+        HTTPXClientInstrumentor().uninstrument()
+        AsyncPGInstrumentor().uninstrument()  # pyright: ignore[reportUnknownMemberType]
+        RedisInstrumentor().uninstrument()  # pyright: ignore[reportUnknownMemberType]
+        provider.shutdown()
+
+    # Ohne injizierte Randdienste antworten die Endpunkte mit 503; der 404-Pfad
+    # bleibt ein 404. Entscheidend ist ausschließlich die Span-Erzeugung.
+    assert traces_response.status_code == 503
+    assert unknown_response.status_code == 404
+    assert history_response.status_code == 503
+    assert calculate_response.status_code == 503
+    assert sorted(server_span_names) == ["GET /api/history", "POST /api/calculate"]
+
+
+async def test_forward_traces_suppresses_httpx_client_spans() -> None:
+    """Die OTLP-Weiterleitung erzeugt trotz aktivem HTTPX-Instrumentor keinen Span."""
+    provider, exporter = _tracing_provider()
+    server: asyncio.AbstractServer | None = None
+    HTTPXClientInstrumentor().instrument(tracer_provider=provider)
+    try:
+        server, traces_url = await _start_loopback_otlp_sink()
+        probe_url = f"{traces_url.rsplit('/v1/traces', 1)[0]}/probe"
+        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as probe:
+            await probe.get(probe_url)
+        probe_spans = _client_spans(exporter)
+        exporter.clear()
+
+        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as http_client:
+            gateway = OtelGateway(
+                http_client,
+                traces_url=traces_url,
+                health_url="http://otel-collector:13133/",
+                metrics_url="http://otel-collector:8888/metrics",
+            )
+            status = await gateway.forward_traces(
+                b'{"resourceSpans":[]}',
+                "application/json",
+            )
+        forwarding_spans = _client_spans(exporter)
+    finally:
+        HTTPXClientInstrumentor().uninstrument()
+        if server is not None:
+            server.close()
+            await server.wait_closed()
+        provider.shutdown()
+
+    assert probe_spans == ["GET"]
+    assert status == 202
+    assert forwarding_spans == []
