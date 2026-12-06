@@ -4,8 +4,9 @@ title: Frontend OTel-Selbsttracing fuer /otel/** unterdruecken
 status: Done
 assignee: []
 created_date: '2026-12-06 20:02'
-updated_date: '2026-12-06 20:02'
+updated_date: '2026-12-06 21:50'
 labels: []
+milestone: m-0
 dependencies: []
 ordinal: 10000
 ---

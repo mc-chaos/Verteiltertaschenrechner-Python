@@ -7,6 +7,8 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-06 — Milestone 1
+
 ### Changed
 
 - TASK-15 reduziert Observability- und Datenpfad-Overhead: Browser-Spans einer

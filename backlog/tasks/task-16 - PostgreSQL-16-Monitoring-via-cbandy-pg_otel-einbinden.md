@@ -4,8 +4,9 @@ title: PostgreSQL 16 Monitoring via cbandy/pg_otel einbinden
 status: Done
 assignee: []
 created_date: '2026-12-06 21:41'
-updated_date: '2026-12-06 21:41'
+updated_date: '2026-12-06 21:50'
 labels: []
+milestone: m-0
 dependencies: []
 ordinal: 16000
 ---
