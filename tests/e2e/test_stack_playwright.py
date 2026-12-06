@@ -13,6 +13,7 @@ Artefakte liegen ausschließlich unter ``<main-repo-root>/tmp/ce2e`` bzw.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -21,9 +22,10 @@ from typing import Any, cast
 from urllib.request import urlopen
 
 import pytest
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Page, Request, sync_playwright
 
 GIT_ROOT = Path(__file__).resolve().parents[2]
+TRACEPARENT_PATTERN = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-01")
 
 
 def _resolve_main_root() -> Path:
@@ -139,6 +141,36 @@ def _record_rows(page: Page) -> list[str]:
     return [row.inner_text() for row in page.locator("#records-body li.record-row").all()]
 
 
+def _trace_id_from_traceparent(traceparent: str) -> str | None:
+    """Extrahiert die 32-stellige Trace-ID aus einem W3C-``traceparent``."""
+    match = TRACEPARENT_PATTERN.fullmatch(traceparent)
+    return match.group(1) if match is not None else None
+
+
+def _install_request_recorder(page: Page) -> list[dict[str, str]]:
+    """Zeichnet ``/api/``-Requests inklusive ``traceparent`` in Sende-Reihenfolge auf."""
+    records: list[dict[str, str]] = []
+
+    def record(request: Request) -> None:
+        path = request.url.split("?", 1)[0]
+        marker = "/api/"
+        if marker not in path:
+            return
+        api_path = marker + path.rsplit(marker, 1)[-1]
+        if api_path not in ("/api/history", "/api/calculate"):
+            return
+        records.append(
+            {
+                "method": request.method,
+                "path": api_path,
+                "traceparent": request.headers.get("traceparent", ""),
+            }
+        )
+
+    page.on("request", record)
+    return records
+
+
 @pytest.mark.e2e
 def test_full_stack_ui_geometry_calculations_and_observability() -> None:
     """Prüft Health, Geometrie, Berechnungen, Nullschutz und Telemetrie im Browser."""
@@ -158,7 +190,18 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
         )
         try:
             page = context.pages[0] if context.pages else context.new_page()
+            requests = _install_request_recorder(page)
             page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+
+            meta_content = page.locator('meta[name="otel-traceparent"]').get_attribute("content")
+            assert meta_content is not None
+            meta_match = TRACEPARENT_PATTERN.fullmatch(meta_content)
+            assert meta_match is not None, f"Ungültiges Nginx-traceparent: {meta_content!r}"
+            initial_trace_id = meta_match.group(1)
+
+            initial_history = [item for item in requests if item["path"] == "/api/history"]
+            assert initial_history, "Initialer /api/history-Request wurde nicht beobachtet"
+            assert _trace_id_from_traceparent(initial_history[0]["traceparent"]) == initial_trace_id
 
             top_box = page.locator("#top-calculator-pane").bounding_box()
             bottom_box = page.locator("#bottom-records-pane").bounding_box()
@@ -167,7 +210,21 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
             assert bottom_box["y"] >= top_box["y"] + top_box["height"] - 1
 
             for operand_a, operator, operand_b, result in CALCULATIONS:
+                start_index = len(requests)
                 _submit(page, operand_a, operator, operand_b, result)
+                interaction = requests[start_index:]
+                calculation_requests = [
+                    item for item in interaction if item["path"] == "/api/calculate"
+                ]
+                history_requests = [item for item in interaction if item["path"] == "/api/history"]
+                assert len(calculation_requests) == 1
+                assert len(history_requests) == 1
+                calculation_trace_id = _trace_id_from_traceparent(
+                    calculation_requests[0]["traceparent"]
+                )
+                history_trace_id = _trace_id_from_traceparent(history_requests[0]["traceparent"])
+                assert calculation_trace_id is not None
+                assert calculation_trace_id == history_trace_id
 
             page.wait_for_function(
                 "() => document.querySelectorAll('#records-body li.record-row').length === 10",
