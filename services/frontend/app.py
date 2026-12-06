@@ -11,6 +11,8 @@ sowie den OTLP/gRPC-Relay. Tests injizieren Fakes und laufen ohne I/O.
 """
 
 import asyncio
+import logging
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -28,6 +30,9 @@ from opentelemetry.instrumentation.asyncpg import (  # pyright: ignore[reportMis
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
+from opentelemetry.metrics import Counter, Histogram
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
 
 from services.frontend.config import FrontendSettings
@@ -61,11 +66,81 @@ from services.shared.models import (
     CalculationRecord,
     SubmitCalculationCommand,
 )
-from services.shared.otel import AsyncTcpRelay, configure_otel
+from services.shared.otel import (
+    AsyncTcpRelay,
+    OtelStdlibLoggingHandler,
+    configure_otel,
+    configure_otel_logs,
+    configure_otel_metrics,
+)
 from services.shared.soap_protocol import SoapClientFaultError, SoapEnvelopeError
 
 _ALLOWED_OTLP_CONTENT_TYPES = {"application/json", "application/x-protobuf"}
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
+_FRONTEND_LOGGER_NAME = "calculator.frontend"
+_METER_NAME = "calculator.frontend"
+_OtlpSignal = Literal["traces", "metrics", "logs"]
+
+
+def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
+    """Hängt den OTel-Bridge-Handler höchstens einmal an den Frontend-Logger.
+
+    Args:
+        logger_provider: Ziel-Provider für die korrelierten LogRecords.
+
+    Returns:
+        Der konfigurierte ``calculator.frontend``-Logger.
+    """
+    logger = logging.getLogger(_FRONTEND_LOGGER_NAME)
+    existing = next(
+        (handler for handler in logger.handlers if isinstance(handler, OtelStdlibLoggingHandler)),
+        None,
+    )
+    if existing is None:
+        logger.addHandler(OtelStdlibLoggingHandler(logger_provider))
+    else:
+        existing.set_logger_provider(logger_provider)
+    logger.setLevel(logging.INFO)
+    return logger
+
+
+async def _forward_otlp(
+    gateway: OtelGatewayProtocol,
+    signal: _OtlpSignal,
+    request: Request,
+    limit: int,
+) -> Response:
+    """Validiert und leitet einen OTLP-Payload an den Collector weiter.
+
+    Args:
+        gateway: Gebundenes OTel-Gateway.
+        signal: OTLP-Signal des eingehenden Requests.
+        request: Eingehender Starlette-Request.
+        limit: Maximal erlaubte Body-Größe in Bytes.
+
+    Returns:
+        Antwort mit dem Upstream-Status.
+
+    Raises:
+        HTTPException: Bei inkompatiblem Content-Type (``415``) oder zu großem
+            Body (``413``); ``502``, wenn der Collector nicht erreichbar ist.
+    """
+    content_type = request.headers.get("content-type", "")
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type not in _ALLOWED_OTLP_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail="Nur application/json oder application/x-protobuf werden unterstützt.",
+        )
+    body = await _read_limited_body(request, limit)
+    try:
+        upstream_status = await gateway.forward_signal(signal, body, content_type)
+    except OtelGatewayUnavailableError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Der OTel-Collector ist nicht erreichbar: {exc}",
+        ) from exc
+    return Response(status_code=upstream_status)
 
 
 @dataclass(slots=True)
@@ -199,6 +274,8 @@ async def _start_runtime(
             traces_url=settings.otel_traces_url,
             health_url=settings.otel_health_url,
             metrics_url=settings.otel_metrics_url,
+            metrics_export_url=settings.otel_metrics_export_url,
+            logs_export_url=settings.otel_logs_export_url,
         )
         closers.append(otel_http.aclose)
 
@@ -221,6 +298,8 @@ def create_frontend_app(
     recent_reader: RecentCalculationsReaderProtocol | None = None,
     otel_gateway: OtelGatewayProtocol | None = None,
     tracer_provider: TracerProvider | None = None,
+    meter_provider: MeterProvider | None = None,
+    logger_provider: LoggerProvider | None = None,
 ) -> FastAPI:
     """Erzeugt die FastAPI-Anwendung des Frontend-Service.
 
@@ -231,6 +310,8 @@ def create_frontend_app(
         recent_reader: Optionaler Historien-Reader (Test-Injektion).
         otel_gateway: Optionales OTel-Gateway (Test-Injektion).
         tracer_provider: Optionaler TracerProvider; sonst wird einer erzeugt.
+        meter_provider: Optionaler MeterProvider; sonst wird einer erzeugt.
+        logger_provider: Optionaler LoggerProvider; sonst wird einer erzeugt.
 
     Returns:
         Konfigurierte FastAPI-Anwendung.
@@ -247,6 +328,28 @@ def create_frontend_app(
             else None,
             enable_export=effective_settings.enable_trace_export,
         )
+    )
+    owns_meter_provider = meter_provider is None
+    resolved_meter_provider = meter_provider or configure_otel_metrics(
+        service_name=effective_settings.service_name,
+        otlp_grpc_endpoint=effective_settings.otlp_grpc_endpoint,
+        enable_export=effective_settings.enable_trace_export,
+    )
+    owns_logger_provider = logger_provider is None
+    resolved_logger_provider = logger_provider or configure_otel_logs(
+        service_name=effective_settings.service_name,
+        otlp_grpc_endpoint=effective_settings.otlp_grpc_endpoint,
+        enable_export=effective_settings.enable_trace_export,
+    )
+    logger = _ensure_otel_log_handler(resolved_logger_provider)
+    meter = resolved_meter_provider.get_meter(_METER_NAME)
+    requests_counter: Counter = meter.create_counter(
+        "calculator.frontend.requests",
+        unit="1",
+    )
+    mq_wait_histogram: Histogram = meter.create_histogram(
+        "calculator.frontend.mq_wait.duration",
+        unit="ms",
     )
 
     services = FrontendServices(
@@ -273,6 +376,10 @@ def create_frontend_app(
                 await closer()
             if owns_provider:
                 provider.shutdown()
+            if owns_logger_provider:
+                resolved_logger_provider.shutdown()
+            if owns_meter_provider:
+                resolved_meter_provider.shutdown()
 
     app = FastAPI(title="Verteilter Taschenrechner Frontend", lifespan=lifespan)
 
@@ -280,6 +387,7 @@ def create_frontend_app(
         FastAPIInstrumentor.instrument_app(
             app,
             tracer_provider=provider,
+            meter_provider=resolved_meter_provider,
             excluded_urls="/otel/.*,/healthz",
             exclude_spans=_EXCLUDE_SPANS,
         )
@@ -304,40 +412,92 @@ def create_frontend_app(
             operator=payload.operator,
             operand_b=payload.operand_b,
         )
+        logger.info(
+            "Berechnungsanfrage empfangen: operator=%s calculation_id=%s",
+            payload.operator,
+            calculation_id,
+        )
+        outcome = "error"
         try:
-            await soap.submit_calculation(command)
-        except SoapClientFaultError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Das Backend hat die Berechnung abgelehnt: {exc}",
-            ) from exc
-        except (SoapTransportError, SoapEnvelopeError) as exc:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Der SOAP-Aufruf an das Backend ist fehlgeschlagen: {exc}",
-            ) from exc
+            try:
+                await soap.submit_calculation(command)
+            except SoapClientFaultError as exc:
+                outcome = "rejected"
+                logger.warning(
+                    "Backend hat die Berechnung abgelehnt: calculation_id=%s detail=%s",
+                    calculation_id,
+                    exc,
+                )
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Das Backend hat die Berechnung abgelehnt: {exc}",
+                ) from exc
+            except (SoapTransportError, SoapEnvelopeError) as exc:
+                logger.error(
+                    "SOAP-Aufruf an das Backend fehlgeschlagen: calculation_id=%s detail=%s",
+                    calculation_id,
+                    exc,
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Der SOAP-Aufruf an das Backend ist fehlgeschlagen: {exc}",
+                ) from exc
 
-        try:
-            return await mq.await_result(
+            mq_started = time.perf_counter()
+            try:
+                record = await mq.await_result(
+                    calculation_id,
+                    timeout_ms=effective_settings.mq_timeout_ms,
+                )
+            except BackendComputationError as exc:
+                logger.error(
+                    "Backend-Berechnung fehlgeschlagen: calculation_id=%s detail=%s",
+                    calculation_id,
+                    exc,
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Die Backend-Berechnung ist fehlgeschlagen: {exc}",
+                ) from exc
+            except ResultTimeoutError as exc:
+                outcome = "timeout"
+                logger.warning(
+                    "Zeitüberschreitung beim Warten auf das Ergebnis: calculation_id=%s",
+                    calculation_id,
+                )
+                raise HTTPException(
+                    status_code=504,
+                    detail="Beim Warten auf das Berechnungsergebnis ist eine "
+                    "Zeitüberschreitung aufgetreten.",
+                ) from exc
+            except ResultStreamUnavailableError as exc:
+                logger.error(
+                    "Redis-Stream nicht erreichbar: calculation_id=%s detail=%s",
+                    calculation_id,
+                    exc,
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Der Redis-Stream ist nicht erreichbar: {exc}",
+                ) from exc
+            finally:
+                mq_wait_histogram.record(
+                    (time.perf_counter() - mq_started) * 1000,
+                    {"operator": payload.operator},
+                )
+
+            outcome = "ok"
+            logger.info(
+                "Berechnungsergebnis empfangen: calculation_id=%s result=%s",
                 calculation_id,
-                timeout_ms=effective_settings.mq_timeout_ms,
+                record.result,
             )
-        except BackendComputationError as exc:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Die Backend-Berechnung ist fehlgeschlagen: {exc}",
-            ) from exc
-        except ResultTimeoutError as exc:
-            raise HTTPException(
-                status_code=504,
-                detail="Beim Warten auf das Berechnungsergebnis ist eine Zeitüberschreitung "
-                "aufgetreten.",
-            ) from exc
-        except ResultStreamUnavailableError as exc:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Der Redis-Stream ist nicht erreichbar: {exc}",
-            ) from exc
+            return record
+        finally:
+            requests_counter.add(
+                1,
+                {"operator": payload.operator, "outcome": outcome},
+            )
 
     @app.get("/api/history")
     async def get_recent_records() -> dict[str, list[CalculationRecord]]:
@@ -348,27 +508,36 @@ def create_frontend_app(
 
     @app.post("/otel/v1/traces")
     async def proxy_otlp_traces(request: Request) -> Response:
-        """Leitet einen begrenzten OTLP-HTTP-Payload an den Collector weiter."""
+        """Leitet einen begrenzten OTLP-Trace-Payload an den Collector weiter."""
         gateway = _require(services.otel_gateway, "OTel-Gateway")
-        content_type = request.headers.get("content-type", "")
-        media_type = content_type.split(";", 1)[0].strip().lower()
-        if media_type not in _ALLOWED_OTLP_CONTENT_TYPES:
-            raise HTTPException(
-                status_code=415,
-                detail="Nur application/json oder application/x-protobuf werden unterstützt.",
-            )
-        body = await _read_limited_body(
+        return await _forward_otlp(
+            gateway,
+            "traces",
             request,
             effective_settings.max_otel_payload_bytes,
         )
-        try:
-            upstream_status = await gateway.forward_traces(body, content_type)
-        except OtelGatewayUnavailableError as exc:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Der OTel-Collector ist nicht erreichbar: {exc}",
-            ) from exc
-        return Response(status_code=upstream_status)
+
+    @app.post("/otel/v1/metrics")
+    async def proxy_otlp_metrics(request: Request) -> Response:
+        """Leitet einen begrenzten OTLP-Metrik-Payload an den Collector weiter."""
+        gateway = _require(services.otel_gateway, "OTel-Gateway")
+        return await _forward_otlp(
+            gateway,
+            "metrics",
+            request,
+            effective_settings.max_otel_payload_bytes,
+        )
+
+    @app.post("/otel/v1/logs")
+    async def proxy_otlp_logs(request: Request) -> Response:
+        """Leitet einen begrenzten OTLP-Log-Payload an den Collector weiter."""
+        gateway = _require(services.otel_gateway, "OTel-Gateway")
+        return await _forward_otlp(
+            gateway,
+            "logs",
+            request,
+            effective_settings.max_otel_payload_bytes,
+        )
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
@@ -405,6 +574,8 @@ def create_frontend_app(
             "collector_healthy": collector.healthy,
             "accepted_spans": collector.accepted_spans,
             "failed_spans": collector.failed_spans,
+            "accepted_metric_points": collector.accepted_metric_points,
+            "accepted_log_records": collector.accepted_log_records,
         }
         return JSONResponse(
             status_code=200 if db_ok and mq_ok else 503,

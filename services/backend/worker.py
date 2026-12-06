@@ -6,9 +6,12 @@
 
 import asyncio
 import logging
+import time
 
 from opentelemetry import context as otel_context
 from opentelemetry.context import Context
+from opentelemetry.metrics import Counter, Histogram
+from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.trace import Span, Status, StatusCode, Tracer
 
 from services.backend.mq_publisher import ResultStreamPublisherProtocol
@@ -21,7 +24,7 @@ from services.shared.decimal_math import (
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 from services.shared.otel import current_traceparent
 
-logger = logging.getLogger(__name__)
+_module_logger = logging.getLogger(__name__)
 
 _COMPUTE_SPAN_NAME = "calculator.compute"
 _ERROR_DETAIL = "Berechnung fehlgeschlagen"
@@ -48,6 +51,8 @@ class CalculationWorker:
         *,
         max_concurrency: int = 16,
         max_pending: int = 128,
+        meter_provider: MeterProvider | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         """Speichert Abhängigkeiten und die Task-Referenzmenge.
 
@@ -58,6 +63,8 @@ class CalculationWorker:
             tasks: Gemeinsame Menge laufender Hintergrund-Tasks.
             max_concurrency: Maximale gleichzeitige DB-/MQ-Ausführungen.
             max_pending: Maximale Anzahl angenommener, noch laufender Tasks.
+            meter_provider: Optionaler MeterProvider für Custom-Metriken.
+            logger: Optionaler Logger; sonst der Modul-Logger.
         """
         self._repository = repository
         self._publisher = publisher
@@ -65,6 +72,19 @@ class CalculationWorker:
         self._tasks = tasks
         self._max_pending = max_pending
         self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._logger = logger if logger is not None else _module_logger
+        self._calculations_counter: Counter | None = None
+        self._compute_histogram: Histogram | None = None
+        if meter_provider is not None:
+            meter = meter_provider.get_meter("calculator.backend")
+            self._calculations_counter = meter.create_counter(
+                "calculator.backend.calculations",
+                unit="1",
+            )
+            self._compute_histogram = meter.create_histogram(
+                "calculator.backend.compute.duration",
+                unit="ms",
+            )
 
     def schedule(self, cmd: SubmitCalculationCommand) -> None:
         """Startet die Berechnung und überträgt den aktuellen OTel-Kontext.
@@ -95,7 +115,7 @@ class CalculationWorker:
             return
         exception = task.exception()
         if exception is not None:
-            logger.error(
+            self._logger.error(
                 "Hintergrund-Task des Berechnungs-Workers ist unerwartet gescheitert.",
                 exc_info=exception,
             )
@@ -114,27 +134,43 @@ class CalculationWorker:
             context: Beim Scheduling erfasster OTel-Kontext.
         """
         token = otel_context.attach(context)
+        started = time.perf_counter()
+        succeeded = False
         try:
             with self._tracer.start_as_current_span(_COMPUTE_SPAN_NAME) as span:
                 span.set_attribute("calculation.id", str(cmd.calculation_id))
                 span.set_attribute("calculation.operator", cmd.operator)
                 async with self._semaphore:
-                    await self._execute(span, cmd)
+                    succeeded = await self._execute(span, cmd)
         finally:
+            duration_ms = (time.perf_counter() - started) * 1000
+            if self._compute_histogram is not None:
+                self._compute_histogram.record(duration_ms, {"operator": cmd.operator})
+            if self._calculations_counter is not None:
+                self._calculations_counter.add(
+                    1,
+                    {
+                        "operator": cmd.operator,
+                        "status": "ok" if succeeded else "error",
+                    },
+                )
             otel_context.detach(token)
 
-    async def _execute(self, span: Span, cmd: SubmitCalculationCommand) -> None:
+    async def _execute(self, span: Span, cmd: SubmitCalculationCommand) -> bool:
         """Führt Berechnung, Persistenz und Veröffentlichung seriell begrenzt aus.
 
         Args:
             span: Aktiver ``calculator.compute``-Span.
             cmd: Validierter Berechnungsauftrag.
+
+        Returns:
+            ``True`` bei erfolgreicher Persistenz und Veröffentlichung.
         """
         try:
             result = compute_result(cmd.operand_a, cmd.operator, cmd.operand_b)
         except Exception as exc:
             await self._fail(span, exc, cmd, "Berechnung fehlgeschlagen.")
-            return
+            return False
 
         try:
             created_at = await self._repository.insert_calculation(cmd, result)
@@ -145,7 +181,7 @@ class CalculationWorker:
                 cmd,
                 "Berechnung konnte nicht persistiert werden.",
             )
-            return
+            return False
 
         try:
             record = CalculationRecord(
@@ -163,14 +199,22 @@ class CalculationWorker:
                 cmd,
                 "Berechnungsergebnis konnte nicht formatiert werden.",
             )
-            return
+            return False
 
         try:
             await self._publisher.publish_success(record, current_traceparent())
         except Exception:
-            logger.exception(
+            self._logger.exception(
                 "Berechnungsergebnis konnte nicht im Redis-Stream veröffentlicht werden."
             )
+            return False
+        self._logger.info(
+            "Berechnung persistiert und veröffentlicht: operator=%s calculation_id=%s result=%s",
+            cmd.operator,
+            cmd.calculation_id,
+            record.result,
+        )
+        return True
 
     async def _fail(
         self,
@@ -189,7 +233,7 @@ class CalculationWorker:
         """
         span.record_exception(exc)
         span.set_status(Status(StatusCode.ERROR, message))
-        logger.error(message, exc_info=exc)
+        self._logger.error(message, exc_info=exc)
         try:
             await self._publisher.publish_error(
                 cmd.calculation_id,
@@ -197,4 +241,6 @@ class CalculationWorker:
                 current_traceparent(),
             )
         except Exception:
-            logger.exception("Fehlermeldung konnte nicht im Redis-Stream veröffentlicht werden.")
+            self._logger.exception(
+                "Fehlermeldung konnte nicht im Redis-Stream veröffentlicht werden."
+            )

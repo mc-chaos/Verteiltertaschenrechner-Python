@@ -1,4 +1,5 @@
 import {
+  exportBrowserLog,
   readInitialPageTraceContext,
   tracedFetch,
   withInteractionSpan,
@@ -214,11 +215,21 @@ calculatorForm.addEventListener("submit", async (event) => {
       }
 
       if (!response.ok) {
-        showError(apiErrorMessage(data, "Die Berechnung konnte nicht ausgeführt werden."));
+        const message = apiErrorMessage(data, "Die Berechnung konnte nicht ausgeführt werden.");
+        showError(message);
+        void exportBrowserLog("WARN", 13, message, {
+          traceId: calcCtx.traceId,
+          spanId: calcCtx.parentSpanId,
+        });
         return;
       }
       if (!data || data.result === undefined || data.result === null) {
-        showError("Die Berechnung hat kein gültiges Ergebnis geliefert.");
+        const message = "Die Berechnung hat kein gültiges Ergebnis geliefert.";
+        showError(message);
+        void exportBrowserLog("WARN", 13, message, {
+          traceId: calcCtx.traceId,
+          spanId: calcCtx.parentSpanId,
+        });
         return;
       }
 
@@ -226,7 +237,9 @@ calculatorForm.addEventListener("submit", async (event) => {
       await loadRecentRecords(calcCtx);
     });
   } catch {
-    showError("Der Rechendienst ist momentan nicht erreichbar.");
+    const message = "Der Rechendienst ist momentan nicht erreichbar.";
+    showError(message);
+    void exportBrowserLog("WARN", 13, message);
   } finally {
     setLoading(false);
   }

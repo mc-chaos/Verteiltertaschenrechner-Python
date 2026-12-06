@@ -15,6 +15,8 @@ from urllib.parse import quote_plus
 _DEFAULT_SOAP_URL = "http://backend:8001/ws/calculator"
 _DEFAULT_OTLP_ENDPOINT = "http://otel-collector:4317"
 _DEFAULT_TRACES_URL = "http://otel-collector:4318/v1/traces"
+_DEFAULT_OTLP_METRICS_URL = "http://otel-collector:4318/v1/metrics"
+_DEFAULT_OTLP_LOGS_URL = "http://otel-collector:4318/v1/logs"
 _DEFAULT_HEALTH_URL = "http://otel-collector:13133/"
 _DEFAULT_METRICS_URL = "http://otel-collector:8888/metrics"
 
@@ -87,6 +89,8 @@ class FrontendSettings:
     mq_timeout_ms: int = 5000
 
     otel_traces_url: str = _DEFAULT_TRACES_URL
+    otel_metrics_export_url: str = _DEFAULT_OTLP_METRICS_URL
+    otel_logs_export_url: str = _DEFAULT_OTLP_LOGS_URL
     otel_health_url: str = _DEFAULT_HEALTH_URL
     otel_metrics_url: str = _DEFAULT_METRICS_URL
     otel_request_timeout: float = 5.0
@@ -126,6 +130,14 @@ class FrontendSettings:
             database_pool_max_size=_env_int("DATABASE_POOL_MAX_SIZE", 10),
             mq_timeout_ms=_env_int("MQ_TIMEOUT_MS", 5000),
             otel_traces_url=_env("OTEL_TRACES_URL", _DEFAULT_TRACES_URL),
+            otel_metrics_export_url=_env(
+                "OTEL_METRICS_EXPORT_URL",
+                _DEFAULT_OTLP_METRICS_URL,
+            ),
+            otel_logs_export_url=_env(
+                "OTEL_LOGS_EXPORT_URL",
+                _DEFAULT_OTLP_LOGS_URL,
+            ),
             otel_health_url=_env("OTEL_HEALTH_URL", _DEFAULT_HEALTH_URL),
             otel_metrics_url=_env("OTEL_METRICS_URL", _DEFAULT_METRICS_URL),
             otel_request_timeout=_env_float("OTEL_REQUEST_TIMEOUT", 5.0),
