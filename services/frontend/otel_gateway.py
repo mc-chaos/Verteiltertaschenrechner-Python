@@ -4,6 +4,7 @@
 # Frameworks: ruff, pytest
 """OTLP-HTTP-Weiterleitung und Collector-Statusabfrage."""
 
+import asyncio
 import re
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
@@ -111,31 +112,28 @@ class OtelGateway:
         return response.status_code
 
     async def check_collector_status(self) -> CollectorStatus:
-        """Prüft Collector-Health und liest die Span-Zähler aus den Metriken."""
-        healthy = False
+        """Prüft Health und Metriken parallel und liefert den Collector-Status."""
+        with suppress_instrumentation():
+            health_response, metrics_response = await asyncio.gather(
+                self._client.get(self._health_url),
+                self._client.get(self._metrics_url),
+                return_exceptions=True,
+            )
+
+        healthy = (
+            not isinstance(health_response, BaseException) and health_response.status_code == 200
+        )
         accepted_spans = 0
         failed_spans = 0
-
-        try:
-            health_response = await self._client.get(self._health_url)
-            healthy = health_response.status_code == 200
-        except httpx.HTTPError:
-            healthy = False
-
-        try:
-            metrics_response = await self._client.get(self._metrics_url)
-            if metrics_response.status_code == 200:
-                accepted_spans = _sum_metric(
-                    metrics_response.text,
-                    "otelcol_receiver_accepted_spans",
-                )
-                failed_spans = _sum_metric(
-                    metrics_response.text,
-                    "otelcol_exporter_send_failed_spans",
-                )
-        except httpx.HTTPError:
-            accepted_spans = 0
-            failed_spans = 0
+        if not isinstance(metrics_response, BaseException) and metrics_response.status_code == 200:
+            accepted_spans = _sum_metric(
+                metrics_response.text,
+                "otelcol_receiver_accepted_spans",
+            )
+            failed_spans = _sum_metric(
+                metrics_response.text,
+                "otelcol_exporter_send_failed_spans",
+            )
 
         return CollectorStatus(
             healthy=healthy,

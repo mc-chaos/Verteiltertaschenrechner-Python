@@ -125,13 +125,28 @@ def test_browser_tracer_exports_nonblocking_standard_otlp_json() -> None:
         'fetch("/otel/v1/traces"',
         'method: "POST"',
         '"Content-Type": "application/json"',
-        "void exportBrowserSpan(",
+        "void exportBrowserSpans(",
         ".catch(() => undefined)",
     ):
         assert required_token in tracer
 
     assert "BigInt(Date.now()) * 1_000_000n" in tracer
     assert ".toString()" in tracer
+
+
+def test_browser_tracer_batches_interaction_spans_in_one_request() -> None:
+    """Prüft OTLP-Batching und OTel-Semantikattribute des Browser-Tracers."""
+    tracer = read_webui_asset("static/otel-browser.js")
+
+    for required_token in (
+        "pendingSpans",
+        "...pendingSpans",
+        "http.request.method",
+        "url.path",
+        "http.response.status_code",
+        "status: { code:",
+    ):
+        assert required_token in tracer
 
 
 def test_nginx_loads_otel_and_defines_read_only_runtime_settings() -> None:

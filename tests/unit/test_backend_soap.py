@@ -11,17 +11,20 @@ damit weder PostgreSQL noch Redis für die schnellen Unit-Tests benötigt werden
 import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from uuid import UUID
 
+import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
 
+import services.backend.app as backend_app_module
 from services.backend.app import create_backend_app
 from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisher
 from services.backend.repository import CalculationRepository
+from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 from services.shared.soap_protocol import (
     SOAP_ACTION_SUBMIT,
@@ -284,6 +287,47 @@ async def test_db_failure_after_202_publishes_error_stream() -> None:
     assert not any(task for task in app.state.worker_tasks if not task.done())
 
 
+class StubRedisPipeline:
+    """Minimale Redis-Pipeline, die Befehle puffert und ``execute`` zählt."""
+
+    def __init__(self, client: "StubRedisClient") -> None:
+        """Speichert den besitzenden Stub-Client für das Aufrufprotokoll.
+
+        Args:
+            client: Client, dessen Protokolllisten mitgeschrieben werden.
+        """
+        self._client = client
+
+    def xadd(
+        self,
+        name: str,
+        fields: dict[str, str],
+        *,
+        maxlen: int | None = None,
+        approximate: bool = True,
+    ) -> "StubRedisPipeline":
+        """Puffert ``XADD`` im Client-Protokoll und liefert die Pipeline zurück."""
+        self._client.xadd_calls.append(
+            {
+                "name": name,
+                "fields": dict(fields),
+                "maxlen": maxlen,
+                "approximate": approximate,
+            }
+        )
+        return self
+
+    def expire(self, name: str, time: int) -> "StubRedisPipeline":
+        """Puffert ``EXPIRE`` im Client-Protokoll und liefert die Pipeline zurück."""
+        self._client.expire_calls.append((name, time))
+        return self
+
+    async def execute(self) -> list[object]:
+        """Zählt genau einen Pipeline-Round-Trip und liefert Beispielantworten."""
+        self._client.execute_calls += 1
+        return ["1-0", True]
+
+
 class StubRedisClient:
     """Minimaler asynchroner Redis-Ersatz, der ``xadd``/``expire`` protokolliert."""
 
@@ -291,6 +335,13 @@ class StubRedisClient:
         """Initialisiert leere Aufrufprotokolle."""
         self.xadd_calls: list[dict[str, Any]] = []
         self.expire_calls: list[tuple[str, int]] = []
+        self.pipeline_calls: list[bool] = []
+        self.execute_calls = 0
+
+    def pipeline(self, transaction: bool = True) -> StubRedisPipeline:
+        """Erzeugt eine Pipeline und protokolliert das ``transaction``-Flag."""
+        self.pipeline_calls.append(transaction)
+        return StubRedisPipeline(self)
 
     async def xadd(
         self,
@@ -378,6 +429,8 @@ async def test_result_stream_publisher_writes_success_and_error_payloads() -> No
         "traceparent": traceparent,
     }
     assert stub.expire_calls == [(expected_key, 60), (expected_key, 60)]
+    assert stub.pipeline_calls == [False, False]
+    assert stub.execute_calls == 2
 
 
 async def test_repository_inserts_and_returns_database_timestamp() -> None:
@@ -518,6 +571,80 @@ async def test_submit_returns_server_fault_when_pending_queue_is_full() -> None:
     assert second.headers["content-type"].startswith("text/xml")
     assert len(repository.calls) == 1
     assert len(publisher.success) == 1
+
+
+class _NoopInstrumentor:
+    """Ersetzt globale Treiber-Instrumentoren in isolierten Lifespan-Tests."""
+
+    def instrument(self, *args: object, **kwargs: object) -> None:
+        """Ignoriert die Instrumentierung vollständig."""
+        del args, kwargs
+
+    def uninstrument(self, *args: object, **kwargs: object) -> None:
+        """Ignoriert das Entfernen der Instrumentierung vollständig."""
+        del args, kwargs
+
+
+class _ClosingPool:
+    """Minimaler asyncpg-Pool, der nur das Schließen protokolliert."""
+
+    def __init__(self) -> None:
+        """Initialisiert den Pool im geöffneten Zustand."""
+        self.closed = False
+
+    async def close(self) -> None:
+        """Markiert den Pool als geschlossen."""
+        self.closed = True
+
+
+class _FakeRedisClient:
+    """Minimaler Redis-Client, der Instanzen und ``aclose`` protokolliert."""
+
+    instances: ClassVar[list["_FakeRedisClient"]] = []
+
+    def __init__(self, **kwargs: object) -> None:
+        """Ignoriert Verbindungsparameter und registriert die Instanz.
+
+        Args:
+            **kwargs: Verbindungsparameter des echten Redis-Clients.
+        """
+        del kwargs
+        self.closed = False
+        _FakeRedisClient.instances.append(self)
+
+    async def aclose(self) -> None:
+        """Markiert den Client als geschlossen."""
+        self.closed = True
+
+
+async def test_backend_lifespan_passes_stateless_pool_reset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Der echte Lifespan übergibt den zustandslosen Reset-Callback an ``create_pool``."""
+    captured: dict[str, object] = {}
+    pool = _ClosingPool()
+
+    async def fake_create_pool(**kwargs: object) -> _ClosingPool:
+        """Zeichnet die Pool-Parameter auf und liefert einen schließbaren Pool."""
+        captured.update(kwargs)
+        return pool
+
+    monkeypatch.setattr(backend_app_module, "AsyncPGInstrumentor", _NoopInstrumentor)
+    monkeypatch.setattr(backend_app_module, "RedisInstrumentor", _NoopInstrumentor)
+
+    app = create_backend_app(
+        settings=BackendSettings(),
+        tracer_provider=TracerProvider(),
+    )
+    monkeypatch.setattr(asyncpg, "create_pool", fake_create_pool)
+    monkeypatch.setattr(backend_app_module, "Redis", _FakeRedisClient)
+    async with app.router.lifespan_context(app):
+        pass
+
+    assert captured["reset"] is reset_stateless_pg_connection
+    assert pool.closed is True
+    assert len(_FakeRedisClient.instances) == 1
+    assert _FakeRedisClient.instances[0].closed is True
 
 
 if __name__ == "__main__":

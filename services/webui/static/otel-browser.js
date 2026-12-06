@@ -41,12 +41,13 @@ export function readInitialPageTraceContext(doc = document) {
   return { traceId, parentSpanId: spanId };
 }
 
-async function exportBrowserSpan(
-  { traceId, spanId, parentSpanId, traceparent },
+function buildBrowserSpan(
+  { traceId, spanId, parentSpanId },
   name,
   startTimeUnixNano,
   endTimeUnixNano,
   kind = 3,
+  options = {},
 ) {
   const span = {
     traceId,
@@ -55,18 +56,21 @@ async function exportBrowserSpan(
     kind,
     startTimeUnixNano,
     endTimeUnixNano,
-    attributes: [],
+    attributes: options.attributes || [],
     droppedAttributesCount: 0,
     events: [],
     droppedEventsCount: 0,
     links: [],
     droppedLinksCount: 0,
-    status: {},
+    status: options.status || {},
   };
   if (parentSpanId) {
     span.parentSpanId = parentSpanId;
   }
+  return span;
+}
 
+async function exportBrowserSpans(traceparent, spans) {
   const body = JSON.stringify({
     resourceSpans: [
       {
@@ -81,7 +85,7 @@ async function exportBrowserSpan(
         scopeSpans: [
           {
             scope: { name: SERVICE_NAME },
-            spans: [span],
+            spans,
           },
         ],
       },
@@ -103,21 +107,68 @@ async function exportBrowserSpan(
   }
 }
 
+async function exportBrowserSpan(
+  context,
+  name,
+  startTimeUnixNano,
+  endTimeUnixNano,
+  kind = 3,
+) {
+  await exportBrowserSpans(
+    context.traceparent,
+    [buildBrowserSpan(context, name, startTimeUnixNano, endTimeUnixNano, kind)],
+  );
+}
+
+function describeRequest(input, options) {
+  const method = (
+    options.method || (typeof input === "object" && input?.method) || "GET"
+  ).toUpperCase();
+  let path = "";
+  try {
+    const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
+    path = url.pathname;
+  } catch {
+    path = typeof input === "string" ? input : "";
+  }
+  return { method, path };
+}
+
+function httpAttributes(method, path) {
+  return [
+    { key: "http.request.method", value: { stringValue: method } },
+    { key: "url.path", value: { stringValue: path } },
+  ];
+}
+
+function statusCodeAttribute(status) {
+  return { key: "http.response.status_code", value: { intValue: String(status) } };
+}
+
 export async function withInteractionSpan(name, fn, parentContext = null) {
   const context = createTraceContext(parentContext);
   const startTimeUnixNano = unixNanoNow();
+  const pendingSpans = [];
+  const interactionContext = {
+    traceId: context.traceId,
+    parentSpanId: context.spanId,
+    pendingSpans,
+  };
 
   try {
-    return await fn({ traceId: context.traceId, parentSpanId: context.spanId });
+    return await fn(interactionContext);
   } finally {
     const endTimeUnixNano = unixNanoNow();
-    void exportBrowserSpan(
+    const interactionSpan = buildBrowserSpan(
       context,
       name,
       startTimeUnixNano,
       endTimeUnixNano,
       1,
-    ).catch(() => undefined);
+    );
+    void exportBrowserSpans(context.traceparent, [interactionSpan, ...pendingSpans]).catch(
+      () => undefined,
+    );
   }
 }
 
@@ -131,16 +182,32 @@ export async function tracedFetch(
   const headers = new Headers(options.headers);
   headers.set("traceparent", context.traceparent);
   const startTimeUnixNano = unixNanoNow();
+  const { method, path } = describeRequest(input, options);
+  const attributes = httpAttributes(method, path);
+  let response = null;
 
   try {
-    return await fetch(input, { ...options, headers });
+    response = await fetch(input, { ...options, headers });
+    attributes.push(statusCodeAttribute(response.status));
+    return response;
   } finally {
     const endTimeUnixNano = unixNanoNow();
-    void exportBrowserSpan(
+    const span = buildBrowserSpan(
       context,
       spanName,
       startTimeUnixNano,
       endTimeUnixNano,
-    ).catch(() => undefined);
+      3,
+      {
+        attributes,
+        status: { code: response && response.ok ? 1 : 2 },
+      },
+    );
+
+    if (parentContext?.pendingSpans) {
+      parentContext.pendingSpans.push(span);
+    } else {
+      void exportBrowserSpans(context.traceparent, [span]).catch(() => undefined);
+    }
   }
 }
