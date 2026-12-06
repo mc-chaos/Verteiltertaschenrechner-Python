@@ -1,0 +1,45 @@
+# Linting: podman build --file services/frontend/Containerfile .
+# Testing: pytest tests/unit/test_frontend_api.py
+# Frameworks: podman, podman-compose
+# Build-Kontext ist die Repository-Wurzel.
+FROM docker.io/library/python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+RUN groupadd --gid 10001 appuser \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin appuser
+
+COPY pyproject.toml /app/pyproject.toml
+
+RUN python -m pip install --no-cache-dir \
+    "fastapi>=0.115.0" \
+    "uvicorn[standard]>=0.32.0" \
+    "pydantic>=2.9.0" \
+    "httpx>=0.27.2" \
+    "defusedxml>=0.7.1" \
+    "asyncpg>=0.30.0" \
+    "redis>=5.2.0" \
+    "opentelemetry-api>=1.28.0" \
+    "opentelemetry-sdk>=1.28.0" \
+    "opentelemetry-exporter-otlp-proto-grpc>=1.28.0" \
+    "opentelemetry-exporter-otlp-proto-http>=1.28.0" \
+    "opentelemetry-instrumentation-fastapi>=0.49b0" \
+    "opentelemetry-instrumentation-httpx>=0.49b0" \
+    "opentelemetry-instrumentation-asyncpg>=0.49b0" \
+    "opentelemetry-instrumentation-redis>=0.49b0"
+
+COPY services/__init__.py /app/services/__init__.py
+COPY services/shared/ /app/services/shared/
+COPY services/frontend/ /app/services/frontend/
+
+USER 10001
+
+EXPOSE 8000 4317
+
+CMD ["uvicorn", "services.frontend.app:create_frontend_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

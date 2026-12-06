@@ -1,0 +1,897 @@
+#!/usr/bin/env python3
+# Linting: ruff check tests/unit/test_frontend_api.py
+# Testing: pytest tests/unit/test_frontend_api.py
+# Frameworks: ruff, pytest
+"""Unit-Tests für den Frontend-Service: REST-API, SOAP-Client, MQ und OTel.
+
+Die Tests injizieren ausschließlich Fakes bzw. ``httpx.MockTransport`` in
+``create_frontend_app``. Dadurch laufen sie vollständig ohne Netzwerkzugriff,
+Datenbank, Redis oder OTel-Collector.
+"""
+
+from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import cast
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from services.frontend.app import create_frontend_app
+from services.frontend.config import FrontendSettings
+from services.frontend.mq_reader import (
+    BackendComputationError,
+    ResultStreamReader,
+    ResultTimeoutError,
+)
+from services.frontend.otel_gateway import (
+    CollectorStatus,
+    OtelGateway,
+    OtelGatewayUnavailableError,
+)
+from services.frontend.recent_records import DatabasePool, RecentCalculationsReader
+from services.frontend.soap_client import BackendSoapClient, SoapTransportError
+from services.shared.models import CalculationRecord, SubmitCalculationCommand
+from services.shared.soap_protocol import (
+    SOAP_ACTION_SUBMIT,
+    SoapClientFaultError,
+    SoapEnvelopeError,
+    build_soap_fault_xml,
+    build_submit_response_xml,
+)
+
+_MAX_OTEL_BYTES = 262_144
+_TEST_TIMEOUT_MS = 1234
+
+
+def _record(
+    calculation_id: UUID,
+    *,
+    created_at: str = "2026-01-01T00:00:00+00:00",
+    result: str = "50",
+) -> CalculationRecord:
+    """Erzeugt einen gültigen Persistenzdatensatz für Fakes."""
+    return CalculationRecord(
+        calculation_id=calculation_id,
+        operand_a="12.5",
+        operator="*",
+        operand_b="4",
+        result=result,
+        created_at=created_at,
+    )
+
+
+class FakeSoapClient:
+    """Ersatz für :class:`BackendSoapClient` mit aufzeichnenden Aufrufen."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        """Speichert den optionalen Fehler, den der Aufruf auslösen soll."""
+        self.error = error
+        self.commands: list[SubmitCalculationCommand] = []
+
+    async def submit_calculation(self, cmd: SubmitCalculationCommand) -> None:
+        """Zeichnet den Auftrag auf und löst optional den konfigurierten Fehler aus."""
+        self.commands.append(cmd)
+        if self.error is not None:
+            raise self.error
+
+
+class FakeMqReader:
+    """Ersatz für :class:`ResultStreamReader` inklusive Readiness-Ping."""
+
+    def __init__(
+        self,
+        record: CalculationRecord | None = None,
+        error: Exception | None = None,
+        *,
+        ping_ok: bool = True,
+    ) -> None:
+        """Speichert Ergebnis, Fehler und Ping-Status."""
+        self.record = record
+        self.error = error
+        self.ping_ok = ping_ok
+        self.calls: list[tuple[UUID, int]] = []
+        self.ping_count = 0
+
+    async def await_result(
+        self,
+        calculation_id: UUID,
+        timeout_ms: int = 5000,
+    ) -> CalculationRecord:
+        """Zeichnet Abruf auf und liefert Ergebnis oder Fehler."""
+        self.calls.append((calculation_id, timeout_ms))
+        if self.error is not None:
+            raise self.error
+        return self.record if self.record is not None else _record(calculation_id)
+
+    async def ping(self) -> bool:
+        """Liefert den konfigurierten Redis-Status."""
+        self.ping_count += 1
+        return self.ping_ok
+
+
+class FakeRecentReader:
+    """Ersatz für :class:`RecentCalculationsReader`."""
+
+    def __init__(
+        self,
+        records: list[CalculationRecord] | None = None,
+        *,
+        ping_ok: bool = True,
+    ) -> None:
+        """Speichert Historie und DB-Ping-Status."""
+        self.records = records or []
+        self.ping_ok = ping_ok
+        self.fetch_count = 0
+        self.ping_count = 0
+
+    async def fetch_latest_ten(self) -> list[CalculationRecord]:
+        """Liefert die vorbereitete Historie."""
+        self.fetch_count += 1
+        return self.records
+
+    async def ping(self) -> bool:
+        """Liefert den konfigurierten DB-Status."""
+        self.ping_count += 1
+        return self.ping_ok
+
+
+class FakeOtelGateway:
+    """Ersatz für :class:`OtelGateway` mit aufgezeichneten Weiterleitungen."""
+
+    def __init__(
+        self,
+        status: CollectorStatus | None = None,
+        *,
+        forward_status: int = 202,
+        forward_error: Exception | None = None,
+    ) -> None:
+        """Speichert Collector-Status und Weiterleitungsverhalten."""
+        self.status = status or CollectorStatus(
+            healthy=True,
+            accepted_spans=0,
+            failed_spans=0,
+        )
+        self.forward_status = forward_status
+        self.forward_error = forward_error
+        self.forward_calls: list[tuple[bytes, str]] = []
+        self.status_calls = 0
+
+    async def forward_traces(self, body: bytes, content_type: str) -> int:
+        """Zeichnet Payload und Content-Type auf und liefert den Upstream-Status."""
+        self.forward_calls.append((body, content_type))
+        if self.forward_error is not None:
+            raise self.forward_error
+        return self.forward_status
+
+    async def check_collector_status(self) -> CollectorStatus:
+        """Liefert den vorbereiteten Collector-Status."""
+        self.status_calls += 1
+        return self.status
+
+
+def _settings() -> FrontendSettings:
+    """Erzeugt Testeinstellungen ohne Relay, Export und echte Verbindungen."""
+    return FrontendSettings(
+        enable_grpc_relay=False,
+        enable_trace_export=False,
+        mq_timeout_ms=_TEST_TIMEOUT_MS,
+    )
+
+
+def _make_app(
+    *,
+    soap: FakeSoapClient | None = None,
+    mq: FakeMqReader | None = None,
+    recent: FakeRecentReader | None = None,
+    otel: FakeOtelGateway | None = None,
+) -> FastAPI:
+    """Baut eine App mit ausschließlich injizierten Fakes."""
+    return create_frontend_app(
+        settings=_settings(),
+        soap_client=soap if soap is not None else FakeSoapClient(),
+        mq_reader=mq if mq is not None else FakeMqReader(),
+        recent_reader=recent if recent is not None else FakeRecentReader(),
+        otel_gateway=otel if otel is not None else FakeOtelGateway(),
+    )
+
+
+def _client(app: FastAPI) -> httpx.AsyncClient:
+    """Erzeugt einen ASGI-Client ohne echten Netzwerk-Socket."""
+    transport = httpx.ASGITransport(app=app)
+    return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+
+
+async def _oversized_chunks() -> AsyncIterator[bytes]:
+    """Liefert einen übergroßen OTLP-Body als Chunked-Transfer."""
+    yield b"a" * 200_000
+    yield b"b" * 70_000
+
+
+# ---------------------------------------------------------------------------
+# POST /api/calculate
+# ---------------------------------------------------------------------------
+
+
+async def test_calculate_returns_record_and_calls_services() -> None:
+    """Gültige Eingabe erzeugt ID, ruft SOAP und MQ auf und liefert den Datensatz."""
+    soap = FakeSoapClient()
+    mq = FakeMqReader()
+    app = _make_app(soap=soap, mq=mq, recent=FakeRecentReader())
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "12.5", "operator": "*", "operand_b": "4"},
+        )
+
+    assert response.status_code == 200
+    body = cast(dict[str, object], response.json())
+    assert body["operand_a"] == "12.5"
+    assert body["operator"] == "*"
+    assert body["operand_b"] == "4"
+    assert body["result"] == "50"
+
+    assert len(soap.commands) == 1
+    command = soap.commands[0]
+    assert str(command.calculation_id) == body["calculation_id"]
+    assert command.operand_a == Decimal("12.5")
+    assert mq.calls == [(command.calculation_id, _TEST_TIMEOUT_MS)]
+
+
+async def test_calculate_rejects_division_by_zero_without_soap_call() -> None:
+    """Division durch Null wird vor jedem SOAP-Aufruf mit 422 abgewiesen."""
+    soap = FakeSoapClient()
+    app = _make_app(soap=soap)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "/", "operand_b": "0"},
+        )
+
+    assert response.status_code == 422
+    assert soap.commands == []
+
+
+async def test_calculate_rejects_invalid_operator_with_422() -> None:
+    """Ein unbekannter Operator wird bereits von Pydantic mit 422 abgewiesen."""
+    soap = FakeSoapClient()
+    app = _make_app(soap=soap)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "%", "operand_b": "2"},
+        )
+
+    assert response.status_code == 422
+    assert soap.commands == []
+    body = cast(dict[str, object], response.json())
+    assert "detail" in body
+
+
+async def test_calculate_maps_soap_fault_to_422() -> None:
+    """Ein SOAP-Client-Fault des Backends wird auf HTTP 422 abgebildet."""
+    soap = FakeSoapClient(error=SoapClientFaultError("soapenv:Client: ungültig"))
+    app = _make_app(soap=soap)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 422
+    body = cast(dict[str, object], response.json())
+    assert "soapenv:Client" in str(body["detail"])
+
+
+async def test_calculate_maps_soap_transport_error_to_502() -> None:
+    """Ein Verbindungsfehler zum SOAP-Backend wird auf HTTP 502 abgebildet."""
+    soap = FakeSoapClient(error=SoapTransportError("Backend nicht erreichbar"))
+    app = _make_app(soap=soap)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 502
+
+
+async def test_calculate_maps_backend_computation_error_to_502() -> None:
+    """Ein ``status=error``-Payload aus dem Stream wird auf HTTP 502 abgebildet."""
+    mq = FakeMqReader(error=BackendComputationError("Berechnung fehlgeschlagen"))
+    app = _make_app(mq=mq)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 502
+
+
+async def test_calculate_maps_result_timeout_to_504() -> None:
+    """Ein abgelaufenes XREAD wird auf HTTP 504 abgebildet."""
+    mq = FakeMqReader(error=ResultTimeoutError("kein Ergebnis"))
+    app = _make_app(mq=mq)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 504
+
+
+# ---------------------------------------------------------------------------
+# GET /api/history
+# ---------------------------------------------------------------------------
+
+
+async def test_get_recent_records_returns_at_most_ten_items() -> None:
+    """Der Historien-Endpunkt liefert maximal zehn Einträge in DB-Reihenfolge."""
+    records = [
+        _record(uuid4(), created_at=f"2026-01-{index + 1:02d}T00:00:00+00:00")
+        for index in range(10)
+    ]
+    recent = FakeRecentReader(records)
+    app = _make_app(recent=recent)
+
+    async with _client(app) as client:
+        response = await client.get("/api/history")
+
+    assert response.status_code == 200
+    body = cast(dict[str, list[dict[str, object]]], response.json())
+    assert list(body) == ["items"]
+    assert body["items"] == [record.model_dump(mode="json") for record in records]
+    assert len(body["items"]) == 10
+    assert recent.fetch_count == 1
+
+
+async def test_recent_reader_orders_limits_and_formats_database_rows() -> None:
+    """Die Reader-Abfrage sortiert absteigend, limitiert auf 10 und formatiert Decimal."""
+    first_id = uuid4()
+    second_id = uuid4()
+    rows: list[dict[str, object]] = [
+        {
+            "calculation_id": first_id,
+            "operand_a": Decimal("2.50"),
+            "operator": "+",
+            "operand_b": Decimal("3"),
+            "result": Decimal("5.5000000000"),
+            "created_at": datetime(2026, 1, 2, tzinfo=UTC),
+        },
+        {
+            "calculation_id": second_id,
+            "operand_a": Decimal("1"),
+            "operator": "-",
+            "operand_b": Decimal("2"),
+            "result": Decimal("-1.0000000000"),
+            "created_at": datetime(2026, 1, 1, tzinfo=UTC),
+        },
+    ]
+    pool = FakePool(rows)
+    reader = RecentCalculationsReader(pool)
+
+    records = await reader.fetch_latest_ten()
+
+    normalized_query = " ".join(pool.queries[0].split())
+    assert "ORDER BY created_at DESC, id DESC" in normalized_query
+    assert "LIMIT 10" in normalized_query
+    assert [record.calculation_id for record in records] == [first_id, second_id]
+    assert records[0].operand_a == "2.5"
+    assert records[0].result == "5.5"
+    assert records[0].created_at == "2026-01-02T00:00:00+00:00"
+
+
+# ---------------------------------------------------------------------------
+# POST /otel/v1/traces
+# ---------------------------------------------------------------------------
+
+
+async def test_otel_proxy_rejects_oversized_payload() -> None:
+    """Ein Payload über 256 KiB wird mit 413 abgewiesen und nicht weitergeleitet."""
+    otel = FakeOtelGateway()
+    app = _make_app(otel=otel)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/otel/v1/traces",
+            content=b"x" * (_MAX_OTEL_BYTES + 1),
+            headers={"content-type": "application/x-protobuf"},
+        )
+
+    assert response.status_code == 413
+    assert otel.forward_calls == []
+
+
+async def test_otel_proxy_rejects_oversized_chunked_payload() -> None:
+    """Auch ein übergroßer Chunked-Body ohne Content-Length liefert 413."""
+    otel = FakeOtelGateway()
+    app = _make_app(otel=otel)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/otel/v1/traces",
+            content=_oversized_chunks(),
+            headers={"content-type": "application/json"},
+        )
+
+    assert response.status_code == 413
+    assert otel.forward_calls == []
+
+
+async def test_otel_proxy_forwards_valid_payload() -> None:
+    """Ein gültiger OTLP-Payload wird mit Content-Type weitergereicht."""
+    otel = FakeOtelGateway(forward_status=202)
+    app = _make_app(otel=otel)
+    payload = b'{"resourceSpans":[]}'
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/otel/v1/traces",
+            content=payload,
+            headers={"content-type": "application/json; charset=utf-8"},
+        )
+
+    assert response.status_code == 202
+    assert otel.forward_calls == [(payload, "application/json; charset=utf-8")]
+
+
+async def test_otel_proxy_rejects_unsupported_content_type() -> None:
+    """Nicht-OTLP-Content-Types werden mit 415 abgewiesen."""
+    otel = FakeOtelGateway()
+    app = _make_app(otel=otel)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/otel/v1/traces",
+            content=b"payload",
+            headers={"content-type": "text/plain"},
+        )
+
+    assert response.status_code == 415
+    assert otel.forward_calls == []
+
+
+async def test_otel_proxy_maps_unreachable_collector_to_502() -> None:
+    """Ist der Collector nicht erreichbar, antwortet das Gateway mit 502."""
+    otel = FakeOtelGateway(forward_error=OtelGatewayUnavailableError("Collector nicht erreichbar"))
+    app = _make_app(otel=otel)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/otel/v1/traces",
+            content=b"{}",
+            headers={"content-type": "application/json"},
+        )
+
+    assert response.status_code == 502
+
+
+async def test_otel_proxy_rejects_non_post_methods() -> None:
+    """Andere HTTP-Methoden auf dem OTLP-Pfad liefern 405."""
+    app = _make_app()
+
+    async with _client(app) as client:
+        response = await client.get("/otel/v1/traces")
+
+    assert response.status_code == 405
+
+
+# ---------------------------------------------------------------------------
+# Health-Endpunkte
+# ---------------------------------------------------------------------------
+
+
+async def test_health_returns_db_mq_and_collector_details() -> None:
+    """Readiness meldet ok sowie Collector-Zähler, wenn DB und Redis erreichbar sind."""
+    otel = FakeOtelGateway(status=CollectorStatus(healthy=True, accepted_spans=42, failed_spans=0))
+    app = _make_app(otel=otel)
+
+    async with _client(app) as client:
+        response = await client.get("/api/health")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "db": "ok",
+        "mq": "ok",
+        "collector_healthy": True,
+        "accepted_spans": 42,
+        "failed_spans": 0,
+    }
+
+
+async def test_health_returns_503_when_database_is_down() -> None:
+    """Ist die Datenbank nicht erreichbar, antwortet Readiness mit 503."""
+    recent = FakeRecentReader([], ping_ok=False)
+    app = _make_app(recent=recent)
+
+    async with _client(app) as client:
+        response = await client.get("/api/health")
+
+    assert response.status_code == 503
+    body = cast(dict[str, object], response.json())
+    assert body["status"] == "degraded"
+    assert body["db"] == "down"
+    assert body["mq"] == "ok"
+    assert "collector_healthy" in body
+
+
+async def test_health_returns_503_when_redis_is_down() -> None:
+    """Ist Redis nicht erreichbar, antwortet Readiness mit 503."""
+    mq = FakeMqReader(ping_ok=False)
+    app = _make_app(mq=mq)
+
+    async with _client(app) as client:
+        response = await client.get("/api/health")
+
+    assert response.status_code == 503
+    body = cast(dict[str, object], response.json())
+    assert body["db"] == "ok"
+    assert body["mq"] == "down"
+
+
+async def test_healthz_is_lightweight_liveness() -> None:
+    """Der Liveness-Endpunkt antwortet ohne Abhängigkeitsprüfung mit 200."""
+    app = _make_app()
+
+    async with _client(app) as client:
+        response = await client.get("/healthz")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# BackendSoapClient
+# ---------------------------------------------------------------------------
+
+
+async def test_soap_client_sends_envelope_and_accepts_202() -> None:
+    """Der SOAP-Client sendet korrekte Header und akzeptiert 202."""
+    calculation_id = uuid4()
+    command = SubmitCalculationCommand(
+        calculation_id=calculation_id,
+        operand_a="12.5",
+        operator="*",
+        operand_b="4",
+    )
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            202,
+            content=build_submit_response_xml(calculation_id),
+            headers={"content-type": "text/xml"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        await client.submit_calculation(command)
+
+    assert len(captured) == 1
+    request = captured[0]
+    assert request.method == "POST"
+    assert str(request.url) == "http://backend:8001/ws/calculator"
+    assert request.headers["soapaction"] == f'"{SOAP_ACTION_SUBMIT}"'
+    assert "text/xml" in request.headers["content-type"]
+    assert str(calculation_id).encode() in request.content
+    assert b"12.5" in request.content
+
+
+async def test_soap_client_maps_fault_response_to_client_fault() -> None:
+    """Eine SOAP-Fault-Antwort wird als ``SoapClientFaultError`` weitergereicht."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            content=build_soap_fault_xml("soapenv:Client", "Null ist nicht erlaubt."),
+            headers={"content-type": "text/xml"},
+        )
+
+    command = SubmitCalculationCommand(
+        calculation_id=uuid4(),
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        with pytest.raises(SoapClientFaultError):
+            await client.submit_calculation(command)
+
+
+async def test_soap_client_maps_connection_error_to_transport_error() -> None:
+    """Ein Verbindungsfehler wird als ``SoapTransportError`` gemeldet."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Verbindung fehlgeschlagen", request=request)
+
+    command = SubmitCalculationCommand(
+        calculation_id=uuid4(),
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        with pytest.raises(SoapTransportError):
+            await client.submit_calculation(command)
+
+
+async def test_soap_client_rejects_malformed_response_envelope() -> None:
+    """Eine strukturell ungültige SOAP-Antwort wird als Envelope-Fehler gemeldet."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(202, content=b"<kein-soap/>")
+
+    command = SubmitCalculationCommand(
+        calculation_id=uuid4(),
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        with pytest.raises(SoapEnvelopeError):
+            await client.submit_calculation(command)
+
+
+async def test_soap_client_rejects_unexpected_status() -> None:
+    """Eine gültige Antwort mit unerwartetem Statuscode gilt als Protokollfehler."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=build_submit_response_xml(uuid4()))
+
+    command = SubmitCalculationCommand(
+        calculation_id=uuid4(),
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        with pytest.raises(SoapEnvelopeError):
+            await client.submit_calculation(command)
+
+
+# ---------------------------------------------------------------------------
+# ResultStreamReader
+# ---------------------------------------------------------------------------
+
+
+class FakeRedis:
+    """Minimaler Redis-Ersatz für ``XREAD`` und ``PING``."""
+
+    def __init__(
+        self,
+        response: list[tuple[str, list[tuple[str, dict[str, str]]]]] | None = None,
+        *,
+        ping_ok: bool = True,
+    ) -> None:
+        """Speichert XREAD-Antwort und Ping-Status."""
+        self.response = response
+        self.ping_ok = ping_ok
+        self.calls: list[dict[str, object]] = []
+
+    async def xread(
+        self,
+        streams: dict[str, str],
+        *,
+        count: int | None = None,
+        block: int | None = None,
+    ) -> list[tuple[str, list[tuple[str, dict[str, str]]]]] | None:
+        """Zeichnet die XREAD-Parameter auf und liefert die Antwort."""
+        self.calls.append({"streams": streams, "count": count, "block": block})
+        return self.response
+
+    async def ping(self) -> bool:
+        """Liefert den konfigurierten Redis-Status."""
+        return self.ping_ok
+
+
+def _ok_payload(calculation_id: UUID) -> dict[str, str]:
+    """Erzeugt ein Erfolgs-Payload im Format des Backend-Workers."""
+    return {
+        "status": "ok",
+        "calculation_id": str(calculation_id),
+        "operand_a": "12.5",
+        "operator": "*",
+        "operand_b": "4",
+        "result": "50",
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "traceparent": "",
+    }
+
+
+async def test_result_reader_returns_record_and_uses_block_timeout() -> None:
+    """``await_result`` liest den Stream-Key mit BLOCK-Timeout und baut den Datensatz."""
+    calculation_id = uuid4()
+    key = f"calc:result:{calculation_id}"
+    redis = FakeRedis(response=[(key, [("1-0", _ok_payload(calculation_id))])])
+    reader = ResultStreamReader(redis)
+
+    record = await reader.await_result(calculation_id, timeout_ms=777)
+
+    assert record.calculation_id == calculation_id
+    assert record.result == "50"
+    assert redis.calls == [{"streams": {key: "0-0"}, "count": 1, "block": 777}]
+
+
+async def test_result_reader_maps_error_status_to_backend_error() -> None:
+    """``status=error`` wird als ``BackendComputationError`` gemeldet."""
+    calculation_id = uuid4()
+    key = f"calc:result:{calculation_id}"
+    redis = FakeRedis(
+        response=[
+            (
+                key,
+                [
+                    (
+                        "1-0",
+                        {
+                            "status": "error",
+                            "error_code": "INTERNAL_ERROR",
+                            "detail": "Berechnung fehlgeschlagen",
+                            "traceparent": "",
+                        },
+                    )
+                ],
+            )
+        ]
+    )
+    reader = ResultStreamReader(redis)
+
+    with pytest.raises(BackendComputationError, match="Berechnung fehlgeschlagen"):
+        await reader.await_result(calculation_id)
+
+
+async def test_result_reader_empty_response_is_timeout() -> None:
+    """Ein leeres XREAD-Ergebnis wird als ``ResultTimeoutError`` gemeldet."""
+    redis = FakeRedis(response=None)
+    reader = ResultStreamReader(redis)
+
+    with pytest.raises(ResultTimeoutError):
+        await reader.await_result(uuid4(), timeout_ms=5)
+
+
+async def test_result_reader_ping_reports_redis_status() -> None:
+    """``ping`` meldet den Redis-Status und schluckt Verbindungsfehler."""
+    assert await ResultStreamReader(FakeRedis(ping_ok=True)).ping() is True
+    assert await ResultStreamReader(FakeRedis(ping_ok=False)).ping() is False
+
+
+# ---------------------------------------------------------------------------
+# OtelGateway
+# ---------------------------------------------------------------------------
+
+
+async def test_otel_gateway_forwards_payload_and_status() -> None:
+    """Das Gateway leitet Payload samt Content-Type weiter und liefert den Status."""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(202)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        status = await gateway.forward_traces(b"otlp-bytes", "application/x-protobuf")
+
+    assert status == 202
+    assert len(captured) == 1
+    assert str(captured[0].url) == "http://otel-collector:4318/v1/traces"
+    assert captured[0].headers["content-type"] == "application/x-protobuf"
+    assert captured[0].content == b"otlp-bytes"
+
+
+async def test_otel_gateway_maps_transport_error() -> None:
+    """Ein Transportfehler wird als ``OtelGatewayUnavailableError`` gemeldet."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Collector nicht erreichbar", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        with pytest.raises(OtelGatewayUnavailableError):
+            await gateway.forward_traces(b"{}", "application/json")
+
+
+async def test_otel_gateway_parses_health_and_span_metrics() -> None:
+    """Health-Status und Span-Zähler werden aus Collector-Endpunkten gelesen."""
+    metrics = "\n".join(
+        [
+            "# HELP otelcol_receiver_accepted_spans Akzeptierte Spans",
+            'otelcol_receiver_accepted_spans{receiver="otlp"} 7',
+            'otelcol_receiver_accepted_spans{receiver="otlp/2"} 3',
+            "otelcol_exporter_send_failed_spans 1",
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/":
+            return httpx.Response(200, text="Server available")
+        if request.url.path == "/metrics":
+            return httpx.Response(200, text=metrics)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        status = await gateway.check_collector_status()
+
+    assert status == CollectorStatus(healthy=True, accepted_spans=10, failed_spans=1)
+
+
+async def test_otel_gateway_reports_unhealthy_collector() -> None:
+    """Ist der Health-Endpunkt nicht erreichbar, gilt der Collector als unhealthy."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Collector nicht erreichbar", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        status = await gateway.check_collector_status()
+
+    assert status == CollectorStatus(healthy=False, accepted_spans=0, failed_spans=0)
+
+
+class FakePool:
+    """Minimaler asyncpg-Pool-Ersatz für ``fetch`` und ``fetchval``."""
+
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        """Speichert die zurückzugebenden Zeilen."""
+        self.rows = rows
+        self.queries: list[str] = []
+
+    async def fetch(
+        self,
+        query: str,
+        *args: object,
+    ) -> Sequence[Mapping[str, object]]:
+        """Zeichnet die Abfrage auf und liefert die vorbereiteten Zeilen."""
+        del args
+        self.queries.append(query)
+        return self.rows
+
+    async def fetchval(self, query: str, *args: object) -> object:
+        """Zeichnet die Abfrage auf und liefert ``1`` als Ping-Ergebnis."""
+        del args
+        self.queries.append(query)
+        return 1
+
+
+def test_fake_pool_matches_database_protocol() -> None:
+    """Der Test-Fake erfüllt das strukturelle ``DatabasePool``-Protokoll."""
+    pool: DatabasePool = FakePool([])
+    assert pool is not None
