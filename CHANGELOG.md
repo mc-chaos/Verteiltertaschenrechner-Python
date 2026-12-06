@@ -9,6 +9,10 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Changed
 
+- Nginx instrumentiert den OTLP-Ingest-Pfad nicht mehr und leitet dort
+  `traceparent`/`tracestate` nicht weiter. Andere Pfade unter `/otel/` liefern
+  unmittelbar HTTP `404`, ohne auf `location /` zurückzufallen oder Nginx-Spans
+  zu erzeugen.
 - Das Nginx-Gateway begrenzt `/api/` auf `30r/s` mit `burst=60 nodelay` und
   antwortet bei Überschreitung mit HTTP `429`; das OTLP-Limit bleibt separat.
 - Der Backend-Worker begrenzt parallele Ausführungen standardmäßig auf 16 und

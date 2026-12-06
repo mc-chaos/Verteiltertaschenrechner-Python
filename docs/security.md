@@ -57,6 +57,10 @@ verwendet eine eigene Zone und gilt zusätzlich zum separaten Limit für
 maximal 256 KiB und ist mit `10r/s` sowie `burst=20 nodelay` rate-limitiert.
 Nicht-`POST`-Aufrufe und zu große Payloads werden am Gateway abgewiesen, bevor
 sie den Collector erreichen.
+Für diesen Ingest-Pfad sind Nginx-Tracing und die Verarbeitung des Trace-Kontexts
+abgeschaltet; `traceparent` und `tracestate` werden vom Proxy nicht
+weitergeleitet. Alle anderen Pfade unter `/otel/` antworten unmittelbar mit
+HTTP `404` und fallen weder auf `location /` zurück noch erzeugen sie Nginx-Spans.
 
 ## Secret-Scan
 
