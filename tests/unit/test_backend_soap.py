@@ -9,6 +9,7 @@ damit weder PostgreSQL noch Redis für die schnellen Unit-Tests benötigt werden
 """
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, ClassVar, cast
@@ -17,7 +18,13 @@ from uuid import UUID
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
 import pytest
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 import services.backend.app as backend_app_module
 from services.backend.app import create_backend_app
@@ -26,6 +33,7 @@ from services.backend.mq_publisher import ResultStreamPublisher
 from services.backend.repository import CalculationRepository
 from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
+from services.shared.otel import OtelStdlibLoggingHandler
 from services.shared.soap_protocol import (
     SOAP_ACTION_SUBMIT,
     build_submit_request_xml,
@@ -645,6 +653,164 @@ async def test_backend_lifespan_passes_stateless_pool_reset(
     assert pool.closed is True
     assert len(_FakeRedisClient.instances) == 1
     assert _FakeRedisClient.instances[0].closed is True
+
+
+def _metric_points(reader: InMemoryMetricReader, name: str) -> list[Any]:
+    """Sammelt alle Datenpunkte einer Metrik aus einem In-Memory-Reader."""
+    points: list[Any] = []
+    data = reader.get_metrics_data()
+    if data is None:
+        return points
+    for resource_metrics in data.resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                if metric.name == name:
+                    points.extend(cast(Any, metric.data).data_points)
+    return points
+
+
+async def test_backend_records_metrics_and_trace_correlated_logs() -> None:
+    """Backend emittiert Custom-Metriken und Logs mit aktiver Trace-ID."""
+    reader = InMemoryMetricReader()
+    meter_provider = MeterProvider(metric_readers=[reader])
+    span_exporter = InMemorySpanExporter()
+    tracer_provider = TracerProvider()
+    tracer_provider.add_span_processor(SimpleSpanProcessor(span_exporter))
+    log_exporter = InMemoryLogRecordExporter()
+    logger_provider = LoggerProvider()
+    logger_provider.add_log_record_processor(SimpleLogRecordProcessor(log_exporter))
+
+    repository = FakeRepository([])
+    publisher = FakePublisher([])
+    app = create_backend_app(
+        settings=BackendSettings(),
+        repository=repository,
+        publisher=publisher,
+        tracer_provider=tracer_provider,
+        meter_provider=meter_provider,
+        logger_provider=logger_provider,
+    )
+    command = SubmitCalculationCommand(
+        calculation_id=_CALCULATION_ID,
+        operand_a="12.5",
+        operator="*",
+        operand_b="4",
+    )
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.post(
+                "/ws/calculator",
+                content=build_submit_request_xml(command),
+                headers={"Content-Type": "text/xml; charset=utf-8"},
+            )
+        await _await_event(publisher.success_event)
+        await app.state.worker.drain()
+
+        counter_points = _metric_points(reader, "calculator.backend.calculations")
+        histogram_points = _metric_points(reader, "calculator.backend.compute.duration")
+        records = [entry.log_record for entry in log_exporter.get_finished_logs()]
+        compute_span = next(
+            span for span in span_exporter.get_finished_spans() if span.name == "calculator.compute"
+        )
+    finally:
+        tracer_provider.shutdown()
+        meter_provider.shutdown()
+        logger_provider.shutdown()
+
+    assert response.status_code == 202
+    assert any(
+        point.attributes == {"operator": "*", "status": "ok"} and point.value == 1
+        for point in counter_points
+    )
+    assert histogram_points
+    assert histogram_points[0].attributes == {"operator": "*"}
+    computation_logs = [record for record in records if "persistiert" in str(record.body)]
+    assert computation_logs
+    assert compute_span.context is not None
+    assert computation_logs[0].trace_id == compute_span.context.trace_id
+
+
+async def test_backend_records_rejected_metric_on_soap_fault() -> None:
+    """Ein SOAP-Fault zählt als ``status=rejected`` mit erkanntem Operator."""
+    reader = InMemoryMetricReader()
+    meter_provider = MeterProvider(metric_readers=[reader])
+    app = create_backend_app(
+        settings=BackendSettings(),
+        repository=FakeRepository([]),
+        publisher=FakePublisher([]),
+        tracer_provider=TracerProvider(),
+        meter_provider=meter_provider,
+        logger_provider=LoggerProvider(),
+    )
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.post(
+                "/ws/calculator",
+                content=_raw_submit_request("/", "0"),
+                headers={"Content-Type": "text/xml; charset=utf-8"},
+            )
+        counter_points = _metric_points(reader, "calculator.backend.calculations")
+    finally:
+        meter_provider.shutdown()
+
+    assert response.status_code == 400
+    assert any(
+        point.attributes == {"operator": "/", "status": "rejected"} for point in counter_points
+    )
+
+
+def test_backend_log_handler_is_attached_only_once() -> None:
+    """Mehrere App-Erzeugungen erzeugen keinen doppelten OTel-Log-Handler."""
+    first_provider = LoggerProvider()
+    second_provider = LoggerProvider()
+    create_backend_app(
+        settings=BackendSettings(),
+        repository=FakeRepository([]),
+        publisher=FakePublisher([]),
+        tracer_provider=TracerProvider(),
+        logger_provider=first_provider,
+    )
+    create_backend_app(
+        settings=BackendSettings(),
+        repository=FakeRepository([]),
+        publisher=FakePublisher([]),
+        tracer_provider=TracerProvider(),
+        logger_provider=second_provider,
+    )
+    handlers = [
+        handler
+        for handler in logging.getLogger("calculator.backend").handlers
+        if isinstance(handler, OtelStdlibLoggingHandler)
+    ]
+    assert len(handlers) == 1
+
+
+async def test_repository_prepends_sqlcommenter_inside_active_span() -> None:
+    """Ein aktiver Span erzeugt den SQLCommenter-traceparent-Kommentar."""
+    tracer_provider = TracerProvider()
+    tracer = tracer_provider.get_tracer("sqlcommenter-test")
+    created_at = datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC)
+    stub = StubDatabasePool(created_at)
+    repository = CalculationRepository(cast(Any, stub))
+    command = SubmitCalculationCommand(
+        calculation_id=_CALCULATION_ID,
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+    try:
+        with tracer.start_as_current_span("sql-span"):
+            await repository.insert_calculation(command, Decimal("3"))
+    finally:
+        tracer_provider.shutdown()
+
+    sql = stub.fetchval_calls[0][0]
+    assert sql.startswith("/*traceparent='00-")
+    assert "*/ " in sql
+    assert "INSERT INTO calculations" in sql
+    assert "RETURNING created_at" in sql
 
 
 if __name__ == "__main__":

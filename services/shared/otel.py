@@ -5,11 +5,24 @@
 """OpenTelemetry-Konfiguration, W3C-Trace-Kontext und asynchrones TCP-Relay."""
 
 import asyncio
+import logging
 import socket
+import time
 from contextlib import suppress
 
+from opentelemetry import context as otel_context
 from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.grpc.log_exporter import OTLPLogExporter
+from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.logs import SeverityNumber
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import (
+    MetricReader,
+    PeriodicExportingMetricReader,
+)
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -17,6 +30,15 @@ from opentelemetry.trace import Link, ProxyTracerProvider
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 _BUFFER_SIZE = 65536
+_DEFAULT_METRIC_EXPORT_INTERVAL_MILLIS = 5000
+
+_SEVERITY_BY_LEVEL: dict[int, SeverityNumber] = {
+    logging.DEBUG: SeverityNumber.DEBUG,
+    logging.INFO: SeverityNumber.INFO,
+    logging.WARNING: SeverityNumber.WARN,
+    logging.ERROR: SeverityNumber.ERROR,
+    logging.CRITICAL: SeverityNumber.FATAL,
+}
 
 
 def configure_otel(
@@ -41,6 +63,129 @@ def configure_otel(
     if isinstance(trace.get_tracer_provider(), ProxyTracerProvider):
         trace.set_tracer_provider(provider)
     return provider
+
+
+def configure_otel_metrics(
+    service_name: str,
+    otlp_grpc_endpoint: str | None,
+    enable_export: bool = True,
+    export_interval_millis: int = _DEFAULT_METRIC_EXPORT_INTERVAL_MILLIS,
+) -> MeterProvider:
+    """Konfiguriert einen SDK-MeterProvider mit optionalem OTLP/gRPC-Export.
+
+    Args:
+        service_name: Wert für das Resource-Attribut ``service.name``.
+        otlp_grpc_endpoint: OTLP/gRPC-Ziel; ``None`` deaktiviert den Export.
+        enable_export: Schaltet den periodischen Export bei gesetztem Ziel frei.
+        export_interval_millis: Exportintervall in Millisekunden.
+
+    Returns:
+        Der konfigurierte, aufruferseitig herunterzufahrende Provider.
+    """
+    readers: list[MetricReader] = []
+    if enable_export and otlp_grpc_endpoint:
+        exporter = OTLPMetricExporter(endpoint=otlp_grpc_endpoint, insecure=True)
+        readers.append(
+            PeriodicExportingMetricReader(
+                exporter,
+                export_interval_millis=export_interval_millis,
+            )
+        )
+    return MeterProvider(
+        metric_readers=readers,
+        resource=Resource.create({"service.name": service_name}),
+    )
+
+
+def configure_otel_logs(
+    service_name: str,
+    otlp_grpc_endpoint: str | None,
+    enable_export: bool = True,
+) -> LoggerProvider:
+    """Konfiguriert einen SDK-LoggerProvider mit optionalem OTLP/gRPC-Export.
+
+    Args:
+        service_name: Wert für das Resource-Attribut ``service.name``.
+        otlp_grpc_endpoint: OTLP/gRPC-Ziel; ``None`` deaktiviert den Export.
+        enable_export: Schaltet den Batch-Export bei gesetztem Ziel frei.
+
+    Returns:
+        Der konfigurierte, aufruferseitig herunterzufahrende Provider.
+    """
+    provider = LoggerProvider(resource=Resource.create({"service.name": service_name}))
+    if enable_export and otlp_grpc_endpoint:
+        exporter = OTLPLogExporter(endpoint=otlp_grpc_endpoint, insecure=True)
+        provider.add_log_record_processor(BatchLogRecordProcessor(exporter))
+    return provider
+
+
+class OtelStdlibLoggingHandler(logging.Handler):
+    """Brückt Python-``logging``-Records in korrelierte OTLP-LogRecords.
+
+    Der Handler übernimmt den beim Emittieren aktiven OpenTelemetry-Kontext,
+    sodass Trace- und Span-ID automatisch an jedes LogRecord angehängt werden.
+    """
+
+    def __init__(
+        self,
+        logger_provider: LoggerProvider,
+        level: int = logging.NOTSET,
+    ) -> None:
+        """Speichert den Ziel-LoggerProvider.
+
+        Args:
+            logger_provider: Provider, an den die Records weitergereicht werden.
+            level: Minimaler Log-Level des Handlers.
+        """
+        super().__init__(level)
+        self._logger_provider = logger_provider
+
+    def set_logger_provider(self, logger_provider: LoggerProvider) -> None:
+        """Aktualisiert den Ziel-Provider ohne einen zweiten Handler zu erzeugen."""
+        self._logger_provider = logger_provider
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Wandelt einen ``logging.LogRecord`` in ein OTLP-LogRecord um.
+
+        Args:
+            record: Standard-Python-LogRecord aus ``logging``.
+        """
+        try:
+            timestamp_ns = int(record.created * 1_000_000_000)
+            severity = _SEVERITY_BY_LEVEL.get(record.levelno, SeverityNumber.INFO)
+            self._logger_provider.get_logger(record.name).emit(
+                timestamp=timestamp_ns,
+                observed_timestamp=time.time_ns(),
+                context=otel_context.get_current(),
+                severity_number=severity,
+                severity_text=record.levelname,
+                body=self.format(record),
+                attributes={
+                    "code.function": record.funcName,
+                    "code.lineno": record.lineno,
+                    "logger.name": record.name,
+                },
+            )
+        except Exception:
+            self.handleError(record)
+
+
+def sql_with_traceparent(sql: str) -> str:
+    """Ergänzt SQL um einen SQLCommenter-``traceparent``-Kommentar.
+
+    Der Kommentar wird von ``pg_otel`` in PostgreSQL 16 nativ ausgewertet.
+
+    Args:
+        sql: Auszuführendes SQL-Statement.
+
+    Returns:
+        Das Statement mit vorangestelltem SQLCommenter-Kommentar oder
+        unverändert, wenn kein aktiver Trace-Kontext vorliegt.
+    """
+    traceparent = current_traceparent()
+    if traceparent:
+        return f"/*traceparent='{traceparent}'*/ {sql}"
+    return sql
 
 
 def current_traceparent() -> str:

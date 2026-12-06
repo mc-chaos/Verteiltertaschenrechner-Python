@@ -246,12 +246,30 @@ class FakeOtelGateway:
     def __init__(self) -> None:
         """Initialisiert einen gesunden Collector-Status."""
         self.forward_calls: list[tuple[bytes, str]] = []
-        self.status = CollectorStatus(healthy=True, accepted_spans=42, failed_spans=0)
+        self.forward_signals: list[tuple[str, bytes, str]] = []
+        self.status = CollectorStatus(
+            healthy=True,
+            accepted_spans=42,
+            failed_spans=0,
+            accepted_metric_points=21,
+            accepted_log_records=11,
+        )
+
+    async def forward_signal(
+        self,
+        signal: str,
+        body: bytes,
+        content_type: str,
+    ) -> int:
+        """Zeichnet Signal und Payload auf und bestätigt ihn mit ``202``."""
+        self.forward_signals.append((signal, body, content_type))
+        if signal == "traces":
+            self.forward_calls.append((body, content_type))
+        return 202
 
     async def forward_traces(self, body: bytes, content_type: str) -> int:
         """Zeichnet den OTLP-Payload auf und bestätigt ihn mit ``202``."""
-        self.forward_calls.append((body, content_type))
-        return 202
+        return await self.forward_signal("traces", body, content_type)
 
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert den vorbereiteten Collector-Status."""
@@ -521,6 +539,32 @@ async def test_otel_gateway_rejects_oversized_payload_and_wrong_method() -> None
     assert oversized.status_code == 413
     assert wrong_method.status_code == 405
     assert harness.otel.forward_calls == []
+
+
+async def test_otel_metrics_and_logs_routes_forward_and_health_reports_counters() -> None:
+    """Metrik-/Log-Routen leiten weiter; Readiness meldet alle Zähler."""
+    async with _harness() as harness:
+        metrics_response = await harness.frontend.post(
+            "/otel/v1/metrics",
+            content=b'{"resourceMetrics":[]}',
+            headers={"content-type": "application/json"},
+        )
+        logs_response = await harness.frontend.post(
+            "/otel/v1/logs",
+            content=b'{"resourceLogs":[]}',
+            headers={"content-type": "application/json"},
+        )
+        health_response = await harness.frontend.get("/api/health")
+
+    assert metrics_response.status_code == 202
+    assert logs_response.status_code == 202
+    assert harness.otel.forward_signals == [
+        ("metrics", b'{"resourceMetrics":[]}', "application/json"),
+        ("logs", b'{"resourceLogs":[]}', "application/json"),
+    ]
+    body = cast(dict[str, object], health_response.json())
+    assert body["accepted_metric_points"] == 21
+    assert body["accepted_log_records"] == 11
 
 
 def _span_url(span: ReadableSpan) -> str:

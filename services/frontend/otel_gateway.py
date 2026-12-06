@@ -7,7 +7,7 @@
 import asyncio
 import re
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
@@ -27,23 +27,34 @@ class OtelGatewayUnavailableError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class CollectorStatus:
-    """Health-Status und Span-Zähler des OTel-Collectors."""
+    """Health-Status und Signal-Zähler des OTel-Collectors."""
 
     healthy: bool
     accepted_spans: int
     failed_spans: int
+    accepted_metric_points: int = 0
+    accepted_log_records: int = 0
 
 
 @runtime_checkable
 class OtelGatewayProtocol(Protocol):
     """Schnittstelle für OTLP-Weiterleitung und Collector-Readiness."""
 
+    async def forward_signal(
+        self,
+        signal: Literal["traces", "metrics", "logs"],
+        body: bytes,
+        content_type: str,
+    ) -> int:
+        """Leitet einen OTLP-HTTP-Payload eines Signals weiter."""
+        ...
+
     async def forward_traces(self, body: bytes, content_type: str) -> int:
         """Leitet einen OTLP-HTTP-Payload weiter und liefert den Upstream-Status."""
         ...
 
     async def check_collector_status(self) -> CollectorStatus:
-        """Liest Health-Endpunkt und Span-Zähler des Collectors."""
+        """Liest Health-Endpunkt und Signal-Zähler des Collectors."""
         ...
 
 
@@ -71,17 +82,26 @@ class OtelGateway:
         traces_url: str,
         health_url: str,
         metrics_url: str,
+        metrics_export_url: str | None = None,
+        logs_export_url: str | None = None,
     ) -> None:
         """Speichert HTTP-Client und Collector-Endpunkte.
 
         Args:
             client: Async-HTTP-Client mit begrenztem Timeout.
-            traces_url: OTLP/HTTP-Ziel des Collectors.
+            traces_url: OTLP/HTTP-Ziel für Traces.
             health_url: Health-Endpunkt des Collectors.
             metrics_url: Prometheus-Metriken des Collectors.
+            metrics_export_url: OTLP/HTTP-Ziel für Metriken; sonst abgeleitet.
+            logs_export_url: OTLP/HTTP-Ziel für Logs; sonst abgeleitet.
         """
         self._client = client
-        self._traces_url = traces_url
+        base_url = traces_url.rsplit("/v1/", 1)[0]
+        self._signal_urls: dict[Literal["traces", "metrics", "logs"], str] = {
+            "traces": traces_url,
+            "metrics": metrics_export_url or f"{base_url}/v1/metrics",
+            "logs": logs_export_url or f"{base_url}/v1/logs",
+        }
         self._health_url = health_url
         self._metrics_url = metrics_url
 
@@ -98,16 +118,38 @@ class OtelGateway:
         Raises:
             OtelGatewayUnavailableError: Wenn der Collector nicht erreichbar ist.
         """
+        return await self.forward_signal("traces", body, content_type)
+
+    async def forward_signal(
+        self,
+        signal: Literal["traces", "metrics", "logs"],
+        body: bytes,
+        content_type: str,
+    ) -> int:
+        """Leitet einen OTLP-Payload an ``/v1/{signal}`` weiter.
+
+        Args:
+            signal: OTLP-Signal, das weitergeleitet wird.
+            body: Rohe OTLP-Bytes (maximal vom Aufrufer begrenzt).
+            content_type: Ursprünglicher ``Content-Type``-Header.
+
+        Returns:
+            Der HTTP-Status des Collectors.
+
+        Raises:
+            OtelGatewayUnavailableError: Wenn der Collector nicht erreichbar ist.
+        """
+        target_url = self._signal_urls[signal]
         try:
             with suppress_instrumentation():
                 response = await self._client.post(
-                    self._traces_url,
+                    target_url,
                     content=body,
                     headers={"content-type": content_type},
                 )
         except httpx.HTTPError as exc:
             raise OtelGatewayUnavailableError(
-                f"OTel-Collector unter {self._traces_url} ist nicht erreichbar."
+                f"OTel-Collector unter {target_url} ist nicht erreichbar."
             ) from exc
         return response.status_code
 
@@ -125,6 +167,8 @@ class OtelGateway:
         )
         accepted_spans = 0
         failed_spans = 0
+        accepted_metric_points = 0
+        accepted_log_records = 0
         if not isinstance(metrics_response, BaseException) and metrics_response.status_code == 200:
             accepted_spans = _sum_metric(
                 metrics_response.text,
@@ -134,9 +178,19 @@ class OtelGateway:
                 metrics_response.text,
                 "otelcol_exporter_send_failed_spans",
             )
+            accepted_metric_points = _sum_metric(
+                metrics_response.text,
+                "otelcol_receiver_accepted_metric_points",
+            )
+            accepted_log_records = _sum_metric(
+                metrics_response.text,
+                "otelcol_receiver_accepted_log_records",
+            )
 
         return CollectorStatus(
             healthy=healthy,
             accepted_spans=accepted_spans,
             failed_spans=failed_spans,
+            accepted_metric_points=accepted_metric_points,
+            accepted_log_records=accepted_log_records,
         )

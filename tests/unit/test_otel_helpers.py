@@ -5,17 +5,27 @@
 """Unit-Tests für die OpenTelemetry-Helfer und das TCP-Relay."""
 
 import asyncio
+import logging
 import re
+from typing import Any, cast
 
 from opentelemetry import trace
+from opentelemetry.logs import SeverityNumber
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
 
 from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.otel import (
     AsyncTcpRelay,
+    OtelStdlibLoggingHandler,
     configure_otel,
+    configure_otel_logs,
+    configure_otel_metrics,
     current_traceparent,
     span_link_from_traceparent,
+    sql_with_traceparent,
 )
 
 _TRACEPARENT_PATTERN = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
@@ -155,3 +165,76 @@ def test_tracer_provider_type_is_sdk_provider() -> None:
         assert isinstance(provider, TracerProvider)
     finally:
         provider.shutdown()
+
+
+def test_configure_otel_metrics_returns_provider_with_service_name() -> None:
+    """configure_otel_metrics setzt den Service-Namen als Resource-Attribut."""
+    provider = configure_otel_metrics("calculator-unit-test", None, enable_export=False)
+    try:
+        assert isinstance(provider, MeterProvider)
+        config = cast(Any, provider)._sdk_config
+        assert config.resource.attributes["service.name"] == "calculator-unit-test"
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_logs_returns_provider_with_service_name() -> None:
+    """configure_otel_logs setzt den Service-Namen als Resource-Attribut."""
+    provider = configure_otel_logs("calculator-unit-test", None, enable_export=False)
+    try:
+        assert isinstance(provider, LoggerProvider)
+        assert provider.resource.attributes["service.name"] == "calculator-unit-test"
+    finally:
+        provider.shutdown()
+
+
+def test_sql_with_traceparent_without_span_is_unchanged() -> None:
+    """Ohne aktiven Span bleibt das SQL unverändert."""
+    configure_otel("calculator-unit-test", None, enable_export=False)
+    assert sql_with_traceparent("SELECT 1") == "SELECT 1"
+
+
+def test_sql_with_traceparent_formats_sqlcommenter() -> None:
+    """Im aktiven Span wird der SQLCommenter-Kommentar vorangestellt."""
+    provider = configure_otel("calculator-unit-test", None, enable_export=False)
+    try:
+        tracer = provider.get_tracer("test")
+        with tracer.start_as_current_span("sql-span"):
+            sql = sql_with_traceparent("SELECT 1")
+    finally:
+        provider.shutdown()
+
+    assert sql.startswith("/*traceparent='00-")
+    assert sql.endswith("*/ SELECT 1")
+
+
+def test_stdlib_logging_handler_emits_trace_correlated_record() -> None:
+    """Der Handler übernimmt Trace-/Span-ID aus dem aktiven OTel-Kontext."""
+    log_exporter = InMemoryLogRecordExporter()
+    logger_provider = LoggerProvider()
+    logger_provider.add_log_record_processor(SimpleLogRecordProcessor(log_exporter))
+    tracer_provider = TracerProvider()
+    handler = OtelStdlibLoggingHandler(logger_provider)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    test_logger = logging.getLogger("calculator.unit.log-bridge")
+    test_logger.handlers = [handler]
+    test_logger.setLevel(logging.INFO)
+    test_logger.propagate = False
+    try:
+        with tracer_provider.get_tracer("test").start_as_current_span("log-span"):
+            test_logger.info("Hallo Log-Bridge")
+        records = [entry.log_record for entry in log_exporter.get_finished_logs()]
+    finally:
+        tracer_provider.shutdown()
+        logger_provider.shutdown()
+
+    assert len(records) == 1
+    record = records[0]
+    assert record.body == "Hallo Log-Bridge"
+    assert record.severity_number == SeverityNumber.INFO
+    assert record.severity_text == "INFO"
+    assert record.trace_id != 0
+    assert record.span_id != 0
+    assert record.attributes is not None
+    assert record.attributes["logger.name"] == "calculator.unit.log-bridge"
+    assert cast(int, record.attributes["code.lineno"]) > 0

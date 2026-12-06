@@ -7,6 +7,8 @@
 # pyright: reportMissingTypeStubs=false
 
 import asyncio
+import logging
+import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Literal, cast
@@ -17,6 +19,9 @@ from fastapi.responses import Response
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
+from opentelemetry.metrics import Counter
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import Tracer
 from pydantic import ValidationError
@@ -33,7 +38,12 @@ from services.backend.repository import (
 )
 from services.backend.worker import CalculationWorker, WorkerOverloadedError
 from services.shared.db_pool import reset_stateless_pg_connection
-from services.shared.otel import configure_otel
+from services.shared.otel import (
+    OtelStdlibLoggingHandler,
+    configure_otel,
+    configure_otel_logs,
+    configure_otel_metrics,
+)
 from services.shared.soap_protocol import (
     SoapClientFaultError,
     SoapEnvelopeError,
@@ -49,6 +59,46 @@ _FAULT_STATUS = 400
 _UNAVAILABLE_STATUS = 503
 _MAX_SOAP_BODY_BYTES = 64 * 1024
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
+_BACKEND_LOGGER_NAME = "calculator.backend"
+_METER_NAME = "calculator.backend"
+_OPERATOR_PATTERN = re.compile(rb"<(?:\w+:)?operator>\s*([+\-*/])\s*</(?:\w+:)?operator>")
+
+
+def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
+    """Hängt den OTel-Bridge-Handler höchstens einmal an den Backend-Logger.
+
+    Args:
+        logger_provider: Ziel-Provider für die korrelierten LogRecords.
+
+    Returns:
+        Der konfigurierte ``calculator.backend``-Logger.
+    """
+    logger = logging.getLogger(_BACKEND_LOGGER_NAME)
+    existing = next(
+        (handler for handler in logger.handlers if isinstance(handler, OtelStdlibLoggingHandler)),
+        None,
+    )
+    if existing is None:
+        logger.addHandler(OtelStdlibLoggingHandler(logger_provider))
+    else:
+        existing.set_logger_provider(logger_provider)
+    logger.setLevel(logging.INFO)
+    return logger
+
+
+def _operator_from_body(body: bytes) -> str:
+    """Liest den Operator best-effort aus einem abgelehnten SOAP-Body.
+
+    Args:
+        body: Rohe XML-Bytes des abgelehnten Requests.
+
+    Returns:
+        Der erkannte Operator oder ``"unknown"``.
+    """
+    match = _OPERATOR_PATTERN.search(body)
+    if match is None:
+        return "unknown"
+    return match.group(1).decode("ascii")
 
 
 def _soap_fault_response(
@@ -78,19 +128,23 @@ def create_backend_app(
     repository: CalculationRepositoryProtocol | None = None,
     publisher: ResultStreamPublisherProtocol | None = None,
     tracer_provider: TracerProvider | None = None,
+    meter_provider: MeterProvider | None = None,
+    logger_provider: LoggerProvider | None = None,
 ) -> FastAPI:
     """Erzeugt die konfigurierte Backend-Anwendung.
 
     Werden ``repository`` und ``publisher`` nicht übergeben, erzeugt der
     Lifespan echte asyncpg-/Redis-Ressourcen und instrumentiert die Treiber.
-    Tests und Integrations-Suiten können Fakes und einen eigenen
-    ``TracerProvider`` übergeben, ohne Netzwerkverbindungen zu öffnen.
+    Tests und Integrations-Suiten können Fakes und eigene Provider übergeben,
+    ohne Netzwerkverbindungen zu öffnen.
 
     Args:
         settings: Optionale Laufzeitkonfiguration; sonst aus der Umgebung.
         repository: Optionale Persistenz-Schnittstelle.
         publisher: Optionale MQ-Schnittstelle.
         tracer_provider: Optionaler TracerProvider; sonst aus der Umgebung.
+        meter_provider: Optionaler MeterProvider; sonst aus der Umgebung.
+        logger_provider: Optionaler LoggerProvider; sonst aus der Umgebung.
 
     Returns:
         Konfigurierte FastAPI-Anwendung mit SOAP-, WSDL- und Health-Endpunkten.
@@ -99,6 +153,22 @@ def create_backend_app(
     provider = tracer_provider or configure_otel(
         service_name=resolved_settings.service_name,
         otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
+    )
+    owns_meter_provider = meter_provider is None
+    resolved_meter_provider = meter_provider or configure_otel_metrics(
+        service_name=resolved_settings.service_name,
+        otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
+    )
+    owns_logger_provider = logger_provider is None
+    resolved_logger_provider = logger_provider or configure_otel_logs(
+        service_name=resolved_settings.service_name,
+        otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
+    )
+    logger = _ensure_otel_log_handler(resolved_logger_provider)
+    meter = resolved_meter_provider.get_meter(_METER_NAME)
+    calculations_counter: Counter = meter.create_counter(
+        "calculator.backend.calculations",
+        unit="1",
     )
     tracer = provider.get_tracer(__name__)
     worker_tasks: set[asyncio.Task[None]] = set()
@@ -110,6 +180,8 @@ def create_backend_app(
             worker_tasks,
             max_concurrency=resolved_settings.worker_max_concurrency,
             max_pending=resolved_settings.worker_max_pending,
+            meter_provider=resolved_meter_provider,
+            logger=logger,
         )
         if repository is not None and publisher is not None
         else None
@@ -165,6 +237,8 @@ def create_backend_app(
                 cast(set[asyncio.Task[None]], application.state.worker_tasks),
                 max_concurrency=current_settings.worker_max_concurrency,
                 max_pending=current_settings.worker_max_pending,
+                meter_provider=resolved_meter_provider,
+                logger=cast(logging.Logger, application.state.logger),
             )
             application.state.worker = active_worker
 
@@ -176,6 +250,10 @@ def create_backend_app(
                 await redis_client.aclose()
             if pool is not None:
                 await pool.close()
+            if owns_logger_provider:
+                resolved_logger_provider.shutdown()
+            if owns_meter_provider:
+                resolved_meter_provider.shutdown()
 
     app = FastAPI(
         title="Verteilter Taschenrechner Backend",
@@ -184,7 +262,11 @@ def create_backend_app(
     )
     app.state.settings = resolved_settings
     app.state.tracer_provider = provider
+    app.state.meter_provider = resolved_meter_provider
+    app.state.logger_provider = resolved_logger_provider
     app.state.tracer = tracer
+    app.state.logger = logger
+    app.state.calculations_counter = calculations_counter
     app.state.repository = repository
     app.state.publisher = publisher
     app.state.pool = None
@@ -195,6 +277,7 @@ def create_backend_app(
     FastAPIInstrumentor.instrument_app(
         app,
         tracer_provider=provider,
+        meter_provider=resolved_meter_provider,
         excluded_urls="/healthz",
         exclude_spans=_EXCLUDE_SPANS,
     )
@@ -225,16 +308,28 @@ def create_backend_app(
         """Validiert den SOAP-Request und nimmt ihn zur asynchronen Berechnung an."""
         body = await request.body()
         if len(body) > _MAX_SOAP_BODY_BYTES:
+            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
+            logger.warning("SOAP-Request wurde wegen Überschreitung des Größenlimits abgewiesen.")
             return _soap_fault_response(
                 "Der SOAP-Request überschreitet das erlaubte Größenlimit von 64 KiB."
             )
         try:
             command = parse_submit_request_xml(body)
         except (SoapEnvelopeError, SoapClientFaultError, ValidationError) as exc:
+            calculations_counter.add(
+                1,
+                {"operator": _operator_from_body(body), "status": "rejected"},
+            )
+            logger.warning("SOAP-Request wurde abgewiesen: %s", exc)
             return _soap_fault_response(str(exc))
 
         active_worker = cast(CalculationWorker | None, app.state.worker)
         if active_worker is None:
+            calculations_counter.add(
+                1,
+                {"operator": command.operator, "status": "rejected"},
+            )
+            logger.warning("SOAP-Request wurde abgewiesen: Worker nicht initialisiert.")
             return Response(
                 content=build_soap_fault_xml(
                     "soapenv:Server",
@@ -247,11 +342,21 @@ def create_backend_app(
         try:
             active_worker.schedule(command)
         except WorkerOverloadedError as exc:
+            calculations_counter.add(
+                1,
+                {"operator": command.operator, "status": "rejected"},
+            )
+            logger.warning("SOAP-Request wurde abgewiesen: %s", exc)
             return _soap_fault_response(
                 str(exc),
                 status_code=_UNAVAILABLE_STATUS,
                 fault_code="soapenv:Server",
             )
+        logger.info(
+            "SOAP-Berechnung angenommen: operator=%s calculation_id=%s",
+            command.operator,
+            command.calculation_id,
+        )
         return Response(
             content=build_submit_response_xml(command.calculation_id),
             status_code=_ACCEPTED_STATUS,

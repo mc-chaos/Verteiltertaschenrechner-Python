@@ -279,6 +279,51 @@ def test_nginx_hardens_api_and_exact_otlp_proxy_routes() -> None:
         assert required_directive in config
 
 
+def test_browser_exports_otlp_metrics_and_logs() -> None:
+    """Prüft die OTLP/HTTP-JSON-Exporte für Browser-Metriken und -Logs."""
+    tracer = read_webui_asset("static/otel-browser.js")
+
+    for required_token in (
+        "export function exportBrowserMetric(name, value, attributes = [])",
+        "resourceMetrics",
+        "scopeMetrics",
+        "asDouble",
+        "timeUnixNano",
+        "gauge",
+        "export function exportBrowserLog(",
+        "resourceLogs",
+        "scopeLogs",
+        "severityNumber",
+        "severityText",
+        "stringValue: bodyText",
+        "logRecord.traceId",
+        "logRecord.spanId",
+        'fetch("/otel/v1/metrics"',
+        'fetch("/otel/v1/logs"',
+    ):
+        assert required_token in tracer
+
+    assert "webui.interaction.duration_ms" in tracer
+    assert 'exportBrowserLog(\n      "INFO",' in tracer
+
+
+def test_nginx_exposes_exact_otlp_metrics_and_logs_routes() -> None:
+    """Prüft die exakten, ungetracten Proxy-Routen für Metriken und Logs."""
+    config = read_webui_asset("nginx.conf")
+
+    for signal in ("metrics", "logs"):
+        block = extract_location_block(config, f"location = /otel/v1/{signal} {{")
+        for required_directive in (
+            "otel_trace off;",
+            "otel_trace_context ignore;",
+            "limit_except POST { deny all; }",
+            "client_max_body_size 256k;",
+            "limit_req zone=otel_limit burst=60 nodelay;",
+            f"proxy_pass http://frontend:8000/otel/v1/{signal};",
+        ):
+            assert required_directive in block
+
+
 def extract_location_block(config: str, location_header: str) -> str:
     """Schneidet einen Nginx-Location-Block anhand der öffnenden Klammer aus.
 

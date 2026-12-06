@@ -16,7 +16,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
@@ -30,6 +30,10 @@ from opentelemetry.instrumentation.asyncpg import (  # pyright: ignore[reportMis
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -179,14 +183,26 @@ class FakeOtelGateway:
         self.forward_status = forward_status
         self.forward_error = forward_error
         self.forward_calls: list[tuple[bytes, str]] = []
+        self.forward_signals: list[tuple[str, bytes, str]] = []
         self.status_calls = 0
 
-    async def forward_traces(self, body: bytes, content_type: str) -> int:
-        """Zeichnet Payload und Content-Type auf und liefert den Upstream-Status."""
-        self.forward_calls.append((body, content_type))
+    async def forward_signal(
+        self,
+        signal: str,
+        body: bytes,
+        content_type: str,
+    ) -> int:
+        """Zeichnet Signal, Payload und Content-Type auf und liefert den Status."""
+        self.forward_signals.append((signal, body, content_type))
+        if signal == "traces":
+            self.forward_calls.append((body, content_type))
         if self.forward_error is not None:
             raise self.forward_error
         return self.forward_status
+
+    async def forward_traces(self, body: bytes, content_type: str) -> int:
+        """Leitet einen Trace-Payload über :meth:`forward_signal` weiter."""
+        return await self.forward_signal("traces", body, content_type)
 
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert den vorbereiteten Collector-Status."""
@@ -620,6 +636,167 @@ async def test_otel_proxy_rejects_non_post_methods() -> None:
     assert response.status_code == 405
 
 
+async def test_otel_metrics_proxy_forwards_valid_payload() -> None:
+    """``/otel/v1/metrics`` reicht den Payload als Metrik-Signal weiter."""
+    otel = FakeOtelGateway(forward_status=200)
+    app = _make_app(otel=otel)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/otel/v1/metrics",
+            content=b'{"resourceMetrics":[]}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert response.status_code == 200
+    assert otel.forward_signals == [("metrics", b'{"resourceMetrics":[]}', "application/json")]
+
+
+async def test_otel_logs_proxy_forwards_valid_payload() -> None:
+    """``/otel/v1/logs`` reicht den Payload als Log-Signal weiter."""
+    otel = FakeOtelGateway(forward_status=202)
+    app = _make_app(otel=otel)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/otel/v1/logs",
+            content=b'{"resourceLogs":[]}',
+            headers={"content-type": "application/x-protobuf"},
+        )
+
+    assert response.status_code == 202
+    assert otel.forward_signals == [("logs", b'{"resourceLogs":[]}', "application/x-protobuf")]
+
+
+async def test_otel_metrics_and_logs_proxy_enforce_limits_and_content_type() -> None:
+    """Metrik- und Log-Routen nutzen dieselben 415-/413-Grenzen wie Traces."""
+    otel = FakeOtelGateway()
+    app = _make_app(otel=otel)
+
+    async with _client(app) as client:
+        metrics_oversized = await client.post(
+            "/otel/v1/metrics",
+            content=b"x" * (_MAX_OTEL_BYTES + 1),
+            headers={"content-type": "application/json"},
+        )
+        logs_wrong_type = await client.post(
+            "/otel/v1/logs",
+            content=b"payload",
+            headers={"content-type": "text/plain"},
+        )
+
+    assert metrics_oversized.status_code == 413
+    assert logs_wrong_type.status_code == 415
+    assert otel.forward_signals == []
+
+
+async def test_health_reports_metric_and_log_counters() -> None:
+    """Readiness meldet zusätzlich Metrik- und Log-Empfangszähler."""
+    otel = FakeOtelGateway(
+        status=CollectorStatus(
+            healthy=True,
+            accepted_spans=1,
+            failed_spans=0,
+            accepted_metric_points=5,
+            accepted_log_records=7,
+        )
+    )
+    app = _make_app(otel=otel)
+
+    async with _client(app) as client:
+        response = await client.get("/api/health")
+
+    body = cast(dict[str, object], response.json())
+    assert body["accepted_metric_points"] == 5
+    assert body["accepted_log_records"] == 7
+
+
+def _metric_points(
+    reader: InMemoryMetricReader,
+    name: str,
+) -> list[Any]:
+    """Sammelt alle Datenpunkte einer Metrik aus einem In-Memory-Reader."""
+    points: list[Any] = []
+    data = reader.get_metrics_data()
+    if data is None:
+        return points
+    for resource_metrics in data.resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                if metric.name == name:
+                    points.extend(cast(Any, metric.data).data_points)
+    return points
+
+
+async def test_frontend_records_custom_metrics_and_structured_logs() -> None:
+    """Frontend-Metriken und Logs werden pro Berechnung emittiert."""
+    reader = InMemoryMetricReader()
+    meter_provider = MeterProvider(metric_readers=[reader])
+    log_exporter = InMemoryLogRecordExporter()
+    logger_provider = LoggerProvider()
+    logger_provider.add_log_record_processor(SimpleLogRecordProcessor(log_exporter))
+    app = create_frontend_app(
+        settings=_settings(),
+        soap_client=FakeSoapClient(),
+        mq_reader=FakeMqReader(),
+        recent_reader=FakeRecentReader(),
+        otel_gateway=FakeOtelGateway(),
+        meter_provider=meter_provider,
+        logger_provider=logger_provider,
+    )
+    try:
+        async with _client(app) as client:
+            response = await client.post(
+                "/api/calculate",
+                json={"operand_a": "12.5", "operator": "*", "operand_b": "4"},
+            )
+
+        counter_points = _metric_points(reader, "calculator.frontend.requests")
+        histogram_points = _metric_points(reader, "calculator.frontend.mq_wait.duration")
+        records = [entry.log_record for entry in log_exporter.get_finished_logs()]
+    finally:
+        meter_provider.shutdown()
+        logger_provider.shutdown()
+
+    assert response.status_code == 200
+    assert any(
+        point.attributes == {"operator": "*", "outcome": "ok"} and point.value == 1
+        for point in counter_points
+    )
+    assert histogram_points
+    assert any("Berechnungsanfrage" in str(record.body) for record in records)
+    assert any("Berechnungsergebnis" in str(record.body) for record in records)
+
+
+async def test_frontend_records_timeout_outcome_metric() -> None:
+    """Eine Zeitüberschreitung wird als ``outcome=timeout`` gezählt."""
+    reader = InMemoryMetricReader()
+    meter_provider = MeterProvider(metric_readers=[reader])
+    app = create_frontend_app(
+        settings=_settings(),
+        soap_client=FakeSoapClient(),
+        mq_reader=FakeMqReader(error=ResultTimeoutError("kein Ergebnis")),
+        recent_reader=FakeRecentReader(),
+        otel_gateway=FakeOtelGateway(),
+        meter_provider=meter_provider,
+        logger_provider=LoggerProvider(),
+    )
+    try:
+        async with _client(app) as client:
+            response = await client.post(
+                "/api/calculate",
+                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+            )
+        counter_points = _metric_points(reader, "calculator.frontend.requests")
+    finally:
+        meter_provider.shutdown()
+
+    assert response.status_code == 504
+    assert any(
+        point.attributes == {"operator": "+", "outcome": "timeout"} for point in counter_points
+    )
+
+
 # ---------------------------------------------------------------------------
 # Health-Endpunkte
 # ---------------------------------------------------------------------------
@@ -641,6 +818,8 @@ async def test_health_returns_db_mq_and_collector_details() -> None:
         "collector_healthy": True,
         "accepted_spans": 42,
         "failed_spans": 0,
+        "accepted_metric_points": 0,
+        "accepted_log_records": 0,
     }
 
 

@@ -13,6 +13,7 @@ from typing import Protocol
 import asyncpg
 
 from services.shared.models import SubmitCalculationCommand
+from services.shared.otel import sql_with_traceparent
 
 _INSERT_CALCULATION_SQL = """
 INSERT INTO calculations (calculation_id, operand_a, operator, operand_b, result)
@@ -63,7 +64,7 @@ class CalculationRepository:
             asyncpg.PostgresError: Bei Datenbankfehlern, die der Worker behandelt.
         """
         created_at = await self._pool.fetchval(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-            _INSERT_CALCULATION_SQL,
+            sql_with_traceparent(_INSERT_CALCULATION_SQL),
             cmd.calculation_id,
             cmd.operand_a,
             cmd.operator,

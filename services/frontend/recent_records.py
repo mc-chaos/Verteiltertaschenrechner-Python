@@ -13,6 +13,7 @@ import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 
 from services.shared.decimal_math import format_decimal_fixed, format_utc_timestamp
 from services.shared.models import CalculationRecord
+from services.shared.otel import sql_with_traceparent
 
 _QUERY = """
 SELECT calculation_id, operand_a, operator, operand_b, result, created_at
@@ -91,7 +92,7 @@ class RecentCalculationsReader:
 
     async def fetch_latest_ten(self) -> list[CalculationRecord]:
         """Liefert maximal zehn Datensätze, sortiert nach ``created_at DESC, id DESC``."""
-        rows = await self._pool.fetch(_QUERY)
+        rows = await self._pool.fetch(sql_with_traceparent(_QUERY))
         return [_row_to_record(row) for row in rows]
 
     async def ping(self) -> bool:

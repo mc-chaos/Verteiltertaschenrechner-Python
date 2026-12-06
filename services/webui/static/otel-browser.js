@@ -120,6 +120,102 @@ async function exportBrowserSpan(
   );
 }
 
+export function exportBrowserMetric(name, value, attributes = []) {
+  const body = JSON.stringify({
+    resourceMetrics: [
+      {
+        resource: {
+          attributes: [
+            {
+              key: "service.name",
+              value: { stringValue: SERVICE_NAME },
+            },
+          ],
+        },
+        scopeMetrics: [
+          {
+            scope: { name: SERVICE_NAME },
+            metrics: [
+              {
+                name,
+                unit: "ms",
+                gauge: {
+                  dataPoints: [
+                    {
+                      asDouble: value,
+                      timeUnixNano: unixNanoNow(),
+                      attributes,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  return fetch("/otel/v1/metrics", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body,
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+export function exportBrowserLog(
+  severityText,
+  severityNumber,
+  bodyText,
+  traceContext = null,
+) {
+  const logRecord = {
+    timeUnixNano: unixNanoNow(),
+    severityNumber,
+    severityText,
+    body: { stringValue: bodyText },
+  };
+  if (traceContext?.traceId) {
+    logRecord.traceId = traceContext.traceId;
+  }
+  if (traceContext?.spanId) {
+    logRecord.spanId = traceContext.spanId;
+  }
+
+  const body = JSON.stringify({
+    resourceLogs: [
+      {
+        resource: {
+          attributes: [
+            {
+              key: "service.name",
+              value: { stringValue: SERVICE_NAME },
+            },
+          ],
+        },
+        scopeLogs: [
+          {
+            scope: { name: SERVICE_NAME },
+            logRecords: [logRecord],
+          },
+        ],
+      },
+    ],
+  });
+
+  return fetch("/otel/v1/logs", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body,
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
 function describeRequest(input, options) {
   const method = (
     options.method || (typeof input === "object" && input?.method) || "GET"
@@ -168,6 +264,18 @@ export async function withInteractionSpan(name, fn, parentContext = null) {
     );
     void exportBrowserSpans(context.traceparent, [interactionSpan, ...pendingSpans]).catch(
       () => undefined,
+    );
+
+    const durationMs =
+      Number(BigInt(endTimeUnixNano) - BigInt(startTimeUnixNano)) / 1_000_000;
+    void exportBrowserMetric("webui.interaction.duration_ms", durationMs, [
+      { key: "interaction.name", value: { stringValue: name } },
+    ]);
+    void exportBrowserLog(
+      "INFO",
+      9,
+      `Interaktion ${name} abgeschlossen`,
+      { traceId: context.traceId, spanId: context.spanId },
     );
   }
 }
