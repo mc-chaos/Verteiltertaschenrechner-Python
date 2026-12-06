@@ -1,0 +1,21 @@
+# Vorlage für die lokale, git-ignorierte Konfiguration.
+# Kopiere diese Datei nach config/local-secrets.conf und ersetze alle Platzhalter.
+# config/local-secrets.conf wird niemals versioniert.
+
+# Auf welcher Loopback-Adresse die WebUI lauscht (nur lokal erreichbar).
+LOOPBACK_BIND=<LOOPBACK_BIND>
+
+# Einziger zum Host exponierter Port der WebUI.
+WEBUI_PORT=<WEBUI_PORT>
+
+# PostgreSQL-Zugangsdaten der Anwendungsdatenbank.
+POSTGRES_USER=<POSTGRES_USER>
+POSTGRES_PASSWORD=<POSTGRES_PASSWORD>
+POSTGRES_DB=<POSTGRES_DB>
+
+# Least-Privilege-Monitoring-Rolle für den OpenTelemetry-Collector.
+OTEL_MONITOR_USER=<OTEL_MONITOR_USER>
+OTEL_MONITOR_PASSWORD=<OTEL_MONITOR_PASSWORD>
+
+# Passwort des Redis-Streams-Brokers (mq).
+REDIS_PASSWORD=<REDIS_PASSWORD>

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Linting: shellcheck .githooks/hooks/pre-push/010-prevent-main-push
+# Testing: bats tests/unit/test_doctor_and_hooks.bats
+# Frameworks: shellcheck, bats
+#
+# Blockiert direkte Pushes auf den geschützten Branch 'main'. Feature-Arbeit
+# erfolgt in Worktrees und wird lokal via 'git merge --no-ff' integriert.
+set -euo pipefail
+
+GIT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -n "${GIT_ROOT}" ]; then
+  export TMPDIR="${GIT_ROOT}/tmp"
+  mkdir -p "${TMPDIR}"
+fi
+
+blocked=0
+saw_input=0
+refspec=""
+
+while IFS= read -r line || [ -n "${line}" ]; do
+  [ -z "${line}" ] && continue
+  saw_input=1
+  read -r _local_ref _local_sha remote_ref _remote_sha <<<"${line}"
+  if [ "${remote_ref:-}" = "refs/heads/main" ]; then
+    blocked=1
+    refspec="${line}"
+  fi
+done
+
+if [ "${saw_input}" -eq 0 ] && [ -n "${GIT_ROOT}" ]; then
+  current_branch="$(git -C "${GIT_ROOT}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  if [ "${current_branch}" = "main" ]; then
+    blocked=1
+  fi
+fi
+
+if [ "${blocked}" -eq 1 ]; then
+  {
+    printf 'FEHLER: Direkter Push auf den geschützten Branch "main" ist blockiert.\n'
+    if [ -n "${refspec}" ]; then
+      printf 'Betroffene Referenz: %s\n' "${refspec}"
+    fi
+    printf 'Bitte pushe einen Feature-Branch und integriere die Arbeit lokal mit\n'
+    printf '  git merge --no-ff feature/<TASK>-<slug>\n'
+    printf 'nach gruenen Checks und Review in "main".\n'
+  } >&2
+  exit 1
+fi
+
+exit 0

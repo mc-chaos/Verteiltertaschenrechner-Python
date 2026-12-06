@@ -1,0 +1,56 @@
+# Aufgabenverwaltung mit `backlog`
+
+Aufgaben leben in `backlog/tasks/` und werden ausschließlich über die
+`backlog`-CLI gepflegt. `AGENTS.md` verweist nur auf diese Dokumentation.
+
+## Grundbefehle
+
+```bash
+# Aufgabenliste anzeigen
+backlog task list --plain
+
+# Aufgabe ansehen
+backlog task view TASK-1
+
+# Neue Aufgabe anlegen
+backlog task create "Kurzer Titel" -d "Kontext, Ergebnis und Abnahmekriterien"
+
+# Status ändern
+backlog task edit TASK-1 -s "In Progress"
+backlog task edit TASK-1 -s "Done"
+```
+
+## Status
+
+- **Draft:** Idee, noch nicht bereit.
+- **To Do:** spezifiziert und umsetzbar.
+- **In Progress:** aktiv in Bearbeitung.
+- **Done:** abgeschlossen, getestet, integriert.
+
+## Konventionen
+
+- Ein Task entspricht einer abgeschlossenen, testbaren Einheit aus dem
+  Implementierungsplan.
+- Der Task-Text nennt Ziel, Kontext und relevante Abnahmekriterien.
+- Vor dem Abschluss werden die zugehörigen Tests und Qualitätsschranken
+  ausgeführt.
+- Task-IDs werden in Commit-Nachrichten und Berichten referenziert
+  (`TASK-<nr>`).
+
+## Initialisierte Aufgaben
+
+Das Projekt wurde mit sechs Aufgaben initialisiert:
+
+| ID | Thema |
+|---|---|
+| TASK-1 | Projekt-Fundament, Governance, Hooks, Python-3.12-Umgebung |
+| TASK-2 | Gemeinsamer Domänen-Kern (Decimal, SOAP, OTel) |
+| TASK-3 | Backend-Service (SOAP/WSDL, Worker, PostgreSQL-Init) |
+| TASK-4 | Frontend-Service (REST, SOAP-Client, Redis, OTel-Gateway) |
+| TASK-5 | WebUI (zweigeteilte Oberfläche, Browser-Tracing, Nginx) |
+| TASK-6 | Integrations-Suite, podman-compose-Stack, Playwright-E2E |
+
+## Konfiguration
+
+Die Backlog-Konfiguration liegt unter `backlog/config.yml`. Sie ist versioniert,
+damit alle Beteiligten denselben Aufgaben-Workflow nutzen.

@@ -1,0 +1,69 @@
+[project]
+name = "verteilter-taschenrechner"
+version = "0.1.0"
+description = "Verteilter Taschenrechner mit FastAPI, SOAP 1.1, PostgreSQL, Redis Streams und durchgängigem OpenTelemetry-Tracing."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "Proprietary" }
+authors = [{ name = "Verteilter-Taschenrechner-Team" }]
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn[standard]>=0.32.0",
+  "pydantic>=2.9.0",
+  "httpx>=0.27.2",
+  "defusedxml>=0.7.1",
+  "asyncpg>=0.30.0",
+  "redis>=5.2.0",
+  "opentelemetry-api>=1.28.0",
+  "opentelemetry-sdk>=1.28.0",
+  "opentelemetry-exporter-otlp-proto-grpc>=1.28.0",
+  "opentelemetry-exporter-otlp-proto-http>=1.28.0",
+  "opentelemetry-instrumentation-fastapi>=0.49b0",
+  "opentelemetry-instrumentation-httpx>=0.49b0",
+  "opentelemetry-instrumentation-asyncpg>=0.49b0",
+  "opentelemetry-instrumentation-redis>=0.49b0",
+]
+
+[tool.uv]
+package = false
+default-groups = ["dev"]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-asyncio>=0.24.0",
+  "playwright>=1.48.0",
+  "ruff>=0.7.0",
+  "pyright>=1.1.388",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+cache-dir = "tmp/ruff_cache"
+include = ["services/**/*.py", "tests/**/*.py"]
+extend-exclude = ["tmp", ".venv", "worktrees", "backlog", "docs", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "ASYNC", "RUF"]
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+include = ["services", "tests"]
+exclude = ["tmp", ".venv", "worktrees"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+cache_dir = "tmp/pytest_cache"
+addopts = "-ra"
