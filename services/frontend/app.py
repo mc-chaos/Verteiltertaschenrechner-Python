@@ -141,7 +141,19 @@ async def _start_runtime(
     provider: TracerProvider,
     closers: list[Callable[[], Awaitable[None]]],
 ) -> AsyncTcpRelay | None:
-    """Erzeugt alle nicht injizierten Randdienste und startet den gRPC-Relay."""
+    """Erzeugt alle nicht injizierten Randdienste und startet den gRPC-Relay.
+
+    Args:
+        services: Container, dessen fehlende Randdienste gebunden werden.
+        settings: Laufzeitkonfiguration für URLs, Pools und Relay-Ziel.
+        provider: TracerProvider für den MQ-Reader.
+        closers: Wird um asynchrone Cleanup-Callables der erzeugten Dienste
+            ergänzt; der Aufrufer führt sie beim Herunterfahren in umgekehrter
+            Reihenfolge aus.
+
+    Returns:
+        Der gestartete Relay oder ``None``, wenn ``enable_grpc_relay`` aus ist.
+    """
     if services.soap_client is None:
         soap_http = httpx.AsyncClient(
             timeout=httpx.Timeout(
@@ -329,10 +341,6 @@ def create_frontend_app(
     async def proxy_otlp_traces(request: Request) -> Response:
         """Leitet einen begrenzten OTLP-HTTP-Payload an den Collector weiter."""
         gateway = _require(services.otel_gateway, "OTel-Gateway")
-        body = await _read_limited_body(
-            request,
-            effective_settings.max_otel_payload_bytes,
-        )
         content_type = request.headers.get("content-type", "")
         media_type = content_type.split(";", 1)[0].strip().lower()
         if media_type not in _ALLOWED_OTLP_CONTENT_TYPES:
@@ -340,6 +348,10 @@ def create_frontend_app(
                 status_code=415,
                 detail="Nur application/json oder application/x-protobuf werden unterstützt.",
             )
+        body = await _read_limited_body(
+            request,
+            effective_settings.max_otel_payload_bytes,
+        )
         try:
             upstream_status = await gateway.forward_traces(body, content_type)
         except OtelGatewayUnavailableError as exc:

@@ -9,6 +9,7 @@ from uuid import UUID
 
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode, Tracer
+from pydantic import ValidationError
 from redis.exceptions import RedisError
 
 from services.shared.models import CalculationRecord, Operator
@@ -148,14 +149,7 @@ class ResultStreamReader:
                 span.set_status(Status(StatusCode.ERROR, detail))
                 raise BackendComputationError(detail)
 
-            record = CalculationRecord(
-                calculation_id=_required(fields, "calculation_id"),
-                operand_a=_required(fields, "operand_a"),
-                operator=_cast_operator(_required(fields, "operator")),
-                operand_b=_required(fields, "operand_b"),
-                result=_required(fields, "result"),
-                created_at=_required(fields, "created_at"),
-            )
+            record = _build_record(fields)
             span.set_attribute("calculation.result", record.result)
             return record
 
@@ -178,3 +172,29 @@ def _cast_operator(value: str) -> Operator:
     if value == "/":
         return "/"
     raise BackendComputationError(f"MQ-Payload enthält einen unbekannten Operator: {value!r}")
+
+
+def _build_record(fields: dict[str, str]) -> CalculationRecord:
+    """Baut einen Datensatz aus Stream-Feldern und meldet Validierungsfehler.
+
+    Args:
+        fields: Entschlüsselte Felder des Redis-Stream-Eintrags.
+
+    Returns:
+        Der validierte Berechnungsdatensatz.
+
+    Raises:
+        BackendComputationError: Wenn Pflichtfelder fehlen oder die Werte die
+            Domänenvalidierung nicht bestehen.
+    """
+    try:
+        return CalculationRecord(
+            calculation_id=_required(fields, "calculation_id"),
+            operand_a=_required(fields, "operand_a"),
+            operator=_cast_operator(_required(fields, "operator")),
+            operand_b=_required(fields, "operand_b"),
+            result=_required(fields, "result"),
+            created_at=_required(fields, "created_at"),
+        )
+    except ValidationError as exc:
+        raise BackendComputationError("MQ-Payload enthält ungültige Berechnungsfelder.") from exc

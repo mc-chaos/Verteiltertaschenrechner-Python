@@ -9,17 +9,24 @@ Die Tests injizieren ausschließlich Fakes bzw. ``httpx.MockTransport`` in
 Datenbank, Redis oder OTel-Collector.
 """
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
 from uuid import UUID, uuid4
 
+import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
 import pytest
+import redis.asyncio as redis_asyncio
 from fastapi import FastAPI
+from opentelemetry.sdk.trace import TracerProvider
 
-from services.frontend.app import create_frontend_app
+from services.frontend.app import (
+    FrontendServices,
+    _start_runtime,  # pyright: ignore[reportPrivateUsage]
+    create_frontend_app,
+)
 from services.frontend.config import FrontendSettings
 from services.frontend.mq_reader import (
     BackendComputationError,
@@ -34,6 +41,7 @@ from services.frontend.otel_gateway import (
 from services.frontend.recent_records import DatabasePool, RecentCalculationsReader
 from services.frontend.soap_client import BackendSoapClient, SoapTransportError
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
+from services.shared.otel import AsyncTcpRelay
 from services.shared.soap_protocol import (
     SOAP_ACTION_SUBMIT,
     SoapClientFaultError,
@@ -208,6 +216,102 @@ async def _oversized_chunks() -> AsyncIterator[bytes]:
     """Liefert einen übergroßen OTLP-Body als Chunked-Transfer."""
     yield b"a" * 200_000
     yield b"b" * 70_000
+
+
+class _LifespanPool:
+    """Minimaler asyncpg-Pool für den Lifespan-Starttest."""
+
+    def __init__(self) -> None:
+        """Initialisiert den Pool im geschlossenen Ausgangszustand."""
+        self.closed = False
+
+    async def close(self) -> None:
+        """Markiert den Pool als geschlossen."""
+        self.closed = True
+
+
+class _RecordingRedisPoolFactory:
+    """Zeichnet die Argumente von ``ConnectionPool.from_url`` auf."""
+
+    def __init__(self) -> None:
+        """Sichert die Original-Fabrik für den echten Pool."""
+        self.max_connections: int | None = None
+        self.decode_responses: bool | None = None
+        self._original = (  # pyright: ignore[reportUnknownMemberType]
+            redis_asyncio.ConnectionPool.from_url
+        )
+
+    def __call__(
+        self,
+        url: str,
+        *,
+        max_connections: int | None = None,
+        decode_responses: bool = False,
+    ) -> redis_asyncio.ConnectionPool:
+        """Zeichnet die Pool-Parameter auf und erzeugt einen echten Pool."""
+        self.max_connections = max_connections
+        self.decode_responses = decode_responses
+        return self._original(  # pyright: ignore[reportUnknownMemberType]
+            url,
+            max_connections=max_connections,
+            decode_responses=decode_responses,
+        )
+
+
+async def test_start_runtime_starts_relay_and_configures_clients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Der Lifespan-Start bindet den Relay, setzt Timeouts und schließt Ressourcen."""
+    settings = FrontendSettings(
+        enable_grpc_relay=True,
+        relay_listen_host="localhost",
+        relay_listen_port=0,
+        collector_grpc_host="localhost",
+        collector_grpc_port=1,
+        enable_trace_export=False,
+        enable_instrumentation=False,
+    )
+    pool = _LifespanPool()
+    pool_kwargs: dict[str, object] = {}
+
+    async def fake_create_pool(**kwargs: object) -> _LifespanPool:
+        pool_kwargs.update(kwargs)
+        return pool
+
+    monkeypatch.setattr(asyncpg, "create_pool", fake_create_pool)
+    pool_factory = _RecordingRedisPoolFactory()
+    monkeypatch.setattr(redis_asyncio.ConnectionPool, "from_url", pool_factory)
+
+    services = FrontendServices()
+    closers: list[Callable[[], Awaitable[None]]] = []
+    provider = TracerProvider()
+    relay: AsyncTcpRelay | None = None
+    try:
+        relay = await _start_runtime(services, settings, provider, closers)
+        assert relay is not None
+        assert relay.bound_port > 0
+
+        soap = cast(BackendSoapClient, services.soap_client)
+        assert isinstance(soap.http_client.timeout, httpx.Timeout)
+        assert soap.http_client.timeout.connect == 1.0
+        assert soap.http_client.timeout.read == 2.0
+        assert pool_factory.max_connections == 32
+        assert pool_factory.decode_responses is True
+        assert pool_kwargs["min_size"] == 1
+        assert pool_kwargs["max_size"] == 10
+        assert services.mq_reader is not None
+        assert services.recent_reader is not None
+        assert services.otel_gateway is not None
+    finally:
+        if relay is not None:
+            await relay.stop()
+        for closer in reversed(closers):
+            await closer()
+        provider.shutdown()
+
+    assert relay is not None
+    assert relay.bound_port == 0
+    assert pool.closed is True
 
 
 # ---------------------------------------------------------------------------
@@ -651,15 +755,16 @@ async def test_soap_client_rejects_malformed_response_envelope() -> None:
 async def test_soap_client_rejects_unexpected_status() -> None:
     """Eine gültige Antwort mit unerwartetem Statuscode gilt als Protokollfehler."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=build_submit_response_xml(uuid4()))
-
     command = SubmitCalculationCommand(
         calculation_id=uuid4(),
         operand_a="1",
         operator="+",
         operand_b="2",
     )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=build_submit_response_xml(command.calculation_id))
+
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapEnvelopeError):
@@ -754,6 +859,19 @@ async def test_result_reader_maps_error_status_to_backend_error() -> None:
     reader = ResultStreamReader(redis)
 
     with pytest.raises(BackendComputationError, match="Berechnung fehlgeschlagen"):
+        await reader.await_result(calculation_id)
+
+
+async def test_result_reader_maps_invalid_record_fields_to_backend_error() -> None:
+    """Ungültige Stream-Felder werden als ``BackendComputationError`` gemeldet."""
+    calculation_id = uuid4()
+    key = f"calc:result:{calculation_id}"
+    payload = _ok_payload(calculation_id)
+    payload["calculation_id"] = "keine-uuid"
+    redis = FakeRedis(response=[(key, [("1-0", payload)])])
+    reader = ResultStreamReader(redis)
+
+    with pytest.raises(BackendComputationError, match="ungültige Berechnungsfelder"):
         await reader.await_result(calculation_id)
 
 

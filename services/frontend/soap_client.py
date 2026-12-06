@@ -43,6 +43,11 @@ class BackendSoapClient:
         self._client = client
         self._endpoint_url = endpoint_url
 
+    @property
+    def http_client(self) -> httpx.AsyncClient:
+        """Liefert den verwendeten HTTP-Client inklusive konfiguriertem Timeout."""
+        return self._client
+
     async def submit_calculation(self, cmd: SubmitCalculationCommand) -> None:
         """Übermittelt einen Auftrag und prüft die ``202 Accepted``-Antwort.
 
