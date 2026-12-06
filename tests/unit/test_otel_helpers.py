@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# Linting: ruff check tests/unit/test_otel_helpers.py
+# Testing: pytest tests/unit/
+# Frameworks: ruff, pytest
+"""Unit-Tests für die OpenTelemetry-Helfer und das TCP-Relay."""
+
+import asyncio
+import re
+
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+
+from services.shared.otel import (
+    AsyncTcpRelay,
+    configure_otel,
+    current_traceparent,
+    span_link_from_traceparent,
+)
+
+_TRACEPARENT_PATTERN = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
+_REMOTE_TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+
+def test_configure_otel_returns_provider_with_service_name() -> None:
+    """configure_otel setzt den Service-Namen als Resource-Attribut."""
+    provider = configure_otel("calculator-unit-test", None, enable_export=False)
+    try:
+        attributes = provider.resource.attributes
+        assert attributes["service.name"] == "calculator-unit-test"
+    finally:
+        provider.shutdown()
+
+
+def test_current_traceparent_is_empty_without_active_span() -> None:
+    """Ohne aktiven Span wird kein traceparent erzeugt."""
+    configure_otel("calculator-unit-test", None, enable_export=False)
+    assert current_traceparent() == ""
+
+
+def test_current_traceparent_serializes_active_span() -> None:
+    """Innerhalb eines aktiven Spans entsteht ein gültiger W3C-traceparent."""
+    configure_otel("calculator-unit-test", None, enable_export=False)
+    tracer = trace.get_tracer("test")
+    with tracer.start_as_current_span("unit-test-span"):
+        traceparent = current_traceparent()
+    assert _TRACEPARENT_PATTERN.match(traceparent)
+    assert traceparent.split("-")[1] != "0" * 32
+
+
+def test_span_link_from_valid_traceparent() -> None:
+    """Ein gültiger traceparent erzeugt genau einen Span-Link."""
+    links = span_link_from_traceparent(_REMOTE_TRACEPARENT)
+    assert len(links) == 1
+    assert format(links[0].context.trace_id, "032x") == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert format(links[0].context.span_id, "016x") == "00f067aa0ba902b7"
+
+
+def test_span_link_from_invalid_traceparent_is_empty() -> None:
+    """Ungültige oder leere traceparent-Werte erzeugen keinen Link."""
+    assert span_link_from_traceparent("ungueltig") == []
+    assert span_link_from_traceparent("") == []
+
+
+async def test_async_tcp_relay_forwards_bidirectionally() -> None:
+    """Das Relay leitet Bytes in beide Richtungen über localhost weiter."""
+
+    async def echo_handler(
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        try:
+            while data := await reader.read(1024):
+                writer.write(data)
+                await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    echo_server = await asyncio.start_server(echo_handler, "localhost", 0)
+    echo_socket = echo_server.sockets
+    assert echo_socket is not None
+    echo_port = int(echo_socket[0].getsockname()[1])
+
+    relay = AsyncTcpRelay()
+    await relay.start("localhost", 0, "localhost", echo_port)
+    try:
+        assert relay.bound_port > 0
+        reader, writer = await asyncio.open_connection("localhost", relay.bound_port)
+        try:
+            writer.write(b"hallo-relay")
+            await writer.drain()
+            response = await asyncio.wait_for(reader.readexactly(11), timeout=5)
+            assert response == b"hallo-relay"
+        finally:
+            writer.close()
+            await writer.wait_closed()
+    finally:
+        await relay.stop()
+        echo_server.close()
+        await echo_server.wait_closed()
+
+
+async def test_async_tcp_relay_stop_is_idempotent() -> None:
+    """stop() kann ohne laufenden Server gefahrlos mehrfach aufgerufen werden."""
+    relay = AsyncTcpRelay()
+    await relay.stop()
+    await relay.stop()
+    assert relay.bound_port == 0
+
+
+def test_tracer_provider_type_is_sdk_provider() -> None:
+    """configure_otel liefert einen SDK-TracerProvider."""
+    provider = configure_otel("calculator-unit-test", None, enable_export=False)
+    try:
+        assert isinstance(provider, TracerProvider)
+    finally:
+        provider.shutdown()
