@@ -14,7 +14,15 @@ if [ -z "${GIT_ROOT}" ]; then
 fi
 
 export TMPDIR="${GIT_ROOT}/tmp"
-mkdir -p "${TMPDIR}"
+export UV_CACHE_DIR="${GIT_ROOT}/tmp/uv-cache"
+mkdir -p "${TMPDIR}" "${UV_CACHE_DIR}"
+
+COMMON_DIR="$(git -C "${GIT_ROOT}" rev-parse --git-common-dir)"
+case "${COMMON_DIR}" in
+  /*) ;;
+  *) COMMON_DIR="${GIT_ROOT}/${COMMON_DIR}" ;;
+esac
+MAIN_ROOT="$(cd "${COMMON_DIR}/.." && pwd -P)"
 
 failures=0
 
@@ -34,11 +42,17 @@ else
 fi
 
 section "Python 3.12 (.venv)"
-python_bin="${GIT_ROOT}/.venv/bin/python"
-if [ -x "${python_bin}" ]; then
+VENV_DIR=""
+if [ -x "${GIT_ROOT}/.venv/bin/python" ]; then
+  VENV_DIR="${GIT_ROOT}/.venv"
+elif [ -x "${MAIN_ROOT}/.venv/bin/python" ]; then
+  VENV_DIR="${MAIN_ROOT}/.venv"
+fi
+python_bin="${VENV_DIR}/bin/python"
+if [ -n "${VENV_DIR}" ] && [ -x "${python_bin}" ]; then
   py_version="$("${python_bin}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || true)"
   if [ "${py_version}" = "3.12" ]; then
-    ok "Interpreter: Python ${py_version}"
+    ok "Interpreter: Python ${py_version} (${VENV_DIR})"
   else
     bad "Interpreter ist '${py_version}', erwartet wird 3.12."
   fi
@@ -49,11 +63,11 @@ if [ -x "${python_bin}" ]; then
     bad "Mindestens eine Kernabhaengigkeit fehlt im .venv (uv sync ausfuehren)."
   fi
 else
-  bad ".venv fehlt oder ist nicht ausfuehrbar (uv venv + uv sync ausfuehren)."
+  bad ".venv fehlt oder ist nicht ausfuehrbar (geprueft: ${GIT_ROOT}/.venv und ${MAIN_ROOT}/.venv; uv venv + uv sync ausfuehren oder 'ln -s ../../.venv .venv' im Worktree anlegen)."
 fi
 
 section "Projektkonfiguration"
-for file in pyproject.toml uv.lock .gitignore .editorconfig config/env-template; do
+for file in pyproject.toml uv.lock uv.toml .gitignore .editorconfig config/env-template; do
   if [ -f "${GIT_ROOT}/${file}" ]; then
     ok "${file}"
   else

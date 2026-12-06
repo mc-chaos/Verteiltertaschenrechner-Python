@@ -10,7 +10,17 @@ set -euo pipefail
 GIT_ROOT="$(git rev-parse --show-toplevel)"
 cd "${GIT_ROOT}"
 export TMPDIR="${GIT_ROOT}/tmp"
-mkdir -p "${TMPDIR}"
+export UV_CACHE_DIR="${GIT_ROOT}/tmp/uv-cache"
+mkdir -p "${TMPDIR}" "${UV_CACHE_DIR}"
+
+# Haupt-Checkout ermitteln, damit Worktrees ohne eigenen .venv-Symlink auf die
+# kanonische Umgebung des Haupt-Checkouts zurueckfallen koennen.
+COMMON_DIR="$(git -C "${GIT_ROOT}" rev-parse --git-common-dir)"
+case "${COMMON_DIR}" in
+  /*) ;;
+  *) COMMON_DIR="${GIT_ROOT}/${COMMON_DIR}" ;;
+esac
+MAIN_ROOT="$(cd "${COMMON_DIR}/.." && pwd -P)"
 
 fail=0
 warn() { printf 'WARNUNG: %s\n' "$*" >&2; }
@@ -41,11 +51,15 @@ if [ "${#shell_files[@]}" -gt 0 ]; then
   fi
 fi
 
-# 2) TOML-Validierung der Projektkonfiguration.
-if [ -f "pyproject.toml" ]; then
+# 2) TOML-Validierung der Projektkonfiguration (pyproject.toml und uv.toml).
+toml_files=()
+for file in pyproject.toml uv.toml; do
+  [ -f "${file}" ] && toml_files+=("${file}")
+done
+if [ "${#toml_files[@]}" -gt 0 ]; then
   if command -v taplo >/dev/null 2>&1; then
-    if ! taplo check pyproject.toml; then
-      error "taplo check pyproject.toml ist fehlgeschlagen."
+    if ! taplo check "${toml_files[@]}"; then
+      error "taplo check ist fehlgeschlagen."
     fi
   else
     warn "taplo ist nicht installiert; ueberspringe TOML-Validierung."
@@ -87,16 +101,22 @@ for file in "${staged[@]}"; do
   esac
 done
 if [ "${py_staged}" -eq 1 ]; then
-  ruff_bin="${GIT_ROOT}/.venv/bin/ruff"
-  if [ -x "${ruff_bin}" ]; then
-    if ! "${ruff_bin}" check .; then
+  venv_dir=""
+  if [ -x "${GIT_ROOT}/.venv/bin/ruff" ]; then
+    venv_dir="${GIT_ROOT}/.venv"
+  elif [ -x "${MAIN_ROOT}/.venv/bin/ruff" ]; then
+    venv_dir="${MAIN_ROOT}/.venv"
+  fi
+
+  if [ -z "${venv_dir}" ]; then
+    error "ruff fehlt in ${GIT_ROOT}/.venv und ${MAIN_ROOT}/.venv; Python-Linting kann nicht laufen."
+  else
+    if ! "${venv_dir}/bin/ruff" check .; then
       error "ruff check ist fehlgeschlagen."
     fi
-    if ! "${ruff_bin}" format --check .; then
+    if ! "${venv_dir}/bin/ruff" format --check .; then
       error "ruff format --check ist fehlgeschlagen."
     fi
-  else
-    warn "ruff fehlt in .venv; ueberspringe Python-Linting."
   fi
 fi
 

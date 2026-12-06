@@ -22,3 +22,17 @@ setup() {
   run scripts/doctor.sh
   [ "$status" -eq 0 ]
 }
+
+@test "ruff format --check . ist gruen" {
+  run .venv/bin/ruff format --check .
+  [ "$status" -eq 0 ]
+}
+
+@test "uv cache dir liegt innerhalb des Projektrepositories" {
+  MAIN_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
+  unset UV_CACHE_DIR
+  run uv cache dir
+  [ "$status" -eq 0 ]
+  cache_path="$(realpath -m "$output")"
+  [[ "$cache_path" == "${MAIN_ROOT}"/* ]]
+}

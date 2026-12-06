@@ -1,7 +1,3 @@
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
 [project]
 name = "verteilter-taschenrechner"
 version = "0.1.0"
@@ -45,7 +41,8 @@ dev = [
 target-version = "py312"
 line-length = 100
 cache-dir = "tmp/ruff_cache"
-extend-exclude = ["tmp", ".venv", "worktrees", "backlog"]
+include = ["services/**/*.py", "tests/**/*.py"]
+extend-exclude = ["tmp", ".venv", "worktrees", "backlog", "docs", "*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "ASYNC", "RUF"]
@@ -65,6 +62,7 @@ exclude = ["tmp", ".venv", "worktrees"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
 cache_dir = "tmp/pytest_cache"

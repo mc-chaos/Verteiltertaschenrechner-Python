@@ -16,6 +16,21 @@ git worktree add worktrees/task-02-shared-core -b feature/TASK-02-shared-core
 - Feature-Branches folgen dem Muster `feature/TASK-<nr>-<slug>`.
 - `worktrees/` ist git-ignoriert und bleibt unter der Git-Wurzel.
 
+## Python-Umgebung in Worktrees
+
+Das kanonische `.venv` liegt im Haupt-Checkout. Worktrees erzeugen einen relativen
+Symlink, damit `.venv/bin/...` direkt funktioniert:
+
+```bash
+ln -s ../../.venv .venv
+```
+
+Falls ein Worktree keinen Symlink besitzt, fallen `scripts/doctor.sh` und der
+`pre-commit`-Hook automatisch auf `<Haupt-Checkout>/.venv` zurück. Der
+Haupt-Checkout wird über `git rev-parse --git-common-dir` ermittelt. Der Symlink
+bleibt die empfohlene Variante, weil Werkzeuge und IDE dann unverändert
+`.venv/bin/...` auflösen.
+
 ## Merge-Gate
 
 Ein Feature wird erst nach folgenden Bedingungen integriert:

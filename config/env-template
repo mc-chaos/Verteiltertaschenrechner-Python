@@ -6,7 +6,7 @@
 LOOPBACK_BIND=<LOOPBACK_BIND>
 
 # Einziger zum Host exponierter Port der WebUI.
-WEBUI_PORT=8080
+WEBUI_PORT=<WEBUI_PORT>
 
 # PostgreSQL-Zugangsdaten der Anwendungsdatenbank.
 POSTGRES_USER=<POSTGRES_USER>

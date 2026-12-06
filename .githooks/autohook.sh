@@ -13,7 +13,8 @@ if [ -z "${GIT_ROOT}" ]; then
   exit 1
 fi
 export TMPDIR="${GIT_ROOT}/tmp"
-mkdir -p "${TMPDIR}"
+export UV_CACHE_DIR="${GIT_ROOT}/tmp/uv-cache"
+mkdir -p "${TMPDIR}" "${UV_CACHE_DIR}"
 
 MARKER="Autohook wrapper"
 

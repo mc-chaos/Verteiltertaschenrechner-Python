@@ -1,0 +1,2 @@
+# Projektlokale uv-Konfiguration: Caches bleiben zwingend innerhalb des Repositories.
+cache-dir = "./tmp/uv-cache"
