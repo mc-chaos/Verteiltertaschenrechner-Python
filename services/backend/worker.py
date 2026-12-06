@@ -27,6 +27,10 @@ _COMPUTE_SPAN_NAME = "calculator.compute"
 _ERROR_DETAIL = "Berechnung fehlgeschlagen"
 
 
+class WorkerOverloadedError(RuntimeError):
+    """Signalisiert eine volle In-Flight-Warteschlange des Berechnungs-Workers."""
+
+
 class CalculationWorker:
     """Führt angenommene SOAP-Aufträge als abschließende Hintergrund-Tasks aus.
 
@@ -41,6 +45,9 @@ class CalculationWorker:
         publisher: ResultStreamPublisherProtocol,
         tracer: Tracer,
         tasks: set[asyncio.Task[None]],
+        *,
+        max_concurrency: int = 16,
+        max_pending: int = 128,
     ) -> None:
         """Speichert Abhängigkeiten und die Task-Referenzmenge.
 
@@ -49,18 +56,29 @@ class CalculationWorker:
             publisher: MQ-Schnittstelle für Ergebnis- und Fehlermeldungen.
             tracer: Tracer für den ``calculator.compute``-Span.
             tasks: Gemeinsame Menge laufender Hintergrund-Tasks.
+            max_concurrency: Maximale gleichzeitige DB-/MQ-Ausführungen.
+            max_pending: Maximale Anzahl angenommener, noch laufender Tasks.
         """
         self._repository = repository
         self._publisher = publisher
         self._tracer = tracer
         self._tasks = tasks
+        self._max_pending = max_pending
+        self._semaphore = asyncio.Semaphore(max_concurrency)
 
     def schedule(self, cmd: SubmitCalculationCommand) -> None:
         """Startet die Berechnung und überträgt den aktuellen OTel-Kontext.
 
         Args:
             cmd: Bereits synchron validierter Berechnungsauftrag.
+
+        Raises:
+            WorkerOverloadedError: Wenn die In-Flight-Warteschlange voll ist.
         """
+        if len(self._tasks) >= self._max_pending:
+            raise WorkerOverloadedError(
+                "Der Berechnungsdienst ist ausgelastet; bitte später erneut versuchen."
+            )
         context = otel_context.get_current()
         task: asyncio.Task[None] = asyncio.create_task(self._run(cmd, context))
         self._tasks.add(task)
@@ -100,49 +118,59 @@ class CalculationWorker:
             with self._tracer.start_as_current_span(_COMPUTE_SPAN_NAME) as span:
                 span.set_attribute("calculation.id", str(cmd.calculation_id))
                 span.set_attribute("calculation.operator", cmd.operator)
-                try:
-                    result = compute_result(cmd.operand_a, cmd.operator, cmd.operand_b)
-                except Exception as exc:
-                    await self._fail(span, exc, cmd, "Berechnung fehlgeschlagen.")
-                    return
-
-                try:
-                    created_at = await self._repository.insert_calculation(cmd, result)
-                except Exception as exc:
-                    await self._fail(
-                        span,
-                        exc,
-                        cmd,
-                        "Berechnung konnte nicht persistiert werden.",
-                    )
-                    return
-
-                try:
-                    record = CalculationRecord(
-                        calculation_id=cmd.calculation_id,
-                        operand_a=format_decimal_fixed(cmd.operand_a),
-                        operator=cmd.operator,
-                        operand_b=format_decimal_fixed(cmd.operand_b),
-                        result=format_decimal_fixed(result),
-                        created_at=format_utc_timestamp(created_at),
-                    )
-                except Exception as exc:
-                    await self._fail(
-                        span,
-                        exc,
-                        cmd,
-                        "Berechnungsergebnis konnte nicht formatiert werden.",
-                    )
-                    return
-
-                try:
-                    await self._publisher.publish_success(record, current_traceparent())
-                except Exception:
-                    logger.exception(
-                        "Berechnungsergebnis konnte nicht im Redis-Stream veröffentlicht werden."
-                    )
+                async with self._semaphore:
+                    await self._execute(span, cmd)
         finally:
             otel_context.detach(token)
+
+    async def _execute(self, span: Span, cmd: SubmitCalculationCommand) -> None:
+        """Führt Berechnung, Persistenz und Veröffentlichung seriell begrenzt aus.
+
+        Args:
+            span: Aktiver ``calculator.compute``-Span.
+            cmd: Validierter Berechnungsauftrag.
+        """
+        try:
+            result = compute_result(cmd.operand_a, cmd.operator, cmd.operand_b)
+        except Exception as exc:
+            await self._fail(span, exc, cmd, "Berechnung fehlgeschlagen.")
+            return
+
+        try:
+            created_at = await self._repository.insert_calculation(cmd, result)
+        except Exception as exc:
+            await self._fail(
+                span,
+                exc,
+                cmd,
+                "Berechnung konnte nicht persistiert werden.",
+            )
+            return
+
+        try:
+            record = CalculationRecord(
+                calculation_id=cmd.calculation_id,
+                operand_a=format_decimal_fixed(cmd.operand_a),
+                operator=cmd.operator,
+                operand_b=format_decimal_fixed(cmd.operand_b),
+                result=format_decimal_fixed(result),
+                created_at=format_utc_timestamp(created_at),
+            )
+        except Exception as exc:
+            await self._fail(
+                span,
+                exc,
+                cmd,
+                "Berechnungsergebnis konnte nicht formatiert werden.",
+            )
+            return
+
+        try:
+            await self._publisher.publish_success(record, current_traceparent())
+        except Exception:
+            logger.exception(
+                "Berechnungsergebnis konnte nicht im Redis-Stream veröffentlicht werden."
+            )
 
     async def _fail(
         self,

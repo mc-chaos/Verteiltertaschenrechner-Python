@@ -86,10 +86,14 @@ fi
 
 # 4) Secret-Scan auf den gestagten Dateien.
 secret_regex='(BEGIN (RSA|OPENSSH|EC|DSA|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[0-9A-Za-z]{36}|AIza[0-9A-Za-z_-]{35})'
+secret_assign_regex="^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*(PASSWORD|SECRET|API_KEY|TOKEN)[[:space:]]*=[[:space:]]*[\"']?[A-Za-z0-9+/=_-]{12,}"
 for file in "${staged[@]}"; do
   [ -f "${file}" ] || continue
   if grep -EnI "${secret_regex}" -- "${file}" >/dev/null 2>&1; then
     error "Moeglicher Secret-Treffer in ${file}."
+  fi
+  if grep -EnI "${secret_assign_regex}" -- "${file}" >/dev/null 2>&1; then
+    error "Moegliche Secret-Zuweisung mit echtem Wert in ${file}."
   fi
 done
 

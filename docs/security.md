@@ -20,33 +20,54 @@
 
 ## Container-Härtung
 
-Alle Anwendungscontainer laufen nach dem Prinzip der geringsten Rechte:
+Die Härtung ist dienstspezifisch konfiguriert:
 
-- `read_only: true` mit `tmpfs` für temporäre Dateien,
-- `cap_drop: [ALL]`,
-- `no-new-privileges`,
-- dedizierte Non-Root-User (z. B. `uid 10001`),
-- gepinnte Image-Tags, keine `:latest`-Tags,
-- SELinux-` :Z`-Label auf exklusiven Bind-Mounts,
-- Healthchecks für `db`, `mq`, `frontend` und `backend`; die distroless
-  Container `otel-collector`/`oteltui` sowie `webui` werden über
-  Readiness-/HTTP-Gates (Collector-Health-Endpunkt, Nginx-`/healthz`,
-  `depends_on`-Bedingungen) geprüft.
+- `webui`, `frontend` und `backend` verwenden ein schreibgeschütztes Root-
+  Dateisystem mit `/tmp` als `tmpfs`, verwerfen alle Linux-Capabilities und
+  setzen `no-new-privileges`.
+- `mq` und `oteltui` verwenden ebenfalls ein schreibgeschütztes Root-
+  Dateisystem, `/tmp` als `tmpfs` und `no-new-privileges`; `oteltui` verwirft
+  zusätzlich alle Capabilities.
+- `otel-collector` verwendet ein schreibgeschütztes Root-Dateisystem, verwirft
+  alle Capabilities und setzt `no-new-privileges`.
+- `db` setzt `no-new-privileges`.
+- Es werden keine `:latest`-Tags verwendet; für Bind-Mounts ist das
+  SELinux-Label `:Z` gesetzt.
+- `db`, `mq`, `frontend` und `backend` haben Compose-Healthchecks. `webui`
+  stellt außerdem `/healthz` bereit.
 
 `webui` nutzt ein unprivilegiertes Nginx-Image (`1.27.5-alpine-otel`) mit
 `server_tokens off`.
 
+Die eigenen `frontend`- und `backend`-Images laufen mit UID `10001`; `webui`
+läuft mit UID `101`. Der `otel-collector` wird in `podman-compose.yml`
+explizit mit `user: "10001:10001"` gestartet.
+
+## API-Rate-Limit
+
+Das Nginx-Gateway begrenzt Anfragen an `/api/` pro Client-Adresse auf
+`30r/s`; ein Burst von 60 Anfragen wird ohne Verzögerung weitergeleitet
+(`burst=60 nodelay`). Überschreitungen erhalten HTTP `429`. Dieses Limit
+verwendet eine eigene Zone und gilt zusätzlich zum separaten Limit für
+`/otel/v1/traces`.
+
 ## Gehärteter OTLP-Pfad
 
 `POST /otel/v1/traces` ist auf exakte Methode (`POST`) beschränkt, akzeptiert
-maximal 256 KiB und ist rate-limitiert. Nicht-`POST`-Aufrufe und zu große
-Payloads werden am Gateway abgewiesen, bevor sie den Collector erreichen.
+maximal 256 KiB und ist mit `10r/s` sowie `burst=20 nodelay` rate-limitiert.
+Nicht-`POST`-Aufrufe und zu große Payloads werden am Gateway abgewiesen, bevor
+sie den Collector erreichen.
 
 ## Secret-Scan
 
-Der `pre-commit`-Hook prüft gestagte Dateien auf typische Secret-Muster
-(Private Keys, Cloud-Zugangsschlüssel, Token-Präfixe). Ein Treffer bricht den
-Commit ab.
+Der `pre-commit`-Hook prüft gestagte Dateien auf private Schlüssel,
+bekannte Zugangsschlüssel- und Token-Präfixe sowie auf Zuweisungen mit einem
+mindestens zwölf Zeichen langen Wert aus Buchstaben, Ziffern und den Zeichen
+`+`, `/`, `=`, `_` oder `-`. Das erfasst auch 32-stellige hexadezimale Werte
+bei großgeschriebenen Variablennamen mit den Endungen `PASSWORD`, `SECRET`,
+`API_KEY` oder `TOKEN`. Platzhalter in spitzen Klammern und Shell-Variablen wie
+`$VAR` oder `${...}` werden von diesem Zuweisungsmuster nicht als echte Werte
+erkannt. Ein Treffer bricht den Commit ab.
 
 ## Meldung von Sicherheitsproblemen
 

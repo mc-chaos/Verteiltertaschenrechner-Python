@@ -140,6 +140,7 @@ def test_nginx_loads_otel_and_defines_read_only_runtime_settings() -> None:
         "scgi_temp_path /tmp/scgi;",
         "server_tokens off;",
         "limit_req_zone $binary_remote_addr zone=otel_limit:1m rate=10r/s;",
+        "limit_req_zone $binary_remote_addr zone=api_limit:1m rate=30r/s;",
         "otel_exporter {",
         "endpoint frontend:4317;",
         "otel_service_name calculator-webui-nginx;",
@@ -155,6 +156,8 @@ def test_nginx_hardens_api_and_exact_otlp_proxy_routes() -> None:
 
     for required_directive in (
         "location /api/ {",
+        "limit_req zone=api_limit burst=60 nodelay;",
+        "limit_req_status 429;",
         "proxy_pass http://frontend:8000/api/;",
         "location = /otel/v1/traces {",
         "limit_except POST { deny all; }",

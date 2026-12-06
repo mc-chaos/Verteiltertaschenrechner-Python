@@ -158,6 +158,7 @@ services:
 
   otel-collector:
     image: docker.io/otel/opentelemetry-collector-contrib:0.114.0
+    user: "10001:10001"
     command:
       - --config=/etc/otelcol-contrib/config.yaml
     env_file:
