@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+# Linting: ruff check services/shared/decimal_math.py
+# Testing: pytest tests/unit/
+# Frameworks: ruff, pytest
+"""Decimal-Arithmetik und normierte Festkommaformatierung."""
+
+from decimal import ROUND_HALF_UP, Decimal, localcontext
+
+from services.shared.models import Operator
+
+_FIXED_QUANTUM = Decimal("0.0000000001")
+_CONTEXT_PRECISION = 60
+
+
+def compute_result(operand_a: Decimal, operator: Operator, operand_b: Decimal) -> Decimal:
+    """Berechnet das Ergebnis einer Grundrechenart mit hoher Präzision.
+
+    Args:
+        operand_a: Erster Operand.
+        operator: Einer der Operatoren ``+``, ``-``, ``*`` oder ``/``.
+        operand_b: Zweiter Operand.
+
+    Returns:
+        Das ungerundete Berechnungsergebnis als ``Decimal``.
+
+    Raises:
+        ValueError: Bei einem unbekannten Operator oder Division durch Null.
+    """
+    with localcontext() as context:
+        context.prec = _CONTEXT_PRECISION
+        if operator == "+":
+            return operand_a + operand_b
+        if operator == "-":
+            return operand_a - operand_b
+        if operator == "*":
+            return operand_a * operand_b
+        if operator == "/":
+            if operand_b == 0:
+                raise ValueError("Null ist als Divisor nicht erlaubt.")
+            return operand_a / operand_b
+        raise ValueError(f"Unbekannter Operator: {operator!r}")
+
+
+def format_decimal_fixed(value: Decimal) -> str:
+    """Formatiert einen Dezimalwert als Festkommazahl ohne Endnullen.
+
+    Der Wert wird auf zehn Nachkommastellen mit ``ROUND_HALF_UP`` quantisiert.
+    Negative Null wird als ``"0"`` ausgegeben; wissenschaftliche Notation wird
+    nie erzeugt.
+
+    Args:
+        value: Zu formatierender Dezimalwert.
+
+    Returns:
+        Festkomma-Repräsentation ohne überflüssige Endnullen und ohne ``.``
+        am Ende.
+    """
+    with localcontext() as context:
+        context.prec = _CONTEXT_PRECISION
+        quantized = value.quantize(_FIXED_QUANTUM, rounding=ROUND_HALF_UP)
+    if quantized.is_zero():
+        return "0"
+    formatted = format(quantized, "f")
+    if "." in formatted:
+        formatted = formatted.rstrip("0").rstrip(".")
+    return formatted
