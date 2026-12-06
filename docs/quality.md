@@ -23,9 +23,17 @@ Alle Caches liegen projektlokal unter `tmp/` (`TMPDIR`, `UV_CACHE_DIR`,
    Trace-Helfer, Hooks und `doctor.sh`.
 2. **Integrationstests** (`tests/integration/`): echter SOAP-Pfad zwischen
    `frontend` und `backend`, DB-before-MQ-Reihenfolge, Top-10-Verlauf,
-   zusammenhängender Trace.
+   zusammenhängender Trace, OTLP-Weiterleitung und Readiness-Zähler für alle
+   drei Signale.
 3. **E2E-Tests** (`tests/e2e/`): Playwright gegen `http://localhost:8080`,
-   horizontale Zweiteilung, Division durch `0`, Telemetrie-Zähler.
+   horizontale Zweiteilung, Division durch `0`, OTLP-Signalzähler und
+   gebündelter Browser-Trace-Export.
+
+Die Observability-E2E-Prüfung wartet auf angenommene Traces, Metrikpunkte und
+LogRecords und verlangt, dass keine Trace-Exporte fehlgeschlagen sind. Ein
+Browser-Test prüft pro Interaktion einen Trace-POST mit den zugehörigen drei
+Spans. Unit- und Integrationstests decken zusätzlich SQLCommenter-Kontext,
+trace-korrelierte Logs, die OTLP-Gateway-Routen und die Anwendungsmetriken ab.
 
 ## Git-Hooks (Autohook)
 
