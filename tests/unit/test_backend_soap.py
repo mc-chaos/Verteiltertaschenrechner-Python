@@ -92,14 +92,47 @@ class FakePublisher:
         self.error_event.set()
 
 
-def _make_app(repository: FakeRepository, publisher: FakePublisher) -> Any:
+def _make_app(
+    repository: FakeRepository,
+    publisher: FakePublisher,
+    settings: BackendSettings | None = None,
+) -> Any:
     """Erzeugt die Backend-App mit Fakes und einem isolierten TracerProvider."""
     return create_backend_app(
-        settings=BackendSettings(),
+        settings=settings or BackendSettings(),
         repository=repository,
         publisher=publisher,
         tracer_provider=TracerProvider(),
     )
+
+
+class BlockingRepository(FakeRepository):
+    """Fake-Repository, das DB-Schreibvorgänge blockiert und Parallelität misst."""
+
+    def __init__(self) -> None:
+        """Initialisiert Zähler und Freigabe-Ereignisse."""
+        super().__init__([])
+        self.active = 0
+        self.max_active = 0
+        self.release = asyncio.Event()
+        self.reached_limit = asyncio.Event()
+
+    async def insert_calculation(
+        self,
+        cmd: SubmitCalculationCommand,
+        result: Decimal,
+    ) -> datetime:
+        """Blockiert bis zur Freigabe und protokolliert die maximale Parallelität."""
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        self.calls.append((cmd, result))
+        if self.active >= 2:
+            self.reached_limit.set()
+        try:
+            await self.release.wait()
+        finally:
+            self.active -= 1
+        return self.created_at
 
 
 async def _await_event(event: asyncio.Event, delay: float = 2.0) -> None:
@@ -411,6 +444,80 @@ async def test_oversized_soap_body_returns_fault() -> None:
     assert repository.calls == []
     assert publisher.success == []
     assert publisher.errors == []
+
+
+async def test_worker_limits_concurrent_database_writes() -> None:
+    """Der Semaphore begrenzt gleichzeitige DB-Writes auf ``max_concurrency``."""
+    repository = BlockingRepository()
+    publisher = FakePublisher([])
+    settings = BackendSettings(worker_max_concurrency=2, worker_max_pending=16)
+    app = _make_app(repository, publisher, settings)
+    commands = [
+        SubmitCalculationCommand(
+            calculation_id=UUID(int=index + 1),
+            operand_a=str(index),
+            operator="+",
+            operand_b="1",
+        )
+        for index in range(5)
+    ]
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        for command in commands:
+            response = await client.post(
+                "/ws/calculator",
+                content=build_submit_request_xml(command),
+                headers={"Content-Type": "text/xml; charset=utf-8"},
+            )
+            assert response.status_code == 202
+
+        await _await_event(repository.reached_limit)
+        assert repository.max_active == 2
+
+        repository.release.set()
+        await app.state.worker.drain()
+
+    assert repository.max_active == 2
+    assert len(repository.calls) == len(commands)
+
+
+async def test_submit_returns_server_fault_when_pending_queue_is_full() -> None:
+    """Bei erreichter ``max_pending``-Grenze antwortet das Backend mit 503-Fault."""
+    repository = BlockingRepository()
+    publisher = FakePublisher([])
+    settings = BackendSettings(worker_max_concurrency=1, worker_max_pending=1)
+    app = _make_app(repository, publisher, settings)
+    command = SubmitCalculationCommand(
+        calculation_id=_CALCULATION_ID,
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        first = await client.post(
+            "/ws/calculator",
+            content=build_submit_request_xml(command),
+            headers={"Content-Type": "text/xml; charset=utf-8"},
+        )
+        second = await client.post(
+            "/ws/calculator",
+            content=build_submit_request_xml(command),
+            headers={"Content-Type": "text/xml; charset=utf-8"},
+        )
+
+        assert "soapenv:Server" in second.text
+        assert "Fault" in second.text
+
+        repository.release.set()
+        await app.state.worker.drain()
+
+    assert first.status_code == 202
+    assert second.status_code == 503
+    assert second.headers["content-type"].startswith("text/xml")
+    assert len(repository.calls) == 1
+    assert len(publisher.success) == 1
 
 
 if __name__ == "__main__":

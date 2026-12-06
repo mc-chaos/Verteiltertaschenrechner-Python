@@ -30,6 +30,8 @@ class BackendSettings(BaseModel):
     redis_host: str = "mq"
     redis_port: int = 6379
     redis_password: str = ""
+    worker_max_concurrency: int = 16
+    worker_max_pending: int = 128
     otlp_grpc_endpoint: str | None = None
     soap_service_url: str = "http://backend:8001/ws/calculator"
 
@@ -54,6 +56,8 @@ class BackendSettings(BaseModel):
             redis_host=os.environ.get("REDIS_HOST", "mq"),
             redis_port=int(os.environ.get("REDIS_PORT", "6379")),
             redis_password=os.environ.get("REDIS_PASSWORD", ""),
+            worker_max_concurrency=int(os.environ.get("WORKER_MAX_CONCURRENCY", "16")),
+            worker_max_pending=int(os.environ.get("WORKER_MAX_PENDING", "128")),
             otlp_grpc_endpoint=otlp_endpoint or None,
             soap_service_url=os.environ.get(
                 "BACKEND_SOAP_SERVICE_URL",

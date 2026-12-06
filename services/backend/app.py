@@ -31,7 +31,7 @@ from services.backend.repository import (
     CalculationRepository,
     CalculationRepositoryProtocol,
 )
-from services.backend.worker import CalculationWorker
+from services.backend.worker import CalculationWorker, WorkerOverloadedError
 from services.shared.otel import configure_otel
 from services.shared.soap_protocol import (
     SoapClientFaultError,
@@ -49,18 +49,23 @@ _UNAVAILABLE_STATUS = 503
 _MAX_SOAP_BODY_BYTES = 64 * 1024
 
 
-def _soap_fault_response(detail: str, status_code: int = _FAULT_STATUS) -> Response:
+def _soap_fault_response(
+    detail: str,
+    status_code: int = _FAULT_STATUS,
+    fault_code: str = "soapenv:Client",
+) -> Response:
     """Erzeugt eine standardkonforme SOAP-Fault-Antwort.
 
     Args:
         detail: Deutschsprachige Fehlerbeschreibung.
         status_code: HTTP-Statuscode der Antwort.
+        fault_code: SOAP-Fault-Code, z. B. ``soapenv:Client`` oder ``soapenv:Server``.
 
     Returns:
-        ``text/xml``-Antwort mit ``soapenv:Client``-Fault.
+        ``text/xml``-Antwort mit dem gewünschten SOAP-Fault.
     """
     return Response(
-        content=build_soap_fault_xml("soapenv:Client", detail),
+        content=build_soap_fault_xml(fault_code, detail),
         status_code=status_code,
         media_type=_WSDL_MEDIA_TYPE,
     )
@@ -96,7 +101,14 @@ def create_backend_app(
     tracer = provider.get_tracer(__name__)
     worker_tasks: set[asyncio.Task[None]] = set()
     worker: CalculationWorker | None = (
-        CalculationWorker(repository, publisher, tracer, worker_tasks)
+        CalculationWorker(
+            repository,
+            publisher,
+            tracer,
+            worker_tasks,
+            max_concurrency=resolved_settings.worker_max_concurrency,
+            max_pending=resolved_settings.worker_max_pending,
+        )
         if repository is not None and publisher is not None
         else None
     )
@@ -148,6 +160,8 @@ def create_backend_app(
                 publisher_instance,
                 cast(Tracer, application.state.tracer),
                 cast(set[asyncio.Task[None]], application.state.worker_tasks),
+                max_concurrency=current_settings.worker_max_concurrency,
+                max_pending=current_settings.worker_max_pending,
             )
             application.state.worker = active_worker
 
@@ -222,7 +236,14 @@ def create_backend_app(
                 media_type=_WSDL_MEDIA_TYPE,
             )
 
-        active_worker.schedule(command)
+        try:
+            active_worker.schedule(command)
+        except WorkerOverloadedError as exc:
+            return _soap_fault_response(
+                str(exc),
+                status_code=_UNAVAILABLE_STATUS,
+                fault_code="soapenv:Server",
+            )
         return Response(
             content=build_submit_response_xml(command.calculation_id),
             status_code=_ACCEPTED_STATUS,
