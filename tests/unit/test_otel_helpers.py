@@ -10,6 +10,7 @@ import re
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 
+from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.otel import (
     AsyncTcpRelay,
     configure_otel,
@@ -106,6 +107,45 @@ async def test_async_tcp_relay_stop_is_idempotent() -> None:
     await relay.stop()
     await relay.stop()
     assert relay.bound_port == 0
+
+
+class _FakePooledConnection:
+    """Minimaler asyncpg-Verbindungsersatz für den Reset-Callback."""
+
+    def __init__(self, *, in_transaction: bool) -> None:
+        """Speichert den Transaktionszustand und das SQL-Protokoll.
+
+        Args:
+            in_transaction: Ob ``is_in_transaction`` ``True`` liefern soll.
+        """
+        self._in_transaction = in_transaction
+        self.executed: list[str] = []
+
+    def is_in_transaction(self) -> bool:
+        """Liefert den konfigurierten Transaktionszustand."""
+        return self._in_transaction
+
+    async def execute(self, query: str) -> None:
+        """Protokolliert jedes ausgeführte SQL-Statement."""
+        self.executed.append(query)
+
+
+async def test_reset_stateless_pg_connection_skips_round_trip_without_transaction() -> None:
+    """Ohne offene Transaktion löst der Reset-Callback keinerlei SQL aus."""
+    connection = _FakePooledConnection(in_transaction=False)
+
+    await reset_stateless_pg_connection(connection)
+
+    assert connection.executed == []
+
+
+async def test_reset_stateless_pg_connection_rolls_back_open_transaction() -> None:
+    """Bei offener Transaktion führt der Reset-Callback genau ``ROLLBACK;`` aus."""
+    connection = _FakePooledConnection(in_transaction=True)
+
+    await reset_stateless_pg_connection(connection)
+
+    assert connection.executed == ["ROLLBACK;"]
 
 
 def test_tracer_provider_type_is_sdk_provider() -> None:

@@ -10,10 +10,11 @@ Lifespan echte ``httpx``-, ``redis.asyncio``- und ``asyncpg``-Verbindungen
 sowie den OTLP/gRPC-Relay. Tests injizieren Fakes und laufen ohne I/O.
 """
 
+import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import cast
+from typing import Literal, cast
 from uuid import uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
@@ -54,6 +55,7 @@ from services.frontend.soap_client import (
     BackendSoapClientProtocol,
     SoapTransportError,
 )
+from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.models import (
     CalculateApiRequest,
     CalculationRecord,
@@ -63,6 +65,7 @@ from services.shared.otel import AsyncTcpRelay, configure_otel
 from services.shared.soap_protocol import SoapClientFaultError, SoapEnvelopeError
 
 _ALLOWED_OTLP_CONTENT_TYPES = {"application/json", "application/x-protobuf"}
+_EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 
 
 @dataclass(slots=True)
@@ -184,6 +187,7 @@ async def _start_runtime(
             dsn=settings.database_dsn(),
             min_size=settings.database_pool_min_size,
             max_size=settings.database_pool_max_size,
+            reset=reset_stateless_pg_connection,
         )
         services.recent_reader = RecentCalculationsReader(cast(DatabasePool, db_pool))
         closers.append(db_pool.close)
@@ -276,7 +280,8 @@ def create_frontend_app(
         FastAPIInstrumentor.instrument_app(
             app,
             tracer_provider=provider,
-            excluded_urls="/otel/.*",
+            excluded_urls="/otel/.*,/healthz",
+            exclude_spans=_EXCLUDE_SPANS,
         )
         HTTPXClientInstrumentor().instrument(tracer_provider=provider)
         AsyncPGInstrumentor().instrument(tracer_provider=provider)  # pyright: ignore[reportUnknownMemberType]
@@ -367,20 +372,32 @@ def create_frontend_app(
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
-        """Prüft DB, Redis und Collector und meldet Readiness-Details."""
-        db_ok = await services.recent_reader.ping() if services.recent_reader is not None else False
-        mq_ok = await services.mq_reader.ping() if services.mq_reader is not None else False
-        if services.otel_gateway is None:
-            collector = CollectorStatus(healthy=False, accepted_spans=0, failed_spans=0)
-        else:
+        """Prüft DB, Redis und Collector parallel und meldet Readiness-Details."""
+
+        async def db_probe() -> bool:
+            """Meldet den Datenbank-Status ohne den Gesamtcheck zu blockieren."""
+            return (
+                await services.recent_reader.ping() if services.recent_reader is not None else False
+            )
+
+        async def mq_probe() -> bool:
+            """Meldet den Redis-Status ohne den Gesamtcheck zu blockieren."""
+            return await services.mq_reader.ping() if services.mq_reader is not None else False
+
+        async def collector_probe() -> CollectorStatus:
+            """Liest den Collector-Status und maskiert Transportfehler."""
+            if services.otel_gateway is None:
+                return CollectorStatus(healthy=False, accepted_spans=0, failed_spans=0)
             try:
-                collector = await services.otel_gateway.check_collector_status()
+                return await services.otel_gateway.check_collector_status()
             except (httpx.HTTPError, OtelGatewayUnavailableError):
-                collector = CollectorStatus(
-                    healthy=False,
-                    accepted_spans=0,
-                    failed_spans=0,
-                )
+                return CollectorStatus(healthy=False, accepted_spans=0, failed_spans=0)
+
+        db_ok, mq_ok, collector = await asyncio.gather(
+            db_probe(),
+            mq_probe(),
+            collector_probe(),
+        )
         payload: dict[str, object] = {
             "status": "ok" if db_ok and mq_ok else "degraded",
             "db": "ok" if db_ok else "down",

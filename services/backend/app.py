@@ -9,7 +9,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import cast
+from typing import Literal, cast
 
 import asyncpg
 from fastapi import FastAPI, Request
@@ -32,6 +32,7 @@ from services.backend.repository import (
     CalculationRepositoryProtocol,
 )
 from services.backend.worker import CalculationWorker, WorkerOverloadedError
+from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.otel import configure_otel
 from services.shared.soap_protocol import (
     SoapClientFaultError,
@@ -47,6 +48,7 @@ _ACCEPTED_STATUS = 202
 _FAULT_STATUS = 400
 _UNAVAILABLE_STATUS = 503
 _MAX_SOAP_BODY_BYTES = 64 * 1024
+_EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 
 
 def _soap_fault_response(
@@ -137,6 +139,7 @@ def create_backend_app(
                 database=current_settings.postgres_database,
                 min_size=current_settings.postgres_min_pool_size,
                 max_size=current_settings.postgres_max_pool_size,
+                reset=reset_stateless_pg_connection,
             )
             pool = created_pool
             repository_instance = CalculationRepository(pool)
@@ -189,7 +192,12 @@ def create_backend_app(
     app.state.worker_tasks = worker_tasks
     app.state.worker = worker
 
-    FastAPIInstrumentor.instrument_app(app, tracer_provider=provider)
+    FastAPIInstrumentor.instrument_app(
+        app,
+        tracer_provider=provider,
+        excluded_urls="/healthz",
+        exclude_spans=_EXCLUDE_SPANS,
+    )
     if repository is None or publisher is None:
         AsyncPGInstrumentor().instrument(  # pyright: ignore[reportUnknownMemberType]
             tracer_provider=provider

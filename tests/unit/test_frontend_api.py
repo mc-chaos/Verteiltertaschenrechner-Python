@@ -12,6 +12,7 @@ einen lokalen Loopback-Sink, weil ``MockTransport`` die Instrumentierung umgeht.
 
 import asyncio
 import socket
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -52,6 +53,7 @@ from services.frontend.otel_gateway import (
 )
 from services.frontend.recent_records import DatabasePool, RecentCalculationsReader
 from services.frontend.soap_client import BackendSoapClient, SoapTransportError
+from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 from services.shared.otel import AsyncTcpRelay
 from services.shared.soap_protocol import (
@@ -311,6 +313,7 @@ async def test_start_runtime_starts_relay_and_configures_clients(
         assert pool_factory.decode_responses is True
         assert pool_kwargs["min_size"] == 1
         assert pool_kwargs["max_size"] == 10
+        assert pool_kwargs["reset"] is reset_stateless_pg_connection
         assert services.mq_reader is not None
         assert services.recent_reader is not None
         assert services.otel_gateway is not None
@@ -682,6 +685,51 @@ async def test_healthz_is_lightweight_liveness() -> None:
     assert response.json() == {"status": "ok"}
 
 
+class _SlowRecentReader(FakeRecentReader):
+    """Historien-Reader mit künstlich langsamem Readiness-Ping."""
+
+    async def ping(self) -> bool:
+        """Simuliert einen 50-ms-Datenbank-Ping."""
+        await asyncio.sleep(0.05)
+        return True
+
+
+class _SlowMqReader(FakeMqReader):
+    """MQ-Reader mit künstlich langsamem Readiness-Ping."""
+
+    async def ping(self) -> bool:
+        """Simuliert einen 50-ms-Redis-Ping."""
+        await asyncio.sleep(0.05)
+        return True
+
+
+class _SlowOtelGateway(FakeOtelGateway):
+    """Gateway mit künstlich langsamer Collector-Statusabfrage."""
+
+    async def check_collector_status(self) -> CollectorStatus:
+        """Simuliert eine 50-ms-Collector-Abfrage."""
+        await asyncio.sleep(0.05)
+        return self.status
+
+
+async def test_health_probes_run_concurrently() -> None:
+    """Drei 50-ms-Proben laufen parallel und benötigen zusammen deutlich unter 90 ms."""
+    app = _make_app(
+        recent=_SlowRecentReader(),
+        mq=_SlowMqReader(),
+        otel=_SlowOtelGateway(),
+    )
+
+    started = time.perf_counter()
+    async with _client(app) as client:
+        response = await client.get("/api/health")
+    elapsed = time.perf_counter() - started
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert elapsed < 0.09, f"Readiness-Proben liefen seriell: {elapsed:.3f}s"
+
+
 # ---------------------------------------------------------------------------
 # BackendSoapClient
 # ---------------------------------------------------------------------------
@@ -1030,6 +1078,38 @@ async def test_otel_gateway_reports_unhealthy_collector() -> None:
         status = await gateway.check_collector_status()
 
     assert status == CollectorStatus(healthy=False, accepted_spans=0, failed_spans=0)
+
+
+async def test_otel_gateway_checks_health_and_metrics_concurrently_without_spans() -> None:
+    """Health- und Metrik-Scrape laufen parallel und erzeugen keine Client-Spans."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.05)
+        if request.url.path == "/":
+            return httpx.Response(200, text="Server available")
+        return httpx.Response(200, text="")
+
+    provider, exporter = _tracing_provider()
+    HTTPXClientInstrumentor().instrument(tracer_provider=provider)
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+            gateway = OtelGateway(
+                http_client,
+                traces_url="http://otel-collector:4318/v1/traces",
+                health_url="http://otel-collector:13133/",
+                metrics_url="http://otel-collector:8888/metrics",
+            )
+            started = time.perf_counter()
+            status = await gateway.check_collector_status()
+            elapsed = time.perf_counter() - started
+        client_spans = _client_spans(exporter)
+    finally:
+        HTTPXClientInstrumentor().uninstrument()
+        provider.shutdown()
+
+    assert status.healthy is True
+    assert elapsed < 0.09, f"Collector-Proben liefen seriell: {elapsed:.3f}s"
+    assert client_spans == []
 
 
 class FakePool:

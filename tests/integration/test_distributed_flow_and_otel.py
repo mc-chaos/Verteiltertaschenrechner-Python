@@ -18,7 +18,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import httpx
@@ -48,6 +48,7 @@ MAX_OTEL_BYTES = 262_144
 WSDL_NAMESPACE = "http://schemas.xmlsoap.org/wsdl/"
 BACKEND_BASE_URL = "http://backend:8001"
 SOAP_ENDPOINT = f"{BACKEND_BASE_URL}/ws/calculator"
+_EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 
 
 class InMemoryCalculations:
@@ -153,6 +154,11 @@ class InMemoryStreamBroker:
         self.expire_calls.append((name, time))
         return True
 
+    def pipeline(self, transaction: bool = True) -> "InMemoryStreamPipeline":
+        """Erzeugt eine Pipeline, die Befehle erst bei ``execute`` ausführt."""
+        del transaction
+        return InMemoryStreamPipeline(self)
+
     async def xread(
         self,
         streams: dict[str, str],
@@ -179,6 +185,59 @@ class InMemoryStreamBroker:
     async def ping(self) -> bool:
         """Meldet den Broker als erreichbar."""
         return True
+
+
+class InMemoryStreamPipeline:
+    """Sammelt Redis-Befehle und führt sie gebündelt in ``execute`` aus."""
+
+    def __init__(self, broker: InMemoryStreamBroker) -> None:
+        """Speichert den Broker für die spätere Ausführung.
+
+        Args:
+            broker: Gemeinsamer In-Memory-Stream-Broker.
+        """
+        self._broker = broker
+        self._commands: list[tuple[str, tuple[object, ...]]] = []
+
+    def xadd(
+        self,
+        name: str,
+        fields: dict[str, str],
+        *,
+        maxlen: int | None = None,
+        approximate: bool = True,
+    ) -> "InMemoryStreamPipeline":
+        """Puffert einen ``XADD``-Befehl."""
+        self._commands.append(("xadd", (name, fields, maxlen, approximate)))
+        return self
+
+    def expire(self, name: str, time: int) -> "InMemoryStreamPipeline":
+        """Puffert einen ``EXPIRE``-Befehl."""
+        self._commands.append(("expire", (name, time)))
+        return self
+
+    async def execute(self) -> list[object]:
+        """Führt alle gepufferten Befehle in Reihenfolge aus."""
+        results: list[object] = []
+        for command, arguments in self._commands:
+            if command == "xadd":
+                name, fields, maxlen, approximate = cast(
+                    tuple[str, dict[str, str], int | None, bool],
+                    arguments,
+                )
+                results.append(
+                    await self._broker.xadd(
+                        name,
+                        fields,
+                        maxlen=maxlen,
+                        approximate=approximate,
+                    )
+                )
+            else:
+                name, time = cast(tuple[str, int], arguments)
+                results.append(await self._broker.expire(name, time))
+        self._commands.clear()
+        return results
 
 
 class FakeOtelGateway:
@@ -282,7 +341,12 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             otel_gateway=otel,
             tracer_provider=provider,
         )
-        FastAPIInstrumentor.instrument_app(frontend_app, tracer_provider=provider)
+        FastAPIInstrumentor.instrument_app(
+            frontend_app,
+            tracer_provider=provider,
+            excluded_urls="/otel/.*,/healthz",
+            exclude_spans=_EXCLUDE_SPANS,
+        )
 
         frontend = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=frontend_app),
@@ -523,6 +587,32 @@ async def test_trace_id_and_span_link_are_continuous_across_services() -> None:
     assert backend_server.parent.span_id == _context(soap_client).span_id
     assert compute.parent is not None
     assert compute.parent.span_id == _context(backend_server).span_id
+
+
+async def test_span_graph_has_no_asgi_frame_clutter_and_healthz_is_untraced() -> None:
+    """Der Span-Graph enthält keine ASGI-Mikrospans und ``/healthz`` erzeugt keinen Span."""
+    async with _harness() as harness:
+        response = await _calculate(harness, "6", "*", "7")
+        assert response.status_code == 200, response.text
+        await harness.drain()
+        spans = list(harness.exporter.get_finished_spans() or ())
+
+        compute = next(span for span in spans if span.name == "calculator.compute")
+        assert compute.start_time is not None
+        assert compute.end_time is not None
+        assert compute.start_time <= compute.end_time
+        assert not any(span.name.endswith(("http send", "http receive")) for span in spans), [
+            span.name for span in spans
+        ]
+
+        harness.exporter.clear()
+        frontend_health = await harness.frontend.get("/healthz")
+        backend_health = await harness.backend.get("/healthz")
+        health_spans = list(harness.exporter.get_finished_spans() or ())
+
+    assert frontend_health.status_code == 200
+    assert backend_health.status_code == 200
+    assert health_spans == []
 
 
 async def test_records_uuid_shape_is_preserved_between_api_and_history() -> None:

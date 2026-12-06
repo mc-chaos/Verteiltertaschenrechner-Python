@@ -265,3 +265,71 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
 
     assert metrics["accepted_spans"] > 0
     assert metrics["failed_spans"] == 0
+
+
+@pytest.mark.e2e
+def test_browser_otlp_spans_are_batched_per_interaction() -> None:
+    """Ein Klick erzeugt genau einen OTLP-POST mit drei Spans derselben Trace-ID."""
+    _prepare_temporary_directories()
+
+    health = _wait_for_healthy_stack()
+    assert health["status"] == "ok"
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            user_data_dir=str(CHROMIUM_PROFILE),
+            executable_path="/usr/bin/chromium-browser",
+            headless=True,
+            viewport={"width": 1280, "height": 900},
+            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-crash-reporter"],
+        )
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+            page.wait_for_timeout(500)
+
+            exports: list[Request] = []
+
+            def record_export(request: Request) -> None:
+                path = request.url.split("?", 1)[0]
+                if request.method == "POST" and path.endswith("/otel/v1/traces"):
+                    exports.append(request)
+
+            page.on("request", record_export)
+            page.fill("#operand-a", "2")
+            page.select_option("#operator", "+")
+            page.fill("#operand-b", "3")
+            with page.expect_request(
+                lambda request: (
+                    request.method == "POST"
+                    and request.url.split("?", 1)[0].endswith("/otel/v1/traces")
+                ),
+                timeout=15_000,
+            ) as request_info:
+                page.click("#calculate-btn")
+            page.wait_for_function(
+                "() => document.getElementById('current-result').textContent.trim() === '5'",
+                timeout=15_000,
+            )
+            page.wait_for_timeout(500)
+        finally:
+            context.close()
+
+    raw_body = request_info.value.post_data
+    assert raw_body is not None
+    body = cast(dict[str, Any], json.loads(raw_body))
+    resource_spans = cast(list[dict[str, Any]], body.get("resourceSpans", []))
+    spans = [
+        span
+        for resource_span in resource_spans
+        for scope_span in cast(list[dict[str, Any]], resource_span.get("scopeSpans", []))
+        for span in cast(list[dict[str, Any]], scope_span.get("spans", []))
+    ]
+
+    assert len(exports) == 1, f"Erwartet genau 1 OTLP-POST, beobachtet: {len(exports)}"
+    assert sorted(str(span["name"]) for span in spans) == [
+        "calculator.calculate",
+        "records.load",
+        "ui.calculate",
+    ]
+    assert len({str(span["traceId"]) for span in spans}) == 1

@@ -62,13 +62,24 @@ class ResultStreamPublisher:
             "created_at": record.created_at,
             "traceparent": traceparent,
         }
-        await self._client.xadd(
+        await self._write_with_ttl(stream_key, fields)
+
+    async def _write_with_ttl(self, stream_key: str, fields: dict[str, str]) -> None:
+        """Schreibt Stream-Eintrag und TTL in genau einer Redis-Pipeline.
+
+        Args:
+            stream_key: Vollständiger Schlüssel des Ergebnis-Streams.
+            fields: Feld-Wert-Paare des einzelnen Stream-Eintrags.
+        """
+        pipeline = self._client.pipeline(transaction=False)
+        pipeline.xadd(
             stream_key,
             fields,  # pyright: ignore[reportArgumentType]
             maxlen=_MAX_STREAM_LENGTH,
             approximate=False,
         )
-        await self._client.expire(stream_key, _RESULT_EXPIRE_SECONDS)
+        pipeline.expire(stream_key, _RESULT_EXPIRE_SECONDS)
+        await pipeline.execute()
 
     async def publish_error(
         self,
@@ -90,10 +101,4 @@ class ResultStreamPublisher:
             "detail": detail,
             "traceparent": traceparent,
         }
-        await self._client.xadd(
-            stream_key,
-            fields,  # pyright: ignore[reportArgumentType]
-            maxlen=_MAX_STREAM_LENGTH,
-            approximate=False,
-        )
-        await self._client.expire(stream_key, _RESULT_EXPIRE_SECONDS)
+        await self._write_with_ttl(stream_key, fields)
