@@ -7,10 +7,10 @@
 | `webui` | Nginx mit statischen Assets, einziger Host-Port | `8080` | `edge_net` |
 | `frontend` | FastAPI REST-API, SOAP-Client, OTel-Gateway | `8000`, `4317` | `edge_net`, `core_net` |
 | `backend` | FastAPI SOAP-1.1-Server und Async-Worker | `8001` | `core_net` |
-| `db` | PostgreSQL 16 mit `calculations`-Tabelle | `5432` | `core_net` |
+| `db` | PostgreSQL 16.6 mit `pg_otel` und `calculations`-Tabelle | `5432` | `core_net` |
 | `mq` | Redis 7 mit Streams | `6379` | `core_net` |
 | `otel-collector` | OTLP-Receiver, Prozessoren, Exporter | `4317`, `4318`, `13133`, `8888` | `core_net` |
-| `oteltui` | Terminal-UI für Traces und Metriken | `4317` | `core_net` |
+| `oteltui` | Terminal-UI für Traces, Metriken und Logs | `4317` | `core_net` |
 
 ## Datenfluss
 
@@ -25,6 +25,7 @@
 4. Der Worker berechnet mit `Decimal`, persistiert zuerst in PostgreSQL
    (`INSERT ... RETURNING created_at`) und stellt das Ergebnis **danach** in
    Redis Streams bereit (`XADD calc:result:<calculation_id>` mit `EXPIRE 60`).
+   `XADD` und `EXPIRE` werden gemeinsam in einer Redis-Pipeline ausgeführt.
 5. Das `frontend` wartet mit `XREAD COUNT 1 BLOCK 5000 STREAMS ... 0-0` auf das
    Ergebnis und gibt es an die WebUI zurück.
 6. Für den unteren UI-Bereich liest das `frontend` die letzten zehn Einträge
@@ -67,6 +68,46 @@ CREATE TABLE IF NOT EXISTS calculations (
 Ein absteigender Index auf `(created_at DESC, id DESC)` beschleunigt den
 Verlaufsabruf.
 
+## Laufzeit und Readiness
+
+Der `asyncpg`-Pool verwendet `reset_stateless_pg_connection`: Eine Verbindung
+wird nur bei tatsächlich offener Transaktion mit `ROLLBACK` zurückgesetzt.
+Für die zustandslosen Projektabfragen entsteht beim normalen Zurücklegen kein
+zusätzlicher SQL-Round-Trip.
+
+`GET /api/health` führt Readiness-Prüfungen für Datenbank, Redis und Collector
+parallel aus. Die JSON-Antwort enthält `db`, `mq`, `collector_healthy` sowie
+`accepted_spans`, `failed_spans`, `accepted_metric_points` und
+`accepted_log_records`. `status` und HTTP-Statuscode richten sich nach Datenbank
+und Redis; der Collector-Zustand bleibt separat sichtbar.
+
+## Observability-Datenfluss
+
+Der Browser überträgt die Spans einer UI-Interaktion gemeinsam über einen
+einzigen POST an `POST /otel/v1/traces`; Metriken und trace-korrelierte Logs
+laufen über `POST /otel/v1/metrics` und `POST /otel/v1/logs`. Nginx reicht alle
+drei Signalpfade an das interne Frontend-Gateway weiter, das die OTLP-Payloads
+zum Collector leitet. FastAPI schließt die ASGI-Span-Arten `receive` und `send`
+aus und der Ingest selbst wird nicht instrumentiert.
+
+Frontend- und Backend-Python-Logs übernehmen Trace- und Span-ID des aktiven
+Kontexts. Die HTTP-Anfrage-Spans des Browsers enthalten Methode, Pfad und
+Antwortstatus. Backend- und Frontend-Metriken umfassen
+`calculator.backend.calculations`,
+`calculator.backend.compute.duration`,
+`calculator.frontend.requests` und
+`calculator.frontend.mq_wait.duration`; der Browser erfasst
+`webui.interaction.duration_ms`.
+
+Die Datenbank basiert auf `postgres:16.6-bookworm`. Das mehrstufige Image baut
+`cbandy/pg_otel` aus einem festgelegten Commit. PostgreSQL lädt die Extension
+über `shared_preload_libraries=pg_otel`, exportiert Traces und Logs unter dem
+Dienstnamen `calculator-postgresql` und wertet SQLCommenter-`traceparent`-
+Kommentare aus. Repository-Abfragen ergänzen diesen Kommentar, wenn ein
+aktiver Trace-Kontext vorliegt. Weitere Signal- und Pipeline-Details stehen in
+[Observability](observability.md) und
+[ADR-005](adr/ADR-005-pg-otel-and-full-otlp-signals.md).
+
 ## Gemeinsamer Kern
 
 `services/shared/` enthält Modelle, Decimal-Arithmetik, SOAP-Protokoll und
@@ -80,3 +121,7 @@ Formatierung und Serialisierung identisch sind.
   `frontend` und `backend`.
 - [`ADR-003`](adr/ADR-003-single-port-otel-gateway.md) — Single-Port-Expose mit
   internem OTel-Gateway.
+- [`ADR-004`](adr/ADR-004-otel-mcp-debug-exporter.md) — schaltbarer Debug-Exporter
+  für `otel-mcp`.
+- [`ADR-005`](adr/ADR-005-pg-otel-and-full-otlp-signals.md) — PostgreSQL-OTel-
+  Integration und OTLP-Traces, -Metriken und -Logs.

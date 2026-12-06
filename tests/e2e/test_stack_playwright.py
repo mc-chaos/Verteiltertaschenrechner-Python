@@ -322,10 +322,10 @@ def test_browser_otlp_spans_are_batched_per_interaction() -> None:
                 timeout=15_000,
             )
             page.wait_for_timeout(500)
+            raw_body = request_info.value.post_data
         finally:
             context.close()
 
-    raw_body = request_info.value.post_data
     assert raw_body is not None
     body = cast(dict[str, Any], json.loads(raw_body))
     resource_spans = cast(list[dict[str, Any]], body.get("resourceSpans", []))

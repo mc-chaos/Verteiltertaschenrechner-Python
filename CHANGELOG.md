@@ -9,6 +9,11 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Changed
 
+- TASK-15 reduziert Observability- und Datenpfad-Overhead: Browser-Spans einer
+  UI-Interaktion werden gemeinsam in einem OTLP-POST übertragen; Datenbank-,
+  Redis- und Collector-Readiness laufen parallel. Pool-Verbindungen werden nur
+  bei offener Transaktion zurückgesetzt, `XADD` und `EXPIRE` laufen zusammen in
+  einer Redis-Pipeline, und FastAPI lässt `receive`-/`send`-Spans aus.
 - Nginx verhindert durch gezielte Cache-Regeln, dass Browser beim Neuladen einen
   veralteten `otel-traceparent`-Wert aus der HTML-Seite wiederverwenden:
   `/` und `/index.html` erhalten `no-store, no-cache, must-revalidate`,
@@ -41,6 +46,18 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- TASK-17 ergänzt PostgreSQL `16.6-bookworm` um `cbandy/pg_otel`, das beim
+  Image-Build aus einem festgelegten Upstream-Commit gebaut wird. PostgreSQL
+  exportiert Traces und Logs als `calculator-postgresql`; SQLCommenter-
+  `traceparent`-Kommentare verbinden SQL-Spans mit dem Anwendungstrace.
+- TASK-16 ergänzt OTLP-Metriken und trace-korrelierte Logs für Browser,
+  `frontend` und `backend`. Die WebUI bietet dafür `/otel/v1/metrics` und
+  `/otel/v1/logs` neben dem Trace-Pfad an. Die Anwendungen exportieren unter
+  anderem `calculator.backend.calculations`,
+  `calculator.backend.compute.duration`, `calculator.frontend.requests` und
+  `calculator.frontend.mq_wait.duration`; der Browser erfasst
+  `webui.interaction.duration_ms`. `/api/health` meldet angenommene
+  Metrikpunkte und LogRecords zusätzlich zu den Span-Zählern.
 - TASK-12 ergänzt den standardmäßig deaktivierten OTLP/HTTP-JSON-Debug-Exporter
   `otlphttp/otel_mcp` und `scripts/toggle-otel-debug.sh` zum Umschalten. Bei
   laufendem Collector wird die Konfiguration validiert und per `SIGHUP` live

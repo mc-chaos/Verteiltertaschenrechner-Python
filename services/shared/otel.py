@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import re
 import socket
 import time
 from contextlib import suppress
@@ -170,6 +171,9 @@ class OtelStdlibLoggingHandler(logging.Handler):
             self.handleError(record)
 
 
+_TRACEPARENT_PATTERN = re.compile(r"^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
+
+
 def sql_with_traceparent(sql: str) -> str:
     """Ergänzt SQL um einen SQLCommenter-``traceparent``-Kommentar.
 
@@ -180,10 +184,10 @@ def sql_with_traceparent(sql: str) -> str:
 
     Returns:
         Das Statement mit vorangestelltem SQLCommenter-Kommentar oder
-        unverändert, wenn kein aktiver Trace-Kontext vorliegt.
+        unverändert, wenn kein gültiger aktiver Trace-Kontext vorliegt.
     """
     traceparent = current_traceparent()
-    if traceparent:
+    if traceparent and _TRACEPARENT_PATTERN.fullmatch(traceparent):
         return f"/*traceparent='{traceparent}'*/ {sql}"
     return sql
 

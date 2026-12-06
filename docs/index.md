@@ -21,6 +21,8 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`adr/ADR-001-stack-redis-streams.md`](adr/ADR-001-stack-redis-streams.md)
 - [`adr/ADR-002-soap-frontend-backend.md`](adr/ADR-002-soap-frontend-backend.md)
 - [`adr/ADR-003-single-port-otel-gateway.md`](adr/ADR-003-single-port-otel-gateway.md)
+- [`adr/ADR-004-otel-mcp-debug-exporter.md`](adr/ADR-004-otel-mcp-debug-exporter.md)
+- [`adr/ADR-005-pg-otel-and-full-otlp-signals.md`](adr/ADR-005-pg-otel-and-full-otlp-signals.md)
 
 ## Projektgedächtnis
 
