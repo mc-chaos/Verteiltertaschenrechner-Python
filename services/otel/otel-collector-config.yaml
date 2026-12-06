@@ -1,0 +1,83 @@
+# OpenTelemetry-Collector-Konfiguration (contrib 0.114.0).
+# Der Collector laeuft ausschliesslich im internen core_net und exportiert
+# Traces, Metriken und Logs an otel-tui. Zugangsdaten kommen aus der Umgebung.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+  postgresql:
+    endpoint: db:5432
+    transport: tcp
+    username: ${env:OTEL_MONITOR_USER}
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    databases:
+      - ${env:POSTGRES_DB}
+    tls:
+      insecure: true
+    collection_interval: 30s
+  redis:
+    endpoint: mq:6379
+    password: ${env:REDIS_PASSWORD}
+    collection_interval: 30s
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 128
+    spike_limit_mib: 32
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+exporters:
+  otlp:
+    endpoint: oteltui:4317
+    tls:
+      insecure: true
+
+service:
+  extensions:
+    - health_check
+  telemetry:
+    metrics:
+      level: detailed
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  pipelines:
+    traces:
+      receivers:
+        - otlp
+      processors:
+        - memory_limiter
+        - batch
+      exporters:
+        - otlp
+    metrics:
+      receivers:
+        - otlp
+        - postgresql
+        - redis
+      processors:
+        - memory_limiter
+        - batch
+      exporters:
+        - otlp
+    logs:
+      receivers:
+        - otlp
+      processors:
+        - memory_limiter
+        - batch
+      exporters:
+        - otlp

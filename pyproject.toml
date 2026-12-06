@@ -67,3 +67,6 @@ testpaths = ["tests"]
 pythonpath = ["."]
 cache_dir = "tmp/pytest_cache"
 addopts = "-ra"
+markers = [
+  "e2e: Browser-End-to-End-Test gegen den laufenden Podman-Stack (CALC_RUN_E2E=1).",
+]

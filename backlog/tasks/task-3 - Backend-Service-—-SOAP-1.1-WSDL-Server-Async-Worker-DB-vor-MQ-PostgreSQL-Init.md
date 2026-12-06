@@ -3,9 +3,10 @@ id: TASK-3
 title: >-
   Backend-Service — SOAP-1.1/WSDL-Server, Async-Worker (DB vor MQ) &
   PostgreSQL-Init
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06 16:02'
+updated_date: '2026-12-06 17:47'
 labels: []
 dependencies: []
 ordinal: 3000

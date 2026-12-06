@@ -51,11 +51,27 @@ Collector-Konfigurationsfile hinterlegt.
 `failed_spans`. Die E2E-Suite verlangt `accepted_spans > 0` und
 `failed_spans == 0`, ohne dass ein Collector-Port zum Host offen ist.
 
-## Bedienung (ab Task 6)
+## Bedienung von `otel-tui`
 
 ```bash
+# Stack starten (erzeugt beim ersten Mal lokale Secrets)
+scripts/stack-up.sh --init-local-secrets
+
+# Terminal-UI mit den eingehenden Traces, Metriken und Logs oeffnen
 podman attach calc-oteltui
+
+# Mit Ctrl-P, Ctrl-Q wieder loesen, ohne den Container zu stoppen
 ```
 
-Die Terminal-UI zeigt eingehende Traces und Metriken. Die genaue Bedienung wird
-in Task 6 ergänzt.
+`otel-tui` zeigt die Services `calculator-webui-browser`,
+`calculator-webui-nginx`, `calculator-frontend` (inklusive SOAP-Client-Span),
+`calculator-backend` (inklusive SOAP-Server-Span und `calculator.compute`) und
+die PostgreSQL-/Redis-Metriken. Ein einzelner Trace verbindet Browser, Nginx,
+Frontend, SOAP-Aufruf, Backend, Datenbank/Redis und den MQ-Consume-Span.
+
+## E2E-Verifikation ohne offenen Collector-Port
+
+`GET /api/health` wird ausschließlich über die WebUI auf Loopback abgefragt und
+liefert `collector_healthy`, `accepted_spans` und `failed_spans`. Die
+Playwright-Suite wartet nach den Berechnungen kurz auf den `batch`-Prozessor des
+Collectors und verlangt `accepted_spans > 0` sowie `failed_spans == 0`.

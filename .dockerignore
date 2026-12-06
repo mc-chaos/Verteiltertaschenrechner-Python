@@ -1,0 +1,27 @@
+# Docker-kompatible Spiegelung der Build-Kontext-Ausschluesse.
+.git
+.gitignore
+.githooks
+.venv
+.venv/
+worktrees
+worktrees/
+tmp
+tmp/
+.superpowers
+.slim
+backlog
+backlog/
+docs
+docs/
+tests
+tests/
+__pycache__
+__pycache__/
+*.pyc
+*.pyo
+.ruff_cache
+.pytest_cache
+.mypy_cache
+config/local-secrets.conf
+node_modules

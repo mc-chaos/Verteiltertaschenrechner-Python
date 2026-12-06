@@ -3,9 +3,10 @@ id: TASK-1
 title: >-
   Projekt-Fundament, Governance, Hooks, .venv (Python 3.12) &
   Backlog-Initialisierung
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06 16:02'
+updated_date: '2026-12-06 17:47'
 labels: []
 dependencies: []
 ordinal: 1000

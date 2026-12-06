@@ -28,13 +28,38 @@ bash .githooks/autohook.sh install
 # 3. Python-Abhängigkeiten synchronisieren
 uv sync
 
-# 4. Tests der Basis
-.venv/bin/pytest tests/unit -v
+# 4. Tests der Basis (ohne Container, ohne Netzwerk)
+.venv/bin/pytest tests/unit tests/integration -v
 bats tests/unit/test_doctor_and_hooks.bats
 ```
 
-Der vollständige Container-Stack wird in Task 6 ergänzt und über
-`scripts/stack-up.sh` gestartet.
+## Kompletter Container-Stack
+
+```bash
+# 1. Stack starten; beim ersten Mal werden lokale Zufalls-Secrets erzeugt.
+scripts/stack-up.sh --init-local-secrets
+
+# 2. Oberflaeche im Browser: http://localhost:8080
+#    Telemetrie live verfolgen:
+podman attach calc-oteltui
+
+# 3. Browser-E2E-Suite inklusive Auf-/Abbau des Stacks:
+scripts/run-e2e.sh
+
+# 4. Stack inklusive Datenbank-Volume sauber abbauen:
+scripts/stack-down.sh --volumes
+```
+
+`scripts/stack-up.sh` bricht fail-fast ab, wenn `config/local-secrets.conf`
+fehlt oder noch Platzhalter enthaelt. Die Datei ist git-ignoriert und wird mit
+`chmod 600` angelegt. `scripts/run-e2e.sh` startet den Stack frisch, fuehrt die
+Playwright-Suite gegen `http://localhost:8080` aus und baut ihn per `trap`
+wieder ab (mit `--keep-up` bleibt er stehen).
+
+Der Stack besteht aus sieben Containern. `edge_net` enthaelt ausschliesslich
+`webui` und `frontend`; `core_net` enthaelt `frontend`, `backend`, `db`, `mq`,
+`otel-collector` und `oteltui`. Einziger zum Host exponierter Port ist die
+WebUI auf Loopback (`${LOOPBACK_BIND}:${WEBUI_PORT}:8080`).
 
 ## Projektstruktur (Auszug)
 
@@ -62,6 +87,7 @@ Die freigegebene Spezifikation liegt unter
 
 ## Status
 
-Task 1 (Projekt-Fundament, Governance, Hooks, Python-3.12-Umgebung) ist umgesetzt.
-Die fachlichen Services folgen in den Tasks 2–6. Details im
+Die Tasks 1–6 sind umgesetzt: Projekt-Fundament und Governance, gemeinsamer
+Domänen-Kern, SOAP-Backend, Frontend-Gateway, WebUI sowie der vollständige
+Podman-Compose-Stack mit Observability und Playwright-E2E-Suite. Details im
 [`CHANGELOG.md`](CHANGELOG.md).

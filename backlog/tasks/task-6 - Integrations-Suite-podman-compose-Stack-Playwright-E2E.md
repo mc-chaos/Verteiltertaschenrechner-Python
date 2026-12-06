@@ -1,9 +1,10 @@
 ---
 id: TASK-6
 title: 'Integrations-Suite, podman-compose-Stack & Playwright-E2E'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06 16:02'
+updated_date: '2026-12-06 17:47'
 labels: []
 dependencies: []
 ordinal: 6000

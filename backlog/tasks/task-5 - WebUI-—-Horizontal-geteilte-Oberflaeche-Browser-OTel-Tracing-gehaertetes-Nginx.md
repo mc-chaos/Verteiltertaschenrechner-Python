@@ -3,9 +3,10 @@ id: TASK-5
 title: >-
   WebUI — Horizontal geteilte Oberflaeche, Browser-OTel-Tracing & gehaertetes
   Nginx
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06 16:02'
+updated_date: '2026-12-06 17:47'
 labels: []
 dependencies: []
 ordinal: 5000

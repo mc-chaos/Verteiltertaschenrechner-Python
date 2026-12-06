@@ -3,9 +3,10 @@ id: TASK-2
 title: >-
   Gemeinsamer Domaenen-Kern — Decimal-Arithmetik, SOAP-1.1-Protokoll &
   OTel-Helfer
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06 16:02'
+updated_date: '2026-12-06 17:47'
 labels: []
 dependencies: []
 ordinal: 2000
