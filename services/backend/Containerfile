@@ -1,0 +1,37 @@
+# Linting: hadolint is not configured; shell commands are covered by shellcheck.
+# Testing: docker/podman build of services/backend
+# Frameworks: podman, python
+FROM docker.io/library/python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY pyproject.toml ./pyproject.toml
+COPY services/__init__.py ./services/__init__.py
+COPY services/shared/ ./services/shared/
+COPY services/backend/ ./services/backend/
+
+RUN pip install --no-cache-dir \
+    fastapi \
+    "uvicorn[standard]" \
+    pydantic \
+    httpx \
+    defusedxml \
+    asyncpg \
+    redis \
+    opentelemetry-api \
+    opentelemetry-sdk \
+    opentelemetry-exporter-otlp-proto-grpc \
+    opentelemetry-instrumentation-fastapi \
+    opentelemetry-instrumentation-asyncpg \
+    opentelemetry-instrumentation-redis
+
+RUN useradd --create-home --uid 10001 appuser
+
+USER 10001
+
+EXPOSE 8001
+
+CMD ["uvicorn", "services.backend.app:create_backend_app", "--factory", "--host", "0.0.0.0", "--port", "8001"]
