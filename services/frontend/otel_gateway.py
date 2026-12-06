@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 import httpx
+from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 _METRIC_LINE = re.compile(
     r"^(?P<name>[A-Za-z_:][A-Za-z0-9_:]*)"
@@ -97,11 +98,12 @@ class OtelGateway:
             OtelGatewayUnavailableError: Wenn der Collector nicht erreichbar ist.
         """
         try:
-            response = await self._client.post(
-                self._traces_url,
-                content=body,
-                headers={"content-type": content_type},
-            )
+            with suppress_instrumentation():
+                response = await self._client.post(
+                    self._traces_url,
+                    content=body,
+                    headers={"content-type": content_type},
+                )
         except httpx.HTTPError as exc:
             raise OtelGatewayUnavailableError(
                 f"OTel-Collector unter {self._traces_url} ist nicht erreichbar."

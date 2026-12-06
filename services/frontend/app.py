@@ -273,7 +273,11 @@ def create_frontend_app(
     app = FastAPI(title="Verteilter Taschenrechner Frontend", lifespan=lifespan)
 
     if effective_settings.enable_instrumentation and owns_runtime:
-        FastAPIInstrumentor.instrument_app(app, tracer_provider=provider)
+        FastAPIInstrumentor.instrument_app(
+            app,
+            tracer_provider=provider,
+            excluded_urls="/otel/.*",
+        )
         HTTPXClientInstrumentor().instrument(tracer_provider=provider)
         AsyncPGInstrumentor().instrument(tracer_provider=provider)  # pyright: ignore[reportUnknownMemberType]
         RedisInstrumentor().instrument(tracer_provider=provider)  # pyright: ignore[reportUnknownMemberType]
