@@ -15,6 +15,8 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   die Zahl angenommener laufender Tasks auf 128. Bei voller Warteschlange
   antwortet das Backend mit HTTP `503` und einem SOAP-`soapenv:Server`-Fault.
 - Der `otel-collector` wird explizit als UID/GID `10001:10001` gestartet.
+- Die Collector-Konfiguration wird als Verzeichnis schreibgeschützt eingebunden,
+  damit atomare Host-Dateiänderungen auch im laufenden Container sichtbar sind.
 - Der Secret-Scan prüft gestagte Zuweisungen auf echte Werte einschließlich
   32-stelliger hexadezimaler Secrets und lässt Platzhalter sowie `$VAR`- und
   `${...}`-Referenzen beim Zuweisungsmuster zu.
@@ -50,6 +52,11 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   OTel-`trace_id` inklusive Span-Link.
 - Playwright-E2E-Suite gegen den einzigen Loopback-Port mit
   `/usr/bin/chromium-browser` und projektlokalem Profil unter `tmp/`.
+- `filter/drop_healthz` in der Trace-Pipeline, der `/healthz`-Spans einschließlich
+  der ASGI-Unterspans `GET /healthz http send` verwirft.
+- `scripts/reload-otel-collector.sh` zum Validieren der Konfiguration im
+  laufenden Container und anschließenden Live-Neuladen per `SIGHUP` ohne
+  Container-Neustart.
 
 <!--
 Vorlage für kommende Einträge:

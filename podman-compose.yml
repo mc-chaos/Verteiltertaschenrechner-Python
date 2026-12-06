@@ -160,11 +160,11 @@ services:
     image: docker.io/otel/opentelemetry-collector-contrib:0.114.0
     user: "10001:10001"
     command:
-      - --config=/etc/otelcol-contrib/config.yaml
+      - --config=/etc/otelcol-contrib/otel-collector-config.yaml
     env_file:
       - config/local-secrets.conf
     volumes:
-      - ./services/otel/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro,Z
+      - ./services/otel:/etc/otelcol-contrib:ro,Z
     networks:
       - core_net
     read_only: true
