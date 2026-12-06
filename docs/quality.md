@@ -38,6 +38,13 @@ Alle Caches liegen projektlokal unter `tmp/` (`TMPDIR`, `UV_CACHE_DIR`,
   Repository existieren) und `python3 -m json.tool` für alle versionierten
   `*.json`-Dateien.
 
+Der Secret-Scan erkennt private Schlüssel, bekannte Zugangsschlüssel- und
+Token-Präfixe sowie Zuweisungen an großgeschriebene Variablennamen mit
+`PASSWORD`, `SECRET`, `API_KEY` oder `TOKEN` am Ende, wenn der Wert mindestens
+zwölf Zeichen aus Buchstaben, Ziffern oder `+`, `/`, `=`, `_`, `-` enthält.
+Damit werden auch 32-stellige hexadezimale Werte erkannt. Platzhalter in
+spitzen Klammern sowie `$VAR` und `${...}` gelten dabei nicht als echte Werte.
+
 Installation:
 
 ```bash

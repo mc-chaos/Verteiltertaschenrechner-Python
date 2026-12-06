@@ -7,6 +7,18 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Changed
+
+- Das Nginx-Gateway begrenzt `/api/` auf `30r/s` mit `burst=60 nodelay` und
+  antwortet bei Überschreitung mit HTTP `429`; das OTLP-Limit bleibt separat.
+- Der Backend-Worker begrenzt parallele Ausführungen standardmäßig auf 16 und
+  die Zahl angenommener laufender Tasks auf 128. Bei voller Warteschlange
+  antwortet das Backend mit HTTP `503` und einem SOAP-`soapenv:Server`-Fault.
+- Der `otel-collector` wird explizit als UID/GID `10001:10001` gestartet.
+- Der Secret-Scan prüft gestagte Zuweisungen auf echte Werte einschließlich
+  32-stelliger hexadezimaler Secrets und lässt Platzhalter sowie `$VAR`- und
+  `${...}`-Referenzen beim Zuweisungsmuster zu.
+
 ### Added
 
 - Projekt-Fundament mit `.gitignore`, `.editorconfig`, `config/env-template` und

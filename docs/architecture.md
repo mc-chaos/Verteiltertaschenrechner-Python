@@ -17,8 +17,11 @@
 1. Die WebUI sendet `POST /api/calculate` als JSON an das `frontend`.
 2. Das `frontend` validiert, vergibt eine `calculation_id` (UUIDv4) und übergibt
    den Auftrag asynchron per SOAP 1.1 an das `backend`.
-3. Das `backend` antwortet synchron mit `202 Accepted` und startet einen
-   Worker-Task.
+3. Das `backend` nimmt den Auftrag an und antwortet mit `202 Accepted`; der
+   Worker führt ihn asynchron aus. Standardmäßig begrenzt ein Semaphore die
+   gleichzeitige Ausführung auf 16 Tasks. `WORKER_MAX_CONCURRENCY` kann diesen
+   Wert konfigurieren. Die Zahl angenommener, noch laufender Tasks ist durch
+   `WORKER_MAX_PENDING` begrenzt und beträgt standardmäßig 128.
 4. Der Worker berechnet mit `Decimal`, persistiert zuerst in PostgreSQL
    (`INSERT ... RETURNING created_at`) und stellt das Ergebnis **danach** in
    Redis Streams bereit (`XADD calc:result:<calculation_id>` mit `EXPIRE 60`).
@@ -30,6 +33,9 @@
 Schlägt der Datenbank-Write nach dem `202` fehl, schreibt der Worker ein
 `status="error"`-Event in den Stream; das `frontend` antwortet dann mit
 `502 Bad Gateway`.
+
+Ist die Warteschlange des Workers voll, nimmt das `backend` den SOAP-Auftrag
+nicht an und antwortet mit HTTP `503` sowie einem SOAP-`soapenv:Server`-Fault.
 
 ## SOAP 1.1 (intern)
 
