@@ -190,6 +190,42 @@ def test_nginx_injects_initial_traceparent_and_skips_static_assets() -> None:
     assert "add_header" not in root_block
 
 
+def test_nginx_prevents_stale_html_and_static_asset_caching() -> None:
+    """Prüft Cache-Control-Map, zentrale Header und deaktivierte Revalidierung."""
+    config = read_webui_asset("nginx.conf")
+
+    cache_map = extract_location_block(config, "map $uri $webui_cache_control {")
+    assert '"/" "no-store, no-cache, must-revalidate";' in cache_map
+    assert '"/index.html" "no-store, no-cache, must-revalidate";' in cache_map
+    assert '~*\\.(?:css|js|mjs|ico|svg|png|woff2?)$ "no-cache";' in cache_map
+    assert 'default "";' in cache_map
+    assert "map $uri $webui_cache_control" in config.split("server {", 1)[0]
+
+    assert config.count("add_header Cache-Control $webui_cache_control always;") == 1
+    server_block = extract_location_block(config, "server {")
+    assert "add_header Cache-Control $webui_cache_control always;" in server_block
+
+    security_headers = (
+        'add_header X-Content-Type-Options "nosniff" always;',
+        'add_header X-Frame-Options "DENY" always;',
+        'add_header Referrer-Policy "no-referrer" always;',
+        'add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;',
+        "add_header Content-Security-Policy \"default-src 'self'; script-src 'self'; "
+        "style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; "
+        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'\" always;",
+    )
+    for security_header in security_headers:
+        assert config.count(security_header) == 1
+        assert security_header in server_block
+
+    for location_header in re.findall(r"(?m)^\s*location\b[^{]*\{", config):
+        assert "add_header" not in extract_location_block(config, location_header)
+
+    root_block = extract_location_block(config, "location / {")
+    assert "etag off;" in root_block
+    assert "if_modified_since off;" in root_block
+
+
 def test_nginx_disables_tracing_for_healthz() -> None:
     """Prüft, dass der Liveness-Endpunkt weder Span noch Kontext erzeugt."""
     config = read_webui_asset("nginx.conf")
