@@ -2,10 +2,11 @@
 
 ## Ziel
 
-Jede Anfrage soll als **ein zusammenhängender Trace** vom Browser über Nginx,
-`frontend`, SOAP zum `backend`, inklusive `calculator.compute`, PostgreSQL und
-Redis Streams, in `otel-tui` sichtbar sein. Zusätzlich werden Server-Metriken von
-PostgreSQL und Redis erfasst.
+Anwendungsanfragen sollen als **ein zusammenhängender Trace** vom Browser über
+Nginx, `frontend`, SOAP zum `backend`, inklusive `calculator.compute`,
+PostgreSQL und Redis Streams, in `otel-tui` sichtbar sein. Der OTLP-Upload des
+Browsers wird dabei nicht als zusätzlicher Nginx-Proxy-Span instrumentiert.
+Zusätzlich werden Server-Metriken von PostgreSQL und Redis erfasst.
 
 ## Signale und Endpunkte
 
@@ -16,7 +17,11 @@ PostgreSQL und Redis erfasst.
 - Export-Ziel für Traces, Metriken und Logs: `oteltui:4317`
 
 Der Collector ist ausschließlich im `core_net` erreichbar. Nach außen wird nur
-der gehärtete Pfad `POST /otel/v1/traces` über die WebUI angeboten.
+der gehärtete Pfad `POST /otel/v1/traces` über die WebUI angeboten. Für diesen
+Ingest-Pfad sind Nginx-Tracing und Trace-Kontext-Verarbeitung abgeschaltet; der
+Proxy leitet weder `traceparent` noch `tracestate` weiter. Andere Pfade unter
+`/otel/` liefern unmittelbar `404`, ohne auf die WebUI-Dateiauslieferung
+zurückzufallen oder Nginx-Spans zu erzeugen.
 
 ## Pipeline
 
@@ -55,8 +60,9 @@ gestartet.
 - Der SOAP-Aufruf trägt denselben Trace-Kontext.
 - Für den asynchronen Pfad wird über Redis Streams ein Span-Link aus dem
   gespeicherten `traceparent` erzeugt (`span_link_from_traceparent`).
-- Browser-Span (`calculator-webui-browser`) und Nginx-Span
-  (`calculator-webui-nginx`) teilen denselben Trace.
+- Bei Anwendungsanfragen teilen Browser-Span (`calculator-webui-browser`) und
+  Nginx-Span (`calculator-webui-nginx`) denselben Trace. Der separate OTLP-Upload
+  erzeugt keinen Nginx-Proxy-Span.
 
 ## Sichtbare Services in `otel-tui`
 

@@ -171,6 +171,60 @@ def test_nginx_hardens_api_and_exact_otlp_proxy_routes() -> None:
         assert required_directive in config
 
 
+def extract_location_block(config: str, location_header: str) -> str:
+    """Schneidet einen Nginx-Location-Block anhand der öffnenden Klammer aus.
+
+    Args:
+        config: Vollständiger Inhalt der nginx.conf.
+        location_header: Location-Kopfzeile inklusive öffnender Klammer.
+
+    Returns:
+        Text des Blocks von der Kopfzeile bis zur zugehörigen Schlussklammer.
+    """
+    start = config.index(location_header)
+    depth = 0
+    for index in range(start, len(config)):
+        char = config[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return config[start : index + 1]
+    raise AssertionError(f"Location-Block {location_header!r} ist nicht geschlossen")
+
+
+def test_nginx_disables_spans_for_exact_otlp_ingest_route() -> None:
+    """Prüft, dass der OTLP-Ingest keine eigenen Nginx-Spans erzeugt oder weitergibt."""
+    config = read_webui_asset("nginx.conf")
+    block = extract_location_block(config, "location = /otel/v1/traces {")
+
+    assert "otel_trace off;" in block
+    assert "otel_trace_context ignore;" in block
+    assert "proxy_set_header traceparent" not in block
+    assert "proxy_set_header tracestate" not in block
+
+    for required_directive in (
+        "limit_except POST { deny all; }",
+        "client_max_body_size 256k;",
+        "limit_req zone=otel_limit burst=20 nodelay;",
+        "proxy_set_header Host $host;",
+        'proxy_set_header Connection "";',
+        "proxy_pass http://frontend:8000/otel/v1/traces;",
+    ):
+        assert required_directive in block
+
+
+def test_nginx_catch_all_otel_prefix_returns_404_without_tracing() -> None:
+    """Prüft den Prefix-Catch-all, damit kein /otel/**-URI in location / fällt."""
+    config = read_webui_asset("nginx.conf")
+    block = extract_location_block(config, "location ^~ /otel/ {")
+
+    assert "otel_trace off;" in block
+    assert "otel_trace_context ignore;" in block
+    assert "return 404;" in block
+
+
 def test_containerfile_uses_pinned_unprivileged_otel_image() -> None:
     """Prüft das gepinnte Basis-Image und den vollständigen Asset-Copy-Schritt."""
     containerfile = read_webui_asset("Containerfile")
