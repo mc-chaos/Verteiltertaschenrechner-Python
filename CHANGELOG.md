@@ -9,6 +9,12 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Changed
 
+- Nginx verhindert durch gezielte Cache-Regeln, dass Browser beim Neuladen einen
+  veralteten `otel-traceparent`-Wert aus der HTML-Seite wiederverwenden:
+  `/` und `/index.html` erhalten `no-store, no-cache, must-revalidate`,
+  statische Assets `no-cache`; für `/api/*` und `/otel/*` wird kein
+  `Cache-Control`-Header gesetzt. ETags und bedingte Last-Modified-Prüfungen
+  sind für die HTML-Auslieferung deaktiviert.
 - Der OTLP-Ingest-Pfad erzeugt beim Hochladen von Browser-Spans keine
   Selbst-Tracing-Spans: FastAPI schließt `/otel/**` von Server-Spans aus,
   die Collector-Weiterleitung unterdrückt `httpx`-Client-Spans und Nginx-Tracing
