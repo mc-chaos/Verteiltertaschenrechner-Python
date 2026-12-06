@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#171a17">
+    <meta
+      name="description"
+      content="Ein präziser, verteilter Taschenrechner mit den letzten zehn Berechnungen."
+    >
+    <title>Verteilter Taschenrechner</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="masthead">
+        <div class="masthead-copy">
+          <p class="eyebrow"><span aria-hidden="true">●</span> Dezimalpräzision · verteilt</p>
+          <h1>Verteilter<br><span>Taschenrechner</span></h1>
+        </div>
+        <div class="instrument-seal" aria-label="Bis zu zehn Nachkommastellen">
+          <span class="seal-label">Präzision</span>
+          <strong>10</strong>
+          <span class="seal-unit">Nachkommastellen</span>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section id="top-calculator-pane" aria-labelledby="calculator-title">
+          <div class="section-heading">
+            <div>
+              <p class="section-index">01 / Eingabe</p>
+              <h2 id="calculator-title">Neue Berechnung</h2>
+            </div>
+            <p class="section-note">Zwei Werte. Eine Rechenart.<br>Ein exaktes Ergebnis.</p>
+          </div>
+
+          <div class="calculation-stage">
+            <form id="calculator-form" class="calculator-form" novalidate>
+              <div class="calculator-controls">
+                <div class="field operand-a-field">
+                  <label for="operand-a">Erster Wert <span>A</span></label>
+                  <input
+                    id="operand-a"
+                    name="operand_a"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength="25"
+                    placeholder="12,5"
+                    required
+                  >
+                </div>
+
+                <div class="field operator-field">
+                  <label for="operator">Rechenart</label>
+                  <select id="operator" name="operator" aria-label="Rechenart">
+                    <option value="+" selected>+</option>
+                    <option value="-">−</option>
+                    <option value="*">×</option>
+                    <option value="/">÷</option>
+                  </select>
+                </div>
+
+                <div class="field operand-b-field">
+                  <label for="operand-b">Zweiter Wert <span>B</span></label>
+                  <input
+                    id="operand-b"
+                    name="operand_b"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength="25"
+                    placeholder="4"
+                    required
+                  >
+                </div>
+
+                <button id="calculate-btn" type="submit">
+                  <span id="calculate-label">Berechnen</span>
+                  <span class="button-arrow" aria-hidden="true">↗</span>
+                </button>
+              </div>
+
+              <p class="input-guidance">
+                Komma oder Punkt als Dezimaltrennzeichen · Werte bis ±1 Billion
+              </p>
+              <div id="error-banner" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
+            </form>
+
+            <div class="result-console">
+              <div class="console-header">
+                <span>Aktuelles Ergebnis</span>
+                <span class="console-status"><i aria-hidden="true"></i> Bereit</span>
+              </div>
+              <output id="current-result" for="operand-a operator operand-b" aria-live="polite">—</output>
+              <div class="console-baseline" aria-hidden="true">
+                <span>DEC</span><span>FIX</span><span>10</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="bottom-records-pane" aria-labelledby="records-title">
+          <div class="section-heading records-heading">
+            <div>
+              <p class="section-index">02 / Protokoll</p>
+              <h2 id="records-title">Letzte 10 Berechnungen</h2>
+            </div>
+            <p class="section-note">Neueste zuerst<br>Zeit · Rechnung · Ergebnis</p>
+          </div>
+
+          <div class="records-ledger">
+            <div class="ledger-labels" aria-hidden="true">
+              <span>Nr.</span><span>Zeitpunkt</span><span>Rechnung</span><span>Ergebnis</span>
+            </div>
+            <ol id="records-body" class="records-list" aria-label="Berechnungen, neueste zuerst" aria-busy="false"></ol>
+            <p id="records-empty">Noch keine Berechnungen vorhanden.</p>
+          </div>
+        </section>
+      </main>
+
+      <footer class="page-footer">
+        <span>Browser → Nginx → Frontend → Backend</span>
+        <span>W3C Trace Context · OpenTelemetry</span>
+      </footer>
+    </div>
+  </body>
+</html>
