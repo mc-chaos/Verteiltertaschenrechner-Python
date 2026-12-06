@@ -29,6 +29,13 @@ export TMPDIR="${MAIN_ROOT}/tmp"
 export UV_CACHE_DIR="${TMPDIR}/uv-cache"
 mkdir -p "${TMPDIR}" "${UV_CACHE_DIR}"
 
+# Rootless Podman (pasta): mappt host.containers.internal auf das Host-Loopback,
+# damit otel-mcp strikt an Loopback gebunden bleiben kann (kein 0.0.0.0 noetig).
+PASTA_CONF="${TMPDIR}/containers-pasta.conf"
+PASTA_GW_PREFIX="169.254"
+printf '[network]\npasta_options = ["--map-host-loopback", "%s.1.2"]\n' "${PASTA_GW_PREFIX}" >"${PASTA_CONF}"
+export CONTAINERS_CONF_OVERRIDE="${PASTA_CONF}"
+
 init_secrets=false
 health_timeout="${HEALTH_TIMEOUT_DEFAULT}"
 
