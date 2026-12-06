@@ -225,6 +225,7 @@ class Harness:
         await self.backend.aclose()
         await self._soap_http.aclose()
         FastAPIInstrumentor.uninstrument_app(self._frontend_app)
+        FastAPIInstrumentor.uninstrument_app(self.backend_app)
         self.provider.shutdown()
 
 
@@ -383,6 +384,11 @@ async def test_all_operators_and_decimal_precision_end_to_end() -> None:
     items = cast(dict[str, list[dict[str, object]]], history.json())["items"]
     assert [item["result"] for item in items] == ["3", "0.3", "-2", "50"]
     assert len(harness.store.rows) == 4
+    assert len(harness.broker.expire_calls) == 4
+    assert all(seconds == 60 for _, seconds in harness.broker.expire_calls)
+    assert {key for key, _ in harness.broker.expire_calls} == {
+        f"calc:result:{row['calculation_id']}" for row in harness.store.rows
+    }
 
 
 async def test_division_by_zero_is_rejected_and_never_persisted() -> None:

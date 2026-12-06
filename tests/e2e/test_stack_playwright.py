@@ -5,14 +5,16 @@
 """Playwright-E2E-Test gegen den einzigen exponierten Loopback-Port.
 
 Der Test wird nur mit ``CALC_RUN_E2E=1`` ausgeführt und erwartet einen
-vollständig laufenden Stack unter ``http://localhost:8080``. Chromium startet
-headless mit ``/usr/bin/chromium-browser``; Profil und temporäre Artefakte
-liegen ausschließlich unter ``<git-root>/tmp/chromium-e2e``.
+vollständig laufenden Stack unter ``http://localhost:<WEBUI_PORT>``. Chromium
+startet headless mit ``/usr/bin/chromium-browser``; Profil und temporäre
+Artefakte liegen ausschließlich unter ``<main-repo-root>/tmp/ce2e`` bzw.
+``<main-repo-root>/tmp``.
 """
 
 import json
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Any, cast
@@ -22,9 +24,34 @@ import pytest
 from playwright.sync_api import Page, sync_playwright
 
 GIT_ROOT = Path(__file__).resolve().parents[2]
-TMP_ROOT = GIT_ROOT / "tmp"
-CHROMIUM_PROFILE = TMP_ROOT / "chromium-e2e"
-BASE_URL = os.environ.get("CALC_E2E_BASE_URL", "http://localhost:8080")
+
+
+def _resolve_main_root() -> Path:
+    """Löst die Haupt-Repository-Wurzel aus dem gemeinsamen Git-Verzeichnis auf.
+
+    Returns:
+        Elternverzeichnis des ``.git``-Verzeichnisses, also die Wurzel des
+        Haupt-Checkouts (nicht des Worktrees).
+    """
+    completed = subprocess.run(
+        ["git", "-C", str(GIT_ROOT), "rev-parse", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    common_dir = Path(completed.stdout.strip())
+    if not common_dir.is_absolute():
+        common_dir = (GIT_ROOT / common_dir).resolve()
+    return common_dir.parent
+
+
+MAIN_ROOT = _resolve_main_root()
+TMP_ROOT = MAIN_ROOT / "tmp"
+CHROMIUM_PROFILE = TMP_ROOT / "ce2e"
+BASE_URL = os.environ.get(
+    "CALC_E2E_BASE_URL",
+    f"http://localhost:{os.environ.get('WEBUI_PORT', '8080')}",
+)
 CALCULATIONS = [
     ("2", "+", "3", "5"),
     ("9", "-", "4", "5"),
@@ -43,38 +70,22 @@ ZERO_DIVISOR_MESSAGE = "Null ist als Divisor nicht erlaubt."
 
 
 def _prepare_temporary_directories() -> None:
-    """Setzt ``TMPDIR`` und XDG-Pfade auf das projektlokale ``tmp/``-Verzeichnis."""
+    """Setzt ``TMPDIR`` und XDG-Pfade auf das projektlokale ``tmp/``-Verzeichnis.
+
+    ``TMPDIR`` wird relativ zum aktuellen Arbeitsverzeichnis gesetzt, zeigt
+    physisch aber auf ``<main-repo-root>/tmp``. Chromium legt seinen
+    Prozess-Singleton-Socket unter ``$TMPDIR/org.chromium.Chromium.*`` ab; der
+    absolute Pfad waere zu lang fuer ``AF_UNIX``, der relative Pfad bleibt
+    dagegen kurz und 100 % innerhalb von ``Verteilter-Taschenrechner-Python/tmp``.
+    """
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
     for name in ("xdg-cache", "xdg-config"):
         (TMP_ROOT / name).mkdir(parents=True, exist_ok=True)
-    os.environ["TMPDIR"] = str(TMP_ROOT)
+    os.environ["TMPDIR"] = os.path.relpath(TMP_ROOT, Path.cwd())
     os.environ["XDG_CACHE_HOME"] = str(TMP_ROOT / "xdg-cache")
     os.environ["XDG_CONFIG_HOME"] = str(TMP_ROOT / "xdg-config")
     shutil.rmtree(CHROMIUM_PROFILE, ignore_errors=True)
     CHROMIUM_PROFILE.mkdir(parents=True, exist_ok=True)
-
-
-def _browser_environment() -> dict[str, str | float | bool]:
-    """Liefert die Browser-Umgebung mit kurzem, projektgebundenem ``TMPDIR``.
-
-    Chromium legt seinen Prozess-Singleton-Socket unter ``$TMPDIR`` ab; der
-    direkte Worktree-Pfad ueberschreitet das Unix-Socket-Limit. Ein kurzer
-    Symlink unter ``XDG_RUNTIME_DIR`` zeigt deshalb auf ``<git-root>/tmp``,
-    sodass alle Artefakte physisch im Projekt bleiben.
-    """
-    runtime_root = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-    if len(str(runtime_root)) > 32:
-        runtime_root = Path(f"/run/user/{os.getuid()}")
-    runtime_root.mkdir(parents=True, exist_ok=True)
-    short_tmp = runtime_root / "calc-e2e-tmp"
-    if short_tmp.is_symlink():
-        short_tmp.unlink()
-    elif short_tmp.exists():
-        shutil.rmtree(short_tmp, ignore_errors=True)
-    os.symlink(TMP_ROOT, short_tmp, target_is_directory=True)
-    env: dict[str, str | float | bool] = dict(os.environ)
-    env["TMPDIR"] = str(short_tmp)
-    return env
 
 
 def _fetch_health() -> dict[str, Any]:
@@ -143,7 +154,6 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
             executable_path="/usr/bin/chromium-browser",
             headless=True,
             viewport={"width": 1280, "height": 900},
-            env=_browser_environment(),
             args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-crash-reporter"],
         )
         try:

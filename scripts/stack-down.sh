@@ -10,12 +10,19 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GIT_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
-readonly SCRIPT_DIR GIT_ROOT
+COMMON_DIR="$(git -C "${GIT_ROOT}" rev-parse --git-common-dir)"
+case "${COMMON_DIR}" in
+  /*) ;;
+  *) COMMON_DIR="${GIT_ROOT}/${COMMON_DIR}" ;;
+esac
+MAIN_ROOT="$(cd "${COMMON_DIR}/.." && pwd -P)"
+readonly SCRIPT_DIR GIT_ROOT MAIN_ROOT
 readonly COMPOSE_FILE="${GIT_ROOT}/podman-compose.yml"
 readonly SECRETS_FILE="${GIT_ROOT}/config/local-secrets.conf"
 readonly PROJECT_NAME="verteilter-taschenrechner"
 
-export TMPDIR="${GIT_ROOT}/tmp"
+# 100 % projektlokal und kurz genug fuer AF_UNIX-Sockets (Haupt-Checkout/tmp).
+export TMPDIR="${MAIN_ROOT}/tmp"
 export UV_CACHE_DIR="${TMPDIR}/uv-cache"
 mkdir -p "${TMPDIR}" "${UV_CACHE_DIR}"
 
@@ -54,11 +61,6 @@ if [[ "${remove_volumes}" == true ]]; then
   compose_args+=(-v)
 fi
 
-run_compose() {
-  # Siehe stack-up.sh: kurzer Default-Pfad fuer den conmon-PTY-Socket.
-  env -u TMPDIR podman-compose "$@"
-}
-
 printf 'Baue Stack ab (Projekt %s) ...\n' "${PROJECT_NAME}"
-run_compose "${compose_args[@]}"
+podman-compose "${compose_args[@]}"
 printf 'Stack wurde abgebaut.\n'

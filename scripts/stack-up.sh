@@ -11,13 +11,21 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GIT_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
-readonly SCRIPT_DIR GIT_ROOT
+COMMON_DIR="$(git -C "${GIT_ROOT}" rev-parse --git-common-dir)"
+case "${COMMON_DIR}" in
+  /*) ;;
+  *) COMMON_DIR="${GIT_ROOT}/${COMMON_DIR}" ;;
+esac
+MAIN_ROOT="$(cd "${COMMON_DIR}/.." && pwd -P)"
+readonly SCRIPT_DIR GIT_ROOT MAIN_ROOT
 readonly COMPOSE_FILE="${GIT_ROOT}/podman-compose.yml"
 readonly SECRETS_FILE="${GIT_ROOT}/config/local-secrets.conf"
 readonly PROJECT_NAME="verteilter-taschenrechner"
 readonly HEALTH_TIMEOUT_DEFAULT=90
 
-export TMPDIR="${GIT_ROOT}/tmp"
+# Der Haupt-Checkout-Pfad ist kurz genug fuer AF_UNIX-Sockets; alle
+# Build-/Test-Artefakte bleiben zu 100 % unter Verteilter-Taschenrechner-Python/tmp.
+export TMPDIR="${MAIN_ROOT}/tmp"
 export UV_CACHE_DIR="${TMPDIR}/uv-cache"
 mkdir -p "${TMPDIR}" "${UV_CACHE_DIR}"
 
@@ -59,13 +67,11 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-run_compose() {
-  # Der PTY-Socket von conmon (oteltui laeuft mit tty) wuerde unter dem langen
-  # Worktree-Pfad das Unix-Socket-Limit des Kernels ueberschreiten. Podman
-  # verwendet fuer diesen Laufzeit-Socket deshalb seinen kurzen Default-Pfad;
-  # die projektlokalen Build-/Test-Artefakte bleiben weiterhin unter tmp/.
-  env -u TMPDIR podman-compose "$@"
-}
+if [[ ! "${health_timeout}" =~ ^[0-9]+$ ]] || ((health_timeout < 1)); then
+  printf 'FEHLER: --timeout muss eine positive Ganzzahl sein: %s\n' \
+    "${health_timeout}" >&2
+  exit 2
+fi
 
 random_hex() {
   if command -v openssl >/dev/null 2>&1; then
@@ -148,7 +154,7 @@ done
 
 compose_args=(-f "${COMPOSE_FILE}" -p "${PROJECT_NAME}")
 printf 'Starte Stack mit podman-compose (Projekt %s) ...\n' "${PROJECT_NAME}"
-run_compose "${compose_args[@]}" up -d --build
+podman-compose "${compose_args[@]}" up -d --build
 
 printf 'Warte bis zu %s s auf http://localhost:%s/api/health ...\n' \
   "${health_timeout}" "${WEBUI_PORT}"
@@ -157,13 +163,13 @@ while ((SECONDS < deadline)); do
   if curl --fail --silent --show-error --max-time 2 \
     "http://localhost:${WEBUI_PORT}/api/health" >/dev/null 2>&1; then
     printf 'Stack ist bereit: http://localhost:%s\n' "${WEBUI_PORT}"
-    run_compose "${compose_args[@]}" ps
+    podman-compose "${compose_args[@]}" ps
     exit 0
   fi
   sleep 2
 done
 
 printf 'FEHLER: Stack wurde innerhalb von %s s nicht bereit.\n' "${health_timeout}" >&2
-run_compose "${compose_args[@]}" ps >&2 || true
-run_compose "${compose_args[@]}" logs --tail=60 >&2 || true
+podman-compose "${compose_args[@]}" ps >&2 || true
+podman-compose "${compose_args[@]}" logs --tail=60 >&2 || true
 exit 1

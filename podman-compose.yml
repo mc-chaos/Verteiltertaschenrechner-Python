@@ -17,7 +17,7 @@ services:
       context: ./services/webui
       dockerfile: Containerfile
     ports:
-      - "${LOOPBACK_BIND}:${WEBUI_PORT}:8080"
+      - "${LOOPBACK_BIND:-127.0.0.1}:${WEBUI_PORT:-8080}:8080"
     networks:
       - edge_net
     read_only: true

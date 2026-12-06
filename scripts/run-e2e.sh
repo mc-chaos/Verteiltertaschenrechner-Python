@@ -10,14 +10,21 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GIT_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
-readonly SCRIPT_DIR GIT_ROOT
+COMMON_DIR="$(git -C "${GIT_ROOT}" rev-parse --git-common-dir)"
+case "${COMMON_DIR}" in
+  /*) ;;
+  *) COMMON_DIR="${GIT_ROOT}/${COMMON_DIR}" ;;
+esac
+MAIN_ROOT="$(cd "${COMMON_DIR}/.." && pwd -P)"
+readonly SCRIPT_DIR GIT_ROOT MAIN_ROOT
 readonly STACK_UP="${GIT_ROOT}/scripts/stack-up.sh"
 readonly STACK_DOWN="${GIT_ROOT}/scripts/stack-down.sh"
 readonly PYTEST="${GIT_ROOT}/.venv/bin/pytest"
 
-export TMPDIR="${GIT_ROOT}/tmp"
+# 100 % projektlokal: Haupt-Checkout/tmp ist kurz genug fuer AF_UNIX-Sockets.
+export TMPDIR="${MAIN_ROOT}/tmp"
 export UV_CACHE_DIR="${TMPDIR}/uv-cache"
-mkdir -p "${TMPDIR}" "${TMPDIR}/chromium-e2e" "${UV_CACHE_DIR}"
+mkdir -p "${TMPDIR}" "${TMPDIR}/ce2e" "${UV_CACHE_DIR}"
 
 keep_up=false
 while [[ $# -gt 0 ]]; do
