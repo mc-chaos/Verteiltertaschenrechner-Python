@@ -80,3 +80,62 @@ setup() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"Validiert services/otel"* ]]
 }
+
+@test "otel-collector Config definiert markierten otlphttp/otel_mcp-Exporter als Standard-off" {
+  config="$(pwd)/services/otel/otel-collector-config.yaml"
+
+  run grep -Fq '#Debugging otel-traces' "${config}"
+  [ "$status" -eq 0 ]
+
+  run grep -Eq '^  otlphttp/otel_mcp:$' "${config}"
+  [ "$status" -eq 0 ]
+
+  run grep -Fq 'endpoint: http://host.containers.internal:4319' "${config}"
+  [ "$status" -eq 0 ]
+
+  run grep -Eq '^    encoding: json$' "${config}"
+  [ "$status" -eq 0 ]
+
+  # Standardzustand: Toggle-Zeile ist auskommentiert.
+  run grep -Eq '^[[:space:]]*# - otlphttp/otel_mcp  #Debugging otel-traces[[:space:]]*$' "${config}"
+  [ "$status" -eq 0 ]
+
+  run grep -Eq '^[[:space:]]*- otlphttp/otel_mcp  #Debugging otel-traces[[:space:]]*$' "${config}"
+  [ "$status" -ne 0 ]
+
+  run scripts/toggle-otel-debug.sh status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"off"* ]]
+}
+
+@test "toggle-otel-debug.sh schaltet otel_mcp-Exporter sauber ein und aus" {
+  [ -x scripts/toggle-otel-debug.sh ]
+  config="$(pwd)/services/otel/otel-collector-config.yaml"
+  before_hash="$(git hash-object "${config}")"
+  run git diff --quiet -- "${config}"
+  was_clean=$status
+
+  run scripts/toggle-otel-debug.sh on
+  [ "$status" -eq 0 ]
+  run scripts/toggle-otel-debug.sh status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"on"* ]]
+  run grep -Eq '^[[:space:]]*- otlphttp/otel_mcp  #Debugging otel-traces[[:space:]]*$' "${config}"
+  [ "$status" -eq 0 ]
+  run yamllint "${config}"
+  [ "$status" -eq 0 ]
+
+  run scripts/toggle-otel-debug.sh off
+  [ "$status" -eq 0 ]
+  run scripts/toggle-otel-debug.sh status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"off"* ]]
+  run grep -Eq '^[[:space:]]*# - otlphttp/otel_mcp  #Debugging otel-traces[[:space:]]*$' "${config}"
+  [ "$status" -eq 0 ]
+  [ "$(git hash-object "${config}")" = "${before_hash}" ]
+  # Bei sauberem Arbeitsbaum (committeter Standardzustand) muss git diff leer sein.
+  if [ "${was_clean}" -eq 0 ]; then
+    run git diff --exit-code -- services/otel/otel-collector-config.yaml
+    [ "$status" -eq 0 ]
+  fi
+}
