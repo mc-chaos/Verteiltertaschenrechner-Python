@@ -111,7 +111,25 @@ services:
     restart: unless-stopped
 
   db:
-    image: docker.io/library/postgres:16.6-alpine
+    build:
+      context: ./services/db
+      dockerfile: Containerfile
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_otel
+      - -c
+      - otel.otlp_endpoint=http://otel-collector:4318
+      - -c
+      - otel.service_name=calculator-postgresql
+      - -c
+      - otel.export_traces=on
+      - -c
+      - otel.export_logs=on
+      - -c
+      - otel.sqlcommenter=on
+      - -c
+      - otel.otlp_batch_max_delay=1000
     env_file:
       - config/local-secrets.conf
     volumes:
