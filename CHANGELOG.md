@@ -7,11 +7,22 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Added
+
+- Die fehlenden Backlog-Aufgaben TASK-18 (Pasta-Loopback) und TASK-19
+  (Observability-Dokumentation) wurden nachgetragen.
+
+### Changed
+
+- TASK-Verweise in README und CHANGELOG verwenden nun die Backlog-IDs; die
+  Zuordnung zwischen Branch- und Backlog-IDs ist in
+  `docs/task-management.md` dokumentiert.
+
 ## [0.1.0] - 2026-12-06 — Milestone 1
 
 ### Changed
 
-- TASK-15 reduziert Observability- und Datenpfad-Overhead: Browser-Spans einer
+- TASK-14 reduziert Observability- und Datenpfad-Overhead: Browser-Spans einer
   UI-Interaktion werden gemeinsam in einem OTLP-POST übertragen; Datenbank-,
   Redis- und Collector-Readiness laufen parallel. Pool-Verbindungen werden nur
   bei offener Transaktion zurückgesetzt, `XADD` und `EXPIRE` laufen zusammen in
@@ -48,11 +59,11 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
-- TASK-17 ergänzt PostgreSQL `16.6-bookworm` um `cbandy/pg_otel`, das beim
+- TASK-16 ergänzt PostgreSQL `16.6-bookworm` um `cbandy/pg_otel`, das beim
   Image-Build aus einem festgelegten Upstream-Commit gebaut wird. PostgreSQL
   exportiert Traces und Logs als `calculator-postgresql`; SQLCommenter-
   `traceparent`-Kommentare verbinden SQL-Spans mit dem Anwendungstrace.
-- TASK-16 ergänzt OTLP-Metriken und trace-korrelierte Logs für Browser,
+- TASK-15 ergänzt OTLP-Metriken und trace-korrelierte Logs für Browser,
   `frontend` und `backend`. Die WebUI bietet dafür `/otel/v1/metrics` und
   `/otel/v1/logs` neben dem Trace-Pfad an. Die Anwendungen exportieren unter
   anderem `calculator.backend.calculations`,

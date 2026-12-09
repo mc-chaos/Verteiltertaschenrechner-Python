@@ -37,6 +37,22 @@ backlog task edit TASK-1 -s "Done"
 - Task-IDs werden in Commit-Nachrichten und Berichten referenziert
   (`TASK-<nr>`).
 
+## Backlog- und Branch-IDs
+
+Für Aufgabenverweise sind die Backlog-IDs maßgeblich. Bei den inhaltlich
+zugeordneten Branches ab `TASK-14` liegt die Branch-Nummer jeweils um eins über
+der Backlog-ID. Branch `TASK-13` und Branch `TASK-18` hatten keine passenden
+Backlog-Aufgaben; sie wurden als TASK-18 beziehungsweise TASK-19 nachgetragen.
+
+| Branch | Backlog |
+|---|---|
+| TASK-13 | TASK-18 |
+| TASK-14 | TASK-13 |
+| TASK-15 | TASK-14 |
+| TASK-16 | TASK-15 |
+| TASK-17 | TASK-16 |
+| TASK-18 | TASK-19 |
+
 ## Initialisierte Aufgaben
 
 Das Projekt wurde mit sechs Aufgaben initialisiert:
