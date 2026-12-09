@@ -1,10 +1,10 @@
 ---
 id: TASK-17
 title: Backlog-Nachtrag fuer Pasta-Loopback und Observability-Doku
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-09 19:37'
-updated_date: '2026-12-09 19:37'
+updated_date: '2026-12-09 19:42'
 labels:
   - backlog
   - docs
