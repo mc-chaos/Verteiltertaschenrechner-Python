@@ -14,10 +14,12 @@ from contextlib import asynccontextmanager
 from typing import Literal, cast
 
 import asyncpg
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
 from opentelemetry.metrics import Counter
 from opentelemetry.sdk.logs import LoggerProvider
@@ -27,6 +29,7 @@ from opentelemetry.trace import Tracer
 from pydantic import ValidationError
 from redis.asyncio import Redis
 
+from services.backend.calc_client import HttpCalculationClient
 from services.backend.config import BackendSettings
 from services.backend.mq_publisher import (
     ResultStreamPublisher,
@@ -38,6 +41,7 @@ from services.backend.repository import (
 )
 from services.backend.worker import CalculationWorker, WorkerOverloadedError
 from services.shared.db_pool import reset_stateless_pg_connection
+from services.shared.models import Operator
 from services.shared.otel import (
     OtelStdlibLoggingHandler,
     configure_otel,
@@ -193,6 +197,7 @@ def create_backend_app(
         current_settings = cast(BackendSettings, application.state.settings)
         pool = cast(asyncpg.Pool | None, application.state.pool)
         redis_client = cast(Redis | None, application.state.redis)
+        http_client = cast(httpx.AsyncClient | None, application.state.http_client)
         repository_instance = cast(
             CalculationRepositoryProtocol | None,
             application.state.repository,
@@ -230,6 +235,20 @@ def create_backend_app(
 
         active_worker = cast(CalculationWorker | None, application.state.worker)
         if active_worker is None:
+            http_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=0.4, read=0.8, write=0.8, pool=0.4),
+            )
+            endpoints: dict[Operator, str] = {
+                "+": current_settings.calc_service_add_url,
+                "-": current_settings.calc_service_sub_url,
+                "*": current_settings.calc_service_mul_url,
+                "/": current_settings.calc_service_div_url,
+            }
+            calc_client = HttpCalculationClient(
+                http_client,
+                endpoints,
+                max_attempts=current_settings.calc_client_max_attempts,
+            )
             active_worker = CalculationWorker(
                 repository_instance,
                 publisher_instance,
@@ -239,6 +258,7 @@ def create_backend_app(
                 max_pending=current_settings.worker_max_pending,
                 meter_provider=resolved_meter_provider,
                 logger=cast(logging.Logger, application.state.logger),
+                calc_client=calc_client,
             )
             application.state.worker = active_worker
 
@@ -246,6 +266,8 @@ def create_backend_app(
             yield
         finally:
             await active_worker.drain()
+            if http_client is not None:
+                await http_client.aclose()
             if redis_client is not None:
                 await redis_client.aclose()
             if pool is not None:
@@ -271,6 +293,7 @@ def create_backend_app(
     app.state.publisher = publisher
     app.state.pool = None
     app.state.redis = None
+    app.state.http_client = None
     app.state.worker_tasks = worker_tasks
     app.state.worker = worker
 
@@ -280,6 +303,9 @@ def create_backend_app(
         meter_provider=resolved_meter_provider,
         excluded_urls="/healthz",
         exclude_spans=_EXCLUDE_SPANS,
+    )
+    HTTPXClientInstrumentor().instrument(  # pyright: ignore[reportUnknownMemberType]
+        tracer_provider=provider
     )
     if repository is None or publisher is None:
         AsyncPGInstrumentor().instrument(  # pyright: ignore[reportUnknownMemberType]

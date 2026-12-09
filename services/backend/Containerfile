@@ -26,6 +26,7 @@ RUN pip install --no-cache-dir \
     opentelemetry-sdk==1.46.1 \
     opentelemetry-exporter-otlp-proto-grpc==1.46.1 \
     opentelemetry-instrumentation-fastapi==0.67b1 \
+    opentelemetry-instrumentation-httpx==0.67b1 \
     opentelemetry-instrumentation-asyncpg==0.67b1 \
     opentelemetry-instrumentation-redis==0.67b1
 

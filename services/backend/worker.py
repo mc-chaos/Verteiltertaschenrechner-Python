@@ -7,6 +7,7 @@
 import asyncio
 import logging
 import time
+from decimal import Decimal
 
 from opentelemetry import context as otel_context
 from opentelemetry.context import Context
@@ -14,20 +15,24 @@ from opentelemetry.metrics import Counter, Histogram
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.trace import Span, Status, StatusCode, Tracer
 
+from services.backend.calc_client import CalculationClientProtocol
 from services.backend.mq_publisher import ResultStreamPublisherProtocol
 from services.backend.repository import CalculationRepositoryProtocol
-from services.shared.decimal_math import (
-    compute_result,
-    format_decimal_fixed,
-    format_utc_timestamp,
-)
+from services.shared.decimal_math import format_decimal_fixed, format_utc_timestamp
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 from services.shared.otel import current_traceparent
 
 _module_logger = logging.getLogger(__name__)
 
-_COMPUTE_SPAN_NAME = "calculator.compute"
+_DISPATCH_SPAN_NAME = "calculator.dispatch"
 _ERROR_DETAIL = "Berechnung fehlgeschlagen"
+
+_SERVICE_BY_OPERATOR: dict[str, str] = {
+    "+": "calc-add",
+    "-": "calc-sub",
+    "*": "calc-mul",
+    "/": "calc-div",
+}
 
 
 class WorkerOverloadedError(RuntimeError):
@@ -53,18 +58,20 @@ class CalculationWorker:
         max_pending: int = 128,
         meter_provider: MeterProvider | None = None,
         logger: logging.Logger | None = None,
+        calc_client: CalculationClientProtocol | None = None,
     ) -> None:
         """Speichert Abhängigkeiten und die Task-Referenzmenge.
 
         Args:
             repository: Persistenz-Schnittstelle für Berechnungen.
             publisher: MQ-Schnittstelle für Ergebnis- und Fehlermeldungen.
-            tracer: Tracer für den ``calculator.compute``-Span.
+            tracer: Tracer für den ``calculator.dispatch``-Span.
             tasks: Gemeinsame Menge laufender Hintergrund-Tasks.
             max_concurrency: Maximale gleichzeitige DB-/MQ-Ausführungen.
             max_pending: Maximale Anzahl angenommener, noch laufender Tasks.
             meter_provider: Optionaler MeterProvider für Custom-Metriken.
             logger: Optionaler Logger; sonst der Modul-Logger.
+            calc_client: Optionaler Client für den Dispatch an die calcops-Services.
         """
         self._repository = repository
         self._publisher = publisher
@@ -73,6 +80,7 @@ class CalculationWorker:
         self._max_pending = max_pending
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._logger = logger if logger is not None else _module_logger
+        self._calc_client = calc_client
         self._calculations_counter: Counter | None = None
         self._compute_histogram: Histogram | None = None
         if meter_provider is not None:
@@ -137,9 +145,10 @@ class CalculationWorker:
         started = time.perf_counter()
         succeeded = False
         try:
-            with self._tracer.start_as_current_span(_COMPUTE_SPAN_NAME) as span:
+            with self._tracer.start_as_current_span(_DISPATCH_SPAN_NAME) as span:
                 span.set_attribute("calculation.id", str(cmd.calculation_id))
                 span.set_attribute("calculation.operator", cmd.operator)
+                span.set_attribute("calculation.service", _SERVICE_BY_OPERATOR[cmd.operator])
                 async with self._semaphore:
                     succeeded = await self._execute(span, cmd)
         finally:
@@ -157,23 +166,31 @@ class CalculationWorker:
             otel_context.detach(token)
 
     async def _execute(self, span: Span, cmd: SubmitCalculationCommand) -> bool:
-        """Führt Berechnung, Persistenz und Veröffentlichung seriell begrenzt aus.
+        """Dispatcht, persistiert und veröffentlicht einen Auftrag seriell begrenzt.
 
         Args:
-            span: Aktiver ``calculator.compute``-Span.
+            span: Aktiver ``calculator.dispatch``-Span.
             cmd: Validierter Berechnungsauftrag.
 
         Returns:
-            ``True`` bei erfolgreicher Persistenz und Veröffentlichung.
+            ``True`` bei erfolgreichem Dispatch, Persistenz und Veröffentlichung.
         """
+        calc_client = self._calc_client
         try:
-            result = compute_result(cmd.operand_a, cmd.operator, cmd.operand_b)
+            if calc_client is None:
+                raise RuntimeError("Kein Berechnungs-Client konfiguriert.")
+            result = await calc_client.compute(
+                cmd.operator,
+                format_decimal_fixed(cmd.operand_a),
+                format_decimal_fixed(cmd.operand_b),
+            )
+            result_decimal = Decimal(result)
         except Exception as exc:
             await self._fail(span, exc, cmd, "Berechnung fehlgeschlagen.")
             return False
 
         try:
-            created_at = await self._repository.insert_calculation(cmd, result)
+            created_at = await self._repository.insert_calculation(cmd, result_decimal)
         except Exception as exc:
             await self._fail(
                 span,
@@ -189,7 +206,7 @@ class CalculationWorker:
                 operand_a=format_decimal_fixed(cmd.operand_a),
                 operator=cmd.operator,
                 operand_b=format_decimal_fixed(cmd.operand_b),
-                result=format_decimal_fixed(result),
+                result=result,
                 created_at=format_utc_timestamp(created_at),
             )
         except Exception as exc:
@@ -226,7 +243,7 @@ class CalculationWorker:
         """Protokolliert einen Worker-Fehler und veröffentlicht die Fehlermeldung.
 
         Args:
-            span: Aktiver ``calculator.compute``-Span.
+            span: Aktiver ``calculator.dispatch``-Span.
             exc: Ursprüngliche Ausnahme.
             cmd: Betroffener Berechnungsauftrag.
             message: Deutschsprachige Log-Beschreibung.

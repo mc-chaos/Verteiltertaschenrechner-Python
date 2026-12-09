@@ -4,8 +4,9 @@
 # Frameworks: ruff, pytest
 """Unit-Tests für den SOAP-Backend-Service, den Async-Worker und die Datenbank.
 
-Die Tests nutzen ASGI-``httpx``-Clients, Fake-Repositorys und Fake-Publisher,
-damit weder PostgreSQL noch Redis für die schnellen Unit-Tests benötigt werden.
+Die Tests nutzen ASGI-``httpx``-Clients, Fake-Repositorys, Fake-Publisher und
+einen injizierten Fake-Rechen-Client, damit weder PostgreSQL noch Redis noch
+ein calcops-Service für die schnellen Unit-Tests benötigt werden.
 """
 
 import asyncio
@@ -31,8 +32,9 @@ from services.backend.app import create_backend_app
 from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisher
 from services.backend.repository import CalculationRepository
+from services.backend.worker import CalculationWorker
 from services.shared.db_pool import reset_stateless_pg_connection
-from services.shared.models import CalculationRecord, SubmitCalculationCommand
+from services.shared.models import CalculationRecord, Operator, SubmitCalculationCommand
 from services.shared.otel import OtelStdlibLoggingHandler
 from services.shared.soap_protocol import (
     SOAP_ACTION_SUBMIT,
@@ -103,6 +105,31 @@ class FakePublisher:
         self.error_event.set()
 
 
+class FakeCalculationClient:
+    """In-Memory-Ersatz für den calcops-Client mit Aufrufprotokoll."""
+
+    def __init__(self, events: list[str], *, result: str = "50", fail: bool = False) -> None:
+        """Initialisiert den Fake-Client.
+
+        Args:
+            events: Gemeinsames Protokoll zur Prüfung der Ausführungsreihenfolge.
+            result: Festkomma-String, den der Service angeblich zurückliefert.
+            fail: Ob ``compute`` eine Exception auslösen soll.
+        """
+        self.events = events
+        self.result = result
+        self.fail = fail
+        self.calls: list[tuple[Operator, str, str]] = []
+
+    async def compute(self, operator: Operator, operand_a: str, operand_b: str) -> str:
+        """Protokolliert den Dispatch und liefert den konfigurierten Ergebnis-String."""
+        self.events.append("compute")
+        self.calls.append((operator, operand_a, operand_b))
+        if self.fail:
+            raise RuntimeError("calcops-Service nicht erreichbar")
+        return self.result
+
+
 def _make_app(
     repository: FakeRepository,
     publisher: FakePublisher,
@@ -114,6 +141,22 @@ def _make_app(
         repository=repository,
         publisher=publisher,
         tracer_provider=TracerProvider(),
+    )
+
+
+def _install_calc_client(app: Any, calc_client: FakeCalculationClient) -> None:
+    """Ersetzt den App-Worker durch eine Instanz mit injiziertem Rechen-Client."""
+    settings = app.state.settings
+    app.state.worker = CalculationWorker(
+        app.state.repository,
+        app.state.publisher,
+        app.state.tracer,
+        app.state.worker_tasks,
+        max_concurrency=settings.worker_max_concurrency,
+        max_pending=settings.worker_max_pending,
+        meter_provider=app.state.meter_provider,
+        logger=app.state.logger,
+        calc_client=calc_client,
     )
 
 
@@ -193,11 +236,13 @@ async def test_wsdl_endpoint_serves_submit_calculation_definition() -> None:
 
 
 async def test_submit_accepts_and_persists_before_publishing() -> None:
-    """Gültiger SOAP-Request liefert 202, schreibt zuerst in die DB und dann in MQ."""
+    """Gültiger SOAP-Request liefert 202, dispatcht, schreibt in die DB und dann in MQ."""
     events: list[str] = []
     repository = FakeRepository(events)
     publisher = FakePublisher(events)
     app = _make_app(repository, publisher)
+    calc_client = FakeCalculationClient(events)
+    _install_calc_client(app, calc_client)
     command = SubmitCalculationCommand(
         calculation_id=_CALCULATION_ID,
         operand_a="12.5",
@@ -220,7 +265,8 @@ async def test_submit_accepts_and_persists_before_publishing() -> None:
     assert str(_CALCULATION_ID) in response.text
 
     await _await_event(publisher.success_event)
-    assert events == ["insert", "publish_success"]
+    assert events == ["compute", "insert", "publish_success"]
+    assert calc_client.calls == [("*", "12.5", "4")]
     assert len(publisher.success) == 1
     record, _traceparent = publisher.success[0]
     assert record.result == "50"
@@ -259,6 +305,7 @@ async def test_db_failure_after_202_publishes_error_stream() -> None:
     repository = FakeRepository(events, fail=True)
     publisher = FakePublisher(events)
     app = _make_app(repository, publisher)
+    _install_calc_client(app, FakeCalculationClient(events))
     command = SubmitCalculationCommand(
         calculation_id=_CALCULATION_ID,
         operand_a="7",
@@ -290,9 +337,55 @@ async def test_db_failure_after_202_publishes_error_stream() -> None:
     calculation_id, detail, _traceparent = publisher.errors[0]
     assert calculation_id == _CALCULATION_ID
     assert detail == "Berechnung fehlgeschlagen"
-    assert events == ["insert", "publish_error"]
+    assert events == ["compute", "insert", "publish_error"]
     assert handled == []
     assert not any(task for task in app.state.worker_tasks if not task.done())
+
+
+async def test_calc_client_failure_publishes_error_without_persistence() -> None:
+    """Ein Client-Fehler veröffentlicht INTERNAL_ERROR, ohne DB-Eintrag oder Erfolgs-Payload."""
+    events: list[str] = []
+    repository = FakeRepository(events)
+    publisher = FakePublisher(events)
+    app = _make_app(repository, publisher)
+    calc_client = FakeCalculationClient(events, fail=True)
+    _install_calc_client(app, calc_client)
+    command = SubmitCalculationCommand(
+        calculation_id=_CALCULATION_ID,
+        operand_a="7",
+        operator="+",
+        operand_b="8",
+    )
+
+    handled: list[dict[str, Any]] = []
+    loop = asyncio.get_running_loop()
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: handled.append(context))
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.post(
+                "/ws/calculator",
+                content=build_submit_request_xml(command),
+                headers={"Content-Type": "text/xml; charset=utf-8"},
+            )
+
+        assert response.status_code == 202
+        await _await_event(publisher.error_event)
+        await app.state.worker.drain()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(previous_handler)
+
+    assert calc_client.calls == [("+", "7", "8")]
+    assert repository.calls == []
+    assert publisher.success == []
+    assert len(publisher.errors) == 1
+    calculation_id, detail, _traceparent = publisher.errors[0]
+    assert calculation_id == _CALCULATION_ID
+    assert detail == "Berechnung fehlgeschlagen"
+    assert events == ["compute", "publish_error"]
+    assert handled == []
 
 
 class StubRedisPipeline:
@@ -513,6 +606,7 @@ async def test_worker_limits_concurrent_database_writes() -> None:
     publisher = FakePublisher([])
     settings = BackendSettings(worker_max_concurrency=2, worker_max_pending=16)
     app = _make_app(repository, publisher, settings)
+    _install_calc_client(app, FakeCalculationClient([]))
     commands = [
         SubmitCalculationCommand(
             calculation_id=UUID(int=index + 1),
@@ -548,6 +642,7 @@ async def test_submit_returns_server_fault_when_pending_queue_is_full() -> None:
     publisher = FakePublisher([])
     settings = BackendSettings(worker_max_concurrency=1, worker_max_pending=1)
     app = _make_app(repository, publisher, settings)
+    _install_calc_client(app, FakeCalculationClient([]))
     command = SubmitCalculationCommand(
         calculation_id=_CALCULATION_ID,
         operand_a="1",
@@ -690,6 +785,7 @@ async def test_backend_records_metrics_and_trace_correlated_logs() -> None:
         meter_provider=meter_provider,
         logger_provider=logger_provider,
     )
+    _install_calc_client(app, FakeCalculationClient([]))
     command = SubmitCalculationCommand(
         calculation_id=_CALCULATION_ID,
         operand_a="12.5",
@@ -710,9 +806,8 @@ async def test_backend_records_metrics_and_trace_correlated_logs() -> None:
         counter_points = _metric_points(reader, "calculator.backend.calculations")
         histogram_points = _metric_points(reader, "calculator.backend.compute.duration")
         records = [entry.log_record for entry in log_exporter.get_finished_logs()]
-        compute_span = next(
-            span for span in span_exporter.get_finished_spans() if span.name == "calculator.compute"
-        )
+        finished_spans = span_exporter.get_finished_spans()
+        dispatch_span = next(span for span in finished_spans if span.name == "calculator.dispatch")
     finally:
         tracer_provider.shutdown()
         meter_provider.shutdown()
@@ -727,8 +822,13 @@ async def test_backend_records_metrics_and_trace_correlated_logs() -> None:
     assert histogram_points[0].attributes == {"operator": "*"}
     computation_logs = [record for record in records if "persistiert" in str(record.body)]
     assert computation_logs
-    assert compute_span.context is not None
-    assert computation_logs[0].trace_id == compute_span.context.trace_id
+    assert dispatch_span.context is not None
+    assert computation_logs[0].trace_id == dispatch_span.context.trace_id
+    assert dispatch_span.attributes is not None
+    assert dispatch_span.attributes["calculation.id"] == str(_CALCULATION_ID)
+    assert dispatch_span.attributes["calculation.operator"] == "*"
+    assert dispatch_span.attributes["calculation.service"] == "calc-mul"
+    assert not any(span.name == "calculator.compute" for span in finished_spans)
 
 
 async def test_backend_records_rejected_metric_on_soap_fault() -> None:

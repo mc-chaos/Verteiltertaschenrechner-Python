@@ -5,11 +5,14 @@
 """Integrations-Tests für den verteilten Rechenfluss und die OTel-Korrelation.
 
 Der Test koppelt die echte ``create_frontend_app`` über einen ASGI-``httpx``-
-Transport mit der echten ``create_backend_app``. Dadurch laufen die echte
-SOAP-1.1-Serialisierung, der WSDL-Endpunkt, der asynchrone Worker, die
-In-Memory-Persistenz und der In-Memory-Redis-Stream zusammen. Ein echter
-``TracerProvider`` mit ``SimpleSpanProcessor`` und ``InMemorySpanExporter``
-macht die durchgehende ``trace_id`` und den Span-Link sichtbar.
+Transport mit der echten ``create_backend_app``. Die vier echten calcops-Apps
+laufen ebenfalls in-process: Ein Routing-ASGI-Transport bindet sie über den
+``HttpCalculationClient`` in den Backend-Worker ein. Dadurch laufen die echte
+SOAP-1.1-Serialisierung, der WSDL-Endpunkt, der asynchrone Worker, der
+HTTP-Dispatch, die In-Memory-Persistenz und der In-Memory-Redis-Stream
+zusammen. Ein echter ``TracerProvider`` mit ``SimpleSpanProcessor`` und
+``InMemorySpanExporter`` macht die durchgehende ``trace_id`` und den Span-Link
+sichtbar.
 """
 
 import asyncio
@@ -32,23 +35,33 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import SpanContext, SpanKind
 
 from services.backend.app import create_backend_app
+from services.backend.calc_client import HttpCalculationClient
 from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisher
 from services.backend.worker import CalculationWorker
+from services.calcops.app import create_calcops_app
+from services.calcops.config import CalcopsSettings
 from services.frontend.app import create_frontend_app
 from services.frontend.config import FrontendSettings
 from services.frontend.mq_reader import ResultStreamReader
 from services.frontend.otel_gateway import CollectorStatus
 from services.frontend.recent_records import RecentCalculationsReader
 from services.frontend.soap_client import BackendSoapClient
-from services.shared.models import SubmitCalculationCommand
+from services.shared.models import Operator, SubmitCalculationCommand
 from services.shared.soap_protocol import CALC_NAMESPACE
 
 MAX_OTEL_BYTES = 262_144
 WSDL_NAMESPACE = "http://schemas.xmlsoap.org/wsdl/"
 BACKEND_BASE_URL = "http://backend:8001"
 SOAP_ENDPOINT = f"{BACKEND_BASE_URL}/ws/calculator"
+CALC_ADD_HEALTH_URL = "http://calc-add:8002/healthz"
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
+_CALC_SERVICE_NAMES: dict[Operator, str] = {
+    "+": "calculator-add",
+    "-": "calculator-sub",
+    "*": "calculator-mul",
+    "/": "calculator-div",
+}
 
 
 class InMemoryCalculations:
@@ -276,17 +289,49 @@ class FakeOtelGateway:
         return self.status
 
 
+class CalcopsRoutingTransport(httpx.AsyncBaseTransport):
+    """Leitet Requests anhand des Ziel-Hosts an die passende calcops-ASGI-App weiter."""
+
+    def __init__(self, apps: Mapping[str, Any]) -> None:
+        """Erzeugt je Container-Host einen ASGI-Transport auf die zugehörige App.
+
+        Args:
+            apps: Zuordnung der Container-Hosts (``calc-add`` usw.) auf die Apps.
+        """
+        self._transports = {host: httpx.ASGITransport(app=app) for host, app in apps.items()}
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        """Stellt den Request beim zuständigen calcops-Service zu."""
+        transport = self._transports.get(request.url.host)
+        if transport is None:
+            raise httpx.ConnectError(
+                f"Unbekannter calcops-Service: {request.url.host}",
+                request=request,
+            )
+        return await transport.handle_async_request(request)
+
+
+class UnreachableCalcopsTransport(httpx.AsyncBaseTransport):
+    """Simuliert einen nicht erreichbaren calcops-Service durch Transportfehler."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        """Bricht jeden Versuch mit einem Verbindungsfehler ab."""
+        raise httpx.ConnectError("calcops-Service nicht erreichbar", request=request)
+
+
 @dataclass
 class Harness:
     """Gebündelte Testumgebung für einen isolierten Integrationslauf."""
 
     frontend: httpx.AsyncClient
     backend: httpx.AsyncClient
+    calc_http: httpx.AsyncClient
     provider: TracerProvider
     exporter: InMemorySpanExporter
     store: InMemoryCalculations
     broker: InMemoryStreamBroker
     otel: FakeOtelGateway
+    calc_apps: Mapping[str, Any]
     backend_app: Any
     _frontend_app: Any
     _soap_http: httpx.AsyncClient
@@ -301,21 +346,38 @@ class Harness:
         await self.frontend.aclose()
         await self.backend.aclose()
         await self._soap_http.aclose()
+        await self.calc_http.aclose()
         FastAPIInstrumentor.uninstrument_app(self._frontend_app)
         FastAPIInstrumentor.uninstrument_app(self.backend_app)
+        for calc_app in self.calc_apps.values():
+            FastAPIInstrumentor.uninstrument_app(calc_app)
         self.provider.shutdown()
 
 
 class HarnessContext(AbstractAsyncContextManager[Harness]):
     """Async-Kontextmanager-Fabrik für :class:`Harness`."""
 
-    def __init__(self, *, fail_repository: bool = False) -> None:
-        """Speichert den gewünschten Repository-Fehlermodus."""
+    def __init__(
+        self,
+        *,
+        fail_repository: bool = False,
+        calc_transport: httpx.AsyncBaseTransport | None = None,
+        calc_max_attempts: int = 3,
+    ) -> None:
+        """Speichert Fehlermodus und die gewünschte calcops-Transportkonfiguration.
+
+        Args:
+            fail_repository: Ob das Repository einen Datenbankfehler auslösen soll.
+            calc_transport: Optionaler Ersatz-Transport für die calcops-Services.
+            calc_max_attempts: Maximale Versuchszahl des ``HttpCalculationClient``.
+        """
         self._fail_repository = fail_repository
+        self._calc_transport = calc_transport
+        self._calc_max_attempts = calc_max_attempts
         self._harness: Harness | None = None
 
     async def __aenter__(self) -> Harness:
-        """Baut Backend, Frontend, gemeinsame Fakes und echte Tracer auf."""
+        """Baut Backend, calcops-Services, Frontend, Fakes und echte Tracer auf."""
         provider = TracerProvider()
         exporter = InMemorySpanExporter()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
@@ -324,11 +386,48 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
         broker = InMemoryStreamBroker()
         repository = InMemoryRepository(store, fail=self._fail_repository)
         publisher = ResultStreamPublisher(cast(Any, broker))
+        backend_settings = BackendSettings()
+        endpoints: dict[Operator, str] = {
+            "+": backend_settings.calc_service_add_url,
+            "-": backend_settings.calc_service_sub_url,
+            "*": backend_settings.calc_service_mul_url,
+            "/": backend_settings.calc_service_div_url,
+        }
+        calc_apps: dict[str, Any] = {
+            httpx.URL(endpoints[operator]).host: create_calcops_app(
+                settings=CalcopsSettings(operator=operator, service_name=service_name),
+                tracer_provider=provider,
+            )
+            for operator, service_name in _CALC_SERVICE_NAMES.items()
+        }
+        calc_http = httpx.AsyncClient(
+            transport=AsyncOpenTelemetryTransport(
+                self._calc_transport or CalcopsRoutingTransport(calc_apps),
+                tracer_provider=provider,
+            ),
+            timeout=httpx.Timeout(connect=0.4, read=0.8, write=0.8, pool=0.4),
+        )
+        calc_client = HttpCalculationClient(
+            calc_http,
+            endpoints,
+            max_attempts=self._calc_max_attempts,
+        )
         backend_app = create_backend_app(
-            settings=BackendSettings(),
+            settings=backend_settings,
             repository=repository,
             publisher=publisher,
             tracer_provider=provider,
+        )
+        backend_app.state.worker = CalculationWorker(
+            repository,
+            publisher,
+            backend_app.state.tracer,
+            backend_app.state.worker_tasks,
+            max_concurrency=backend_settings.worker_max_concurrency,
+            max_pending=backend_settings.worker_max_pending,
+            meter_provider=backend_app.state.meter_provider,
+            logger=backend_app.state.logger,
+            calc_client=calc_client,
         )
         soap_transport = AsyncOpenTelemetryTransport(
             httpx.ASGITransport(app=backend_app),
@@ -377,11 +476,13 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
         self._harness = Harness(
             frontend=frontend,
             backend=backend,
+            calc_http=calc_http,
             provider=provider,
             exporter=exporter,
             store=store,
             broker=broker,
             otel=otel,
+            calc_apps=calc_apps,
             backend_app=backend_app,
             _frontend_app=frontend_app,
             _soap_http=soap_http,
@@ -395,9 +496,18 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             await self._harness.aclose()
 
 
-def _harness(*, fail_repository: bool = False) -> HarnessContext:
+def _harness(
+    *,
+    fail_repository: bool = False,
+    calc_transport: httpx.AsyncBaseTransport | None = None,
+    calc_max_attempts: int = 3,
+) -> HarnessContext:
     """Erzeugt einen frischen, isolierten Integrations-Harness."""
-    return HarnessContext(fail_repository=fail_repository)
+    return HarnessContext(
+        fail_repository=fail_repository,
+        calc_transport=calc_transport,
+        calc_max_attempts=calc_max_attempts,
+    )
 
 
 async def _calculate(
@@ -505,6 +615,28 @@ async def test_database_failure_after_202_yields_error_stream_and_502() -> None:
     assert harness.store.rows == []
 
 
+async def test_unreachable_calcops_service_yields_error_stream_and_502() -> None:
+    """Ein nicht erreichbarer calcops-Service erzeugt einen Fehlerstream und HTTP ``502``."""
+    async with _harness(
+        calc_transport=UnreachableCalcopsTransport(),
+        calc_max_attempts=1,
+    ) as harness:
+        response = await _calculate(harness, "7", "+", "8")
+        await harness.drain()
+        history = await harness.frontend.get("/api/history")
+
+    assert response.status_code == 502
+    error_entries = [
+        entry for entry in harness.broker.entries.values() if entry[1].get("status") == "error"
+    ]
+    assert len(error_entries) == 1
+    assert error_entries[0][1]["error_code"] == "INTERNAL_ERROR"
+    assert error_entries[0][1]["detail"] == "Berechnung fehlgeschlagen"
+    assert harness.store.rows == []
+    items = cast(dict[str, list[dict[str, object]]], history.json())["items"]
+    assert items == []
+
+
 async def test_history_returns_latest_ten_in_descending_order() -> None:
     """Nach zwölf Berechnungen liefert die Historie exakt die neuesten zehn."""
     cases = [(str(index), "+", "1") for index in range(1, 13)]
@@ -584,10 +716,11 @@ def _context(span: ReadableSpan) -> SpanContext:
 
 
 async def test_trace_id_and_span_link_are_continuous_across_services() -> None:
-    """Frontend, SOAP, Backend, Compute und MQ-Consume teilen eine ``trace_id``."""
+    """Frontend, SOAP, Backend-Dispatch, calcops-Compute und MQ-Consume teilen eine ``trace_id``."""
     async with _harness() as harness:
         response = await _calculate(harness, "6", "*", "7")
         assert response.status_code == 200, response.text
+        body = cast(dict[str, object], response.json())
         await harness.drain()
         spans = list(harness.exporter.get_finished_spans() or ())
 
@@ -608,13 +741,37 @@ async def test_trace_id_and_span_link_are_continuous_across_services() -> None:
         and _span_url(span).endswith("/ws/calculator")
         and span.kind is not SpanKind.CLIENT
     )
+    dispatch = next(span for span in spans if span.name == "calculator.dispatch")
+    calc_client = next(
+        span
+        for span in spans
+        if span.kind is SpanKind.CLIENT and _span_url(span).endswith("/compute")
+    )
+    calcops_server = next(
+        span
+        for span in spans
+        if span.name == "POST /compute"
+        and _span_url(span).endswith("/compute")
+        and span.kind is not SpanKind.CLIENT
+    )
     compute = next(span for span in spans if span.name == "calculator.compute")
     consume = next(span for span in spans if span.name == "frontend.result.consume")
+
+    assert dispatch.attributes is not None
+    assert dispatch.attributes["calculation.id"] == str(body["calculation_id"])
+    assert dispatch.attributes["calculation.operator"] == "*"
+    assert dispatch.attributes["calculation.service"] == "calc-mul"
+    assert compute.attributes is not None
+    assert compute.attributes["calculation.operator"] == "*"
+    assert compute.attributes["calculation.service"] == "calc-mul"
 
     trace_ids = {
         _context(frontend_server).trace_id,
         _context(soap_client).trace_id,
         _context(backend_server).trace_id,
+        _context(dispatch).trace_id,
+        _context(calc_client).trace_id,
+        _context(calcops_server).trace_id,
         _context(compute).trace_id,
         _context(consume).trace_id,
     }
@@ -629,8 +786,14 @@ async def test_trace_id_and_span_link_are_continuous_across_services() -> None:
     assert soap_client.parent.span_id == _context(frontend_server).span_id
     assert backend_server.parent is not None
     assert backend_server.parent.span_id == _context(soap_client).span_id
+    assert dispatch.parent is not None
+    assert dispatch.parent.span_id == _context(backend_server).span_id
+    assert calc_client.parent is not None
+    assert calc_client.parent.span_id == _context(dispatch).span_id
+    assert calcops_server.parent is not None
+    assert calcops_server.parent.span_id == _context(calc_client).span_id
     assert compute.parent is not None
-    assert compute.parent.span_id == _context(backend_server).span_id
+    assert compute.parent.span_id == _context(calcops_server).span_id
 
 
 async def test_span_graph_has_no_asgi_frame_clutter_and_healthz_is_untraced() -> None:
@@ -652,10 +815,16 @@ async def test_span_graph_has_no_asgi_frame_clutter_and_healthz_is_untraced() ->
         harness.exporter.clear()
         frontend_health = await harness.frontend.get("/healthz")
         backend_health = await harness.backend.get("/healthz")
+        async with httpx.AsyncClient(
+            transport=CalcopsRoutingTransport(harness.calc_apps),
+        ) as calc_health_http:
+            calcops_health = await calc_health_http.get(CALC_ADD_HEALTH_URL)
         health_spans = list(harness.exporter.get_finished_spans() or ())
 
     assert frontend_health.status_code == 200
     assert backend_health.status_code == 200
+    assert calcops_health.status_code == 200
+    assert calcops_health.json() == {"status": "ok"}
     assert health_spans == []
 
 

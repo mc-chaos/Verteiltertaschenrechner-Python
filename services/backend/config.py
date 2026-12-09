@@ -6,7 +6,7 @@
 
 import os
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class BackendSettings(BaseModel):
@@ -34,6 +34,11 @@ class BackendSettings(BaseModel):
     worker_max_pending: int = 128
     otlp_grpc_endpoint: str | None = None
     soap_service_url: str = "http://backend:8001/ws/calculator"
+    calc_service_add_url: str = "http://calc-add:8002/compute"
+    calc_service_sub_url: str = "http://calc-sub:8002/compute"
+    calc_service_mul_url: str = "http://calc-mul:8002/compute"
+    calc_service_div_url: str = "http://calc-div:8002/compute"
+    calc_client_max_attempts: int = Field(default=3, ge=1, le=3)
 
     @classmethod
     def from_env(cls) -> "BackendSettings":
@@ -42,8 +47,21 @@ class BackendSettings(BaseModel):
         Returns:
             Eine neue, validierte Konfigurationsinstanz. Fehlende optionale
             Variablen werden durch die internen Stack-Standardwerte ersetzt.
+
+        Raises:
+            ValueError: Wenn ``CALC_CLIENT_MAX_ATTEMPTS`` nicht ganzzahlig ist
+                oder außerhalb des erlaubten Bereichs von 1 bis 3 liegt.
         """
         otlp_endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+        attempts_raw = os.environ.get("CALC_CLIENT_MAX_ATTEMPTS", "3").strip()
+        try:
+            calc_client_max_attempts = int(attempts_raw)
+        except ValueError as exc:
+            raise ValueError(
+                "CALC_CLIENT_MAX_ATTEMPTS muss eine Ganzzahl von 1 bis 3 sein."
+            ) from exc
+        if calc_client_max_attempts < 1 or calc_client_max_attempts > 3:
+            raise ValueError("CALC_CLIENT_MAX_ATTEMPTS muss eine Ganzzahl von 1 bis 3 sein.")
         return cls(
             service_name=os.environ.get("OTEL_SERVICE_NAME", "calculator-backend"),
             postgres_host=os.environ.get("POSTGRES_HOST", "db"),
@@ -63,4 +81,21 @@ class BackendSettings(BaseModel):
                 "BACKEND_SOAP_SERVICE_URL",
                 "http://backend:8001/ws/calculator",
             ),
+            calc_service_add_url=os.environ.get(
+                "CALC_SERVICE_ADD_URL",
+                "http://calc-add:8002/compute",
+            ),
+            calc_service_sub_url=os.environ.get(
+                "CALC_SERVICE_SUB_URL",
+                "http://calc-sub:8002/compute",
+            ),
+            calc_service_mul_url=os.environ.get(
+                "CALC_SERVICE_MUL_URL",
+                "http://calc-mul:8002/compute",
+            ),
+            calc_service_div_url=os.environ.get(
+                "CALC_SERVICE_DIV_URL",
+                "http://calc-div:8002/compute",
+            ),
+            calc_client_max_attempts=calc_client_max_attempts,
         )
