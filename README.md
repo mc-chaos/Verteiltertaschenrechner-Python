@@ -4,16 +4,19 @@ Ein vollständig containerisierter, selbstgeschlossener verteilter Taschenrechne
 Referenz- und Testprojekt für Spec-Driven Development, isolierte Git-Worktrees und
 durchgängige OpenTelemetry-Instrumentierung mit Traces, Metriken und Logs.
 
-Die Anwendung besteht aus fünf Fachkomponenten (`webui`, `frontend`, `backend`, `db`,
-`mq`) sowie einem Observability-Stack (`otel-collector`, `oteltui`). Einziger zum Host
-exponierter Port ist die WebUI auf `http://localhost:8080`.
+Die Anwendung besteht aus neun Fachkomponenten (`webui`, `frontend`, `backend`,
+`calc-add`, `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`) sowie einem
+Observability-Stack (`otel-collector`, `oteltui`). Einziger zum Host exponierter
+Port ist die WebUI auf `http://localhost:8080`.
 
 ## Architektur in einem Satz
 
 Die WebUI reicht JSON per HTTP an das `frontend` weiter; das `frontend` übergibt die
-Berechnung asynchron per SOAP 1.1 an das `backend`, das zuerst in PostgreSQL
-persistiert und das Ergebnis danach über Redis Streams bereitstellt. Das `frontend`
-liest das Ergebnis ab und liefert es an die WebUI zurück; Browser und
+Berechnung asynchron per SOAP 1.1 an das `backend`. Dieses leitet sie je nach
+Operator an `calc-add`, `calc-sub`, `calc-mul` oder `calc-div` weiter, persistiert
+das Ergebnis zuerst in PostgreSQL und stellt es danach über Redis Streams bereit.
+Das `frontend` liest das Ergebnis ab und liefert es an die WebUI zurück;
+Browser und
 Anwendungsdienste exportieren Traces, Metriken und Logs an den internen
 `otel-collector` und `oteltui`. PostgreSQL ergänzt SQL-Traces und Logs über
 `pg_otel`; seine Servermetriken werden ebenfalls im Collector erfasst.
@@ -60,10 +63,11 @@ fehlt oder noch Platzhalter enthaelt. Die Datei ist git-ignoriert und wird mit
 Playwright-Suite gegen `http://localhost:8080` aus und baut ihn per `trap`
 wieder ab (mit `--keep-up` bleibt er stehen).
 
-Der Stack besteht aus sieben Containern. `edge_net` enthaelt ausschliesslich
-`webui` und `frontend`; `core_net` enthaelt `frontend`, `backend`, `db`, `mq`,
-`otel-collector` und `oteltui`. Einziger zum Host exponierter Port ist die
-WebUI auf Loopback (`${LOOPBACK_BIND}:${WEBUI_PORT}:8080`).
+Der Stack besteht aus elf Containern. `edge_net` enthält ausschließlich
+`webui` und `frontend`; `core_net` enthält `frontend`, `backend`, `calc-add`,
+`calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und `oteltui`.
+Einziger zum Host exponierter Port ist die WebUI auf Loopback
+(`${LOOPBACK_BIND}:${WEBUI_PORT}:8080`).
 
 Der Collector filtert `/healthz`-Traces einschließlich der ASGI-Unterspans
 heraus. Nach Änderungen an seiner Konfiguration lässt sie sich mit
@@ -93,6 +97,8 @@ Bei laufendem Collector lädt das Skript die Änderung nach der Validierung per
 ├── CHANGELOG.md      # Keep a Changelog
 ├── config/           # env-template (versioniert) + lokale Secrets (ignoriert)
 ├── docs/             # Dokumentations-Index und Themen-Shards
+├── services/
+│   └── calcops/      # Gemeinsame Anwendung der Berechnungs-Microservices
 ├── scripts/          # doctor.sh, stack-up.sh, stack-down.sh, run-e2e.sh
 │                     # reload-otel-collector.sh, toggle-otel-debug.sh
 ├── tests/            # Unit-, Integrations- und E2E-Tests
@@ -107,8 +113,11 @@ Beginne bei [`docs/index.md`](docs/index.md). Von dort führen Links zu
 [`docs/PROJECT.md`](docs/PROJECT.md), den Themen-Shards für Prinzipien,
 Workflow, Qualität, Sicherheit, Aufgabenverwaltung, Architektur und Observability
 sowie zu den Architekturentscheidungen.
-Die freigegebene Spezifikation liegt unter
-[`docs/superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](docs/superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md).
+Die freigegebenen Spezifikationen liegen unter
+[`docs/superpowers/specs/`](docs/superpowers/specs/), darunter die
+[Grundspezifikation](docs/superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md)
+und die
+[Ergänzung zu den Berechnungs-Microservices](docs/superpowers/specs/2026-12-09-calcops-design.md).
 
 ## Status
 

@@ -3,8 +3,9 @@
 ## Ziel
 
 Anwendungsanfragen sollen als **ein zusammenhängender Trace** vom Browser über
-Nginx, `frontend`, SOAP zum `backend`, inklusive `calculator.compute`,
-PostgreSQL und Redis Streams, in `otel-tui` sichtbar sein. Der OTLP-Upload des
+Nginx, `frontend`, SOAP zum `backend`, dessen `calculator.dispatch`-Span und
+den `calculator.compute`-Span des zuständigen Rechenservice bis zu PostgreSQL
+und Redis Streams in `otel-tui` sichtbar sein. Der OTLP-Upload des
 Browsers wird dabei nicht als zusätzlicher Nginx-Proxy-Span instrumentiert.
 Traces, Metriken und Logs werden über OTLP gesammelt. PostgreSQL liefert mit
 `pg_otel` zusätzlich native SQL-Traces und Logs; PostgreSQL- und Redis-
@@ -52,8 +53,11 @@ Collector-Konfigurationsfile hinterlegt.
 
 ## Signale und Instrumentierung
 
-- **Traces:** Browser-, Nginx-, Frontend- und Backend-Spans sowie SQL-Spans aus
-  PostgreSQL. Die Browser-Anfrage-Spans verwenden die HTTP-Attribute
+- **Traces:** Browser-, Nginx-, Frontend-, Backend- und calcops-Spans sowie
+  SQL-Spans aus PostgreSQL. Das Backend erzeugt `calculator.dispatch`; der
+  Rechenservice erzeugt `calculator.compute`. Dessen OpenTelemetry-Service-Name
+  ist je nach Operation `calculator-add`, `calculator-sub`, `calculator-mul`
+  oder `calculator-div`. Die Browser-Anfrage-Spans verwenden die HTTP-Attribute
   `http.request.method`, `url.path` und `http.response.status_code`.
 - **Browser-Bündelung:** Die Spans einer einzelnen UI-Interaktion werden in
   einem OTLP-Trace-POST übertragen. Metrik und Log-Export erfolgen jeweils über
@@ -62,7 +66,10 @@ Collector-Konfigurationsfile hinterlegt.
   `calculator.backend.calculations`,
   `calculator.backend.compute.duration`,
   `calculator.frontend.requests` und
-  `calculator.frontend.mq_wait.duration`. Der Browser exportiert
+  `calculator.frontend.mq_wait.duration`; diese Backend-Metriknamen bleiben
+  unverändert. Die Rechenservices exportieren
+  `calculator.calcops.computations` und
+  `calculator.calcops.compute.duration`. Der Browser exportiert
   `webui.interaction.duration_ms`. PostgreSQL und Redis liefern zusätzlich
   Infrastrukturmetriken.
 - **Logs:** Python-Logs aus `frontend` und `backend` werden bei aktivem
@@ -165,7 +172,11 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 - `calculator-webui-browser`
 - `calculator-webui-nginx`
 - `calculator-frontend` (inkl. SOAP-Client-Span)
-- `calculator-backend` (inkl. SOAP-Server-Span und `calculator.compute`)
+- `calculator-backend` (inkl. SOAP-Server-Span und `calculator.dispatch`)
+- `calculator-add` (mit `calculator.compute`)
+- `calculator-sub` (mit `calculator.compute`)
+- `calculator-mul` (mit `calculator.compute`)
+- `calculator-div` (mit `calculator.compute`)
 - `calculator-postgresql` (SQL-Spans und Logs über `pg_otel`)
 - PostgreSQL- und Redis-Metriken sowie korrelierte Anwendungs- und Browser-Logs
 
@@ -192,11 +203,13 @@ podman attach calc-oteltui
 
 `otel-tui` zeigt die Services `calculator-webui-browser`,
 `calculator-webui-nginx`, `calculator-frontend` (inklusive SOAP-Client-Span),
-`calculator-backend` (inklusive SOAP-Server-Span und `calculator.compute`) und
+`calculator-backend` (inklusive SOAP-Server-Span und
+`calculator.dispatch`), `calculator-add`, `calculator-sub`, `calculator-mul`,
+`calculator-div` (jeweils mit `calculator.compute`) und
 `calculator-postgresql`. Ein einzelner Trace verbindet Browser, Nginx,
-Frontend, SOAP-Aufruf, Backend, Datenbank und den MQ-Consume-Span. Metriken und
-Logs aus Anwendungen und Infrastruktur werden über dieselbe Collector-Pipeline
-an `oteltui` exportiert.
+Frontend, SOAP-Aufruf, Backend, den zuständigen Rechenservice, Datenbank und
+den MQ-Consume-Span. Metriken und Logs aus Anwendungen und Infrastruktur
+werden über dieselbe Collector-Pipeline an `oteltui` exportiert.
 
 ## E2E-Verifikation ohne offenen Collector-Port
 

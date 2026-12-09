@@ -23,6 +23,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`adr/ADR-003-single-port-otel-gateway.md`](adr/ADR-003-single-port-otel-gateway.md)
 - [`adr/ADR-004-otel-mcp-debug-exporter.md`](adr/ADR-004-otel-mcp-debug-exporter.md)
 - [`adr/ADR-005-pg-otel-and-full-otlp-signals.md`](adr/ADR-005-pg-otel-and-full-otlp-signals.md)
+- [`adr/ADR-006-berechnungs-microservices.md`](adr/ADR-006-berechnungs-microservices.md)
 
 ## Projektgedächtnis
 
@@ -32,6 +33,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 ## Spezifikation und Plan
 
 - [`superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md)
+- [`superpowers/specs/2026-12-09-calcops-design.md`](superpowers/specs/2026-12-09-calcops-design.md)
 - [`superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md`](superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md)
 
 Die Spezifikation ist die führende Quelle für fachliche und technische Details.

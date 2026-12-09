@@ -6,7 +6,7 @@
 |---|---|---|
 | Python-Stil & Lint | `ruff` | `pyproject.toml` (`[tool.ruff]`) |
 | Python-Typen | `pyright` | `pyproject.toml` (`[tool.pyright]`) |
-| Python-Tests | `pytest` | `pyproject.toml` (`[tool.pytest.ini_options]`) |
+| Python-Tests | `pytest` | calcops-API, Dispatch-Client und übrige Tests; `pyproject.toml` |
 | Shell | `shellcheck` | Hook + CI-Skripte |
 | Shell-Tests | `bats` | `tests/unit/*.bats` |
 | TOML | `taplo` | `taplo check pyproject.toml` |
@@ -19,12 +19,13 @@ Alle Caches liegen projektlokal unter `tmp/` (`TMPDIR`, `UV_CACHE_DIR`,
 
 ## Testpyramide
 
-1. **Unit-Tests** (`tests/unit/`): Decimal-Arithmetik, Validierung, SOAP/XXE,
-   Trace-Helfer, Hooks und `doctor.sh`.
+1. **Unit-Tests** (`tests/unit/`): Decimal-Arithmetik, calcops-HTTP-Vertrag,
+   Konfiguration, Berechnung und OTel, Backend-Dispatch und Retry,
+   Validierung, SOAP/XXE, Trace-Helfer, Hooks und `doctor.sh`.
 2. **Integrationstests** (`tests/integration/`): echter SOAP-Pfad zwischen
-   `frontend` und `backend`, DB-before-MQ-Reihenfolge, Top-10-Verlauf,
-   zusammenhängender Trace, OTLP-Weiterleitung und Readiness-Zähler für alle
-   drei Signale.
+   `frontend` und `backend` mit vier in-process calcops-Apps und HTTP-Dispatch,
+   DB-before-MQ-Reihenfolge, Top-10-Verlauf, durchgängiger Trace samt Span-Link,
+   OTLP-Weiterleitung und Readiness-Zähler für alle drei Signale.
 3. **E2E-Tests** (`tests/e2e/`): Playwright gegen `http://localhost:8080`,
    horizontale Zweiteilung, Division durch `0`, OTLP-Signalzähler und
    gebündelter Browser-Trace-Export.

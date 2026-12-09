@@ -13,14 +13,18 @@ laufen.
 1. **Selbstgeschlossenheit:** Alle Dateien, Caches, virtuellen Umgebungen und
    Worktrees liegen unter der Git-Wurzel. Es gibt keinen Zugriff auf System-Temp
    oder Verzeichnisse außerhalb des Projektbaums.
-2. **Klare Komponentenarchitektur:** `webui`, `frontend`, `backend`, `db`, `mq`
-   plus Observability (`otel-collector`, `oteltui`), jeweils im eigenen Container.
+2. **Klare Komponentenarchitektur:** `webui`, `frontend`, `backend`, die vier
+   Berechnungsdienste `calc-add`, `calc-sub`, `calc-mul`, `calc-div`, `db` und
+   `mq` plus Observability (`otel-collector`, `oteltui`), jeweils im eigenen
+   Container.
 3. **Minimale Angriffsfläche:** Nur die WebUI exponiert einen Loopback-Port
    (`http://localhost:8080`). Interne Netze sind strikt getrennt.
 4. **Zweigeteilte WebUI:** Eingabe und aktuelles Ergebnis oben, die letzten zehn
    Berechnungen mit Zeitstempel unten.
-5. **Asynchroner Berechnungsfluss:** REST außen, SOAP 1.1 innen, Persistenz vor
-   Nachricht, Ergebnisabholung über Redis Streams.
+5. **Asynchroner Berechnungsfluss:** REST außen, SOAP 1.1 zwischen Frontend und
+   Backend sowie interne HTTP/JSON-Weiterleitung an den passenden
+   Berechnungsdienst; Persistenz vor Nachricht, Ergebnisabholung über Redis
+   Streams.
 6. **Durchgängige Telemetrie:** Ein korrelierter Trace vom Browser bis zur
    Datenbank, sichtbar in `otel-tui`.
 7. **Produktionsnahe Governance:** Dokumentation, Hooks, Qualitätsschranken,
@@ -48,6 +52,7 @@ laufen.
 - Python 3.12 im `.venv` und in allen Python-Containern.
 - `uv` für Lockfile und Synchronisation.
 - PostgreSQL 16, Redis Streams 7, Nginx unprivileged mit OTel-Modul,
+  gemeinsame Python-3.12-Anwendung und Image für die vier calcops-Dienste,
   OpenTelemetry Collector Contrib, `otel-tui`.
 
 Details: [`architecture.md`](architecture.md), [`security.md`](security.md) und die
