@@ -1,0 +1,33 @@
+# Linting: hadolint is not configured; shell commands are covered by shellcheck.
+# Testing: docker/podman build of services/calcops
+# Frameworks: podman, python
+FROM docker.io/library/python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY pyproject.toml ./pyproject.toml
+COPY services/__init__.py ./services/__init__.py
+COPY services/shared/ ./services/shared/
+COPY services/calcops/ ./services/calcops/
+
+# Alle Versionen sind exakt auf die in uv.lock gepinnten Versionen abgestimmt.
+RUN pip install --no-cache-dir \
+    fastapi==0.165.2 \
+    "uvicorn[standard]==0.55.0" \
+    pydantic==2.14.4 \
+    defusedxml==0.7.1 \
+    opentelemetry-api==1.46.1 \
+    opentelemetry-sdk==1.46.1 \
+    opentelemetry-exporter-otlp-proto-grpc==1.46.1 \
+    opentelemetry-instrumentation-fastapi==0.67b1
+
+RUN useradd --create-home --uid 10001 appuser
+
+USER 10001
+
+EXPOSE 8002
+
+CMD ["uvicorn", "services.calcops.app:create_calcops_app", "--factory", "--host", "0.0.0.0", "--port", "8002"]
