@@ -1,11 +1,11 @@
 ---
 id: TASK-20.6
 title: 'Container und Compose: vier calc-Container'
-status: In Progress
+status: Done
 assignee:
   - '@warden'
 created_date: '2026-12-09 20:19'
-updated_date: '2026-12-09 20:26'
+updated_date: '2026-12-09 22:08'
 labels: []
 dependencies: []
 parent_task_id: TASK-20

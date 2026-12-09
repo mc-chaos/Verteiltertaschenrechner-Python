@@ -1,11 +1,11 @@
 ---
 id: TASK-20.1
 title: Design-Spezifikation calcops und ADR-006 anlegen
-status: In Progress
+status: Done
 assignee:
   - '@chronicler'
 created_date: '2026-12-09 20:18'
-updated_date: '2026-12-09 20:19'
+updated_date: '2026-12-09 22:08'
 labels: []
 dependencies: []
 parent_task_id: TASK-20
