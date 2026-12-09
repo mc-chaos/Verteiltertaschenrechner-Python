@@ -112,10 +112,12 @@ Die freigegebene Spezifikation liegt unter
 
 ## Status
 
-Die Tasks TASK-1 bis TASK-17 sind umgesetzt. Zu den jüngsten Ergänzungen zählen
-Trace-basierte Laufzeitoptimierungen (TASK-15), vollständiger OTLP-Export von
-Metriken und trace-korrelierten Logs über Browser, `frontend` und `backend`
-(TASK-16) sowie die PostgreSQL-16-Integration mit `cbandy/pg_otel` (TASK-17).
-Details stehen im [`CHANGELOG.md`](CHANGELOG.md), in
+Die Backlog-Tasks TASK-1 bis TASK-16 sind umgesetzt. TASK-17 ist der
+Nachtrags-Task selbst; TASK-18 (Pasta-Loopback) und TASK-19
+(Observability-Dokumentation) wurden nachgetragen. Zu den jüngsten umgesetzten
+Ergänzungen zählen Trace-basierte Laufzeitoptimierungen (TASK-14), vollständiger
+OTLP-Export von Metriken und trace-korrelierten Logs über Browser, `frontend`
+und `backend` (TASK-15) sowie die PostgreSQL-16-Integration mit
+`cbandy/pg_otel` (TASK-16). Details stehen im [`CHANGELOG.md`](CHANGELOG.md), in
 [`docs/observability.md`](docs/observability.md) und in
 [`ADR-005`](docs/adr/ADR-005-pg-otel-and-full-otlp-signals.md).
