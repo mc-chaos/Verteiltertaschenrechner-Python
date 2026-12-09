@@ -1,11 +1,11 @@
 ---
 id: TASK-20.8
 title: 'Doku aktualisieren: Architektur, Observability, Sicherheit, README, CHANGELOG'
-status: In Progress
+status: Done
 assignee:
   - '@chronicler'
 created_date: '2026-12-09 20:19'
-updated_date: '2026-12-09 20:44'
+updated_date: '2026-12-09 22:08'
 labels: []
 dependencies: []
 parent_task_id: TASK-20

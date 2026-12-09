@@ -1,11 +1,11 @@
 ---
 id: TASK-20.3
 title: 'calcops-Service: Implementierung bis GREEN'
-status: In Progress
+status: Done
 assignee:
   - '@smith'
 created_date: '2026-12-09 20:18'
-updated_date: '2026-12-09 20:29'
+updated_date: '2026-12-09 22:08'
 labels: []
 dependencies: []
 parent_task_id: TASK-20

@@ -1,11 +1,11 @@
 ---
 id: TASK-20.9
 title: Qualitaetsschranken und E2E-Lauf
-status: In Progress
+status: Done
 assignee:
   - '@validator'
 created_date: '2026-12-09 20:19'
-updated_date: '2026-12-09 20:49'
+updated_date: '2026-12-09 22:08'
 labels: []
 dependencies: []
 parent_task_id: TASK-20

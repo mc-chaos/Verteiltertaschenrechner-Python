@@ -1,11 +1,11 @@
 ---
 id: TASK-20.10
 title: 'Abschluss: Commits, Merge und Worktree entfernen'
-status: In Progress
+status: Done
 assignee:
   - '@fast-generic'
 created_date: '2026-12-09 20:19'
-updated_date: '2026-12-09 22:06'
+updated_date: '2026-12-09 22:08'
 labels: []
 dependencies: []
 parent_task_id: TASK-20

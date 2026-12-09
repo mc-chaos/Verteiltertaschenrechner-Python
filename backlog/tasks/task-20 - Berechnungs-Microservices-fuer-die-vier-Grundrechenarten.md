@@ -1,10 +1,10 @@
 ---
 id: TASK-20
 title: Berechnungs-Microservices fuer die vier Grundrechenarten
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-09 20:18'
-updated_date: '2026-12-09 20:18'
+updated_date: '2026-12-09 22:08'
 labels:
   - backend
   - microservices

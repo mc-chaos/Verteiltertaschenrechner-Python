@@ -1,11 +1,11 @@
 ---
 id: TASK-20.2
 title: 'calcops-Service: Unit-Tests als RED'
-status: In Progress
+status: Done
 assignee:
   - '@prover'
 created_date: '2026-12-09 20:18'
-updated_date: '2026-12-09 20:25'
+updated_date: '2026-12-09 22:08'
 labels: []
 dependencies: []
 parent_task_id: TASK-20
