@@ -12,6 +12,7 @@ Entscheidungen mit Kontext und Konsequenzen.
 | [ADR-003](ADR-003-single-port-otel-gateway.md) | Single-Port-Expose mit internem OTel-Gateway | Akzeptiert | 2026-12-06 |
 | [ADR-004](ADR-004-otel-mcp-debug-exporter.md) | Schaltbarer Debug-Exporter für `otel-mcp` | Akzeptiert | 2026-12-06 |
 | [ADR-005](ADR-005-pg-otel-and-full-otlp-signals.md) | PostgreSQL-OTel-Integration und vollständige OTLP-Signale | Akzeptiert | 2026-12-06 |
+| [ADR-006](ADR-006-berechnungs-microservices.md) | Berechnungs-Microservices für die Grundrechenarten | Akzeptiert | 2026-12-09 |
 
 ## Format
 

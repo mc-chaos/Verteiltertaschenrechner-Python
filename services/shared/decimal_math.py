@@ -5,7 +5,7 @@
 """Decimal-Arithmetik, Festkommaformatierung und UTC-Zeitstempel."""
 
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 
 from services.shared.models import Operator
 
@@ -83,3 +83,40 @@ def format_utc_timestamp(value: datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+_OPERAND_MAX_MAGNITUDE = Decimal("1e12")
+_OPERAND_MAX_FRACTIONAL_DIGITS = 10
+
+
+def parse_operand(value: object) -> Decimal:
+    """Validiert einen Operanden-String und liefert ihn als ``Decimal``.
+
+    Akzeptiert werden ausschließlich Strings in Festkommaschreibweise mit einer
+    endlichen Dezimalzahl, höchstens zehn Nachkommastellen und einem Betrag von
+    höchstens ``1e12``.
+
+    Args:
+        value: Der zu prüfende Operand.
+
+    Returns:
+        Der geparste Dezimalwert.
+
+    Raises:
+        ValueError: Wenn der Wert kein String, keine endliche Dezimalzahl, zu
+            präzise oder betragsmäßig zu groß ist.
+    """
+    if not isinstance(value, str):
+        raise ValueError("Der Operand muss ein String sein.")
+    try:
+        parsed = Decimal(value.strip())
+    except InvalidOperation as exc:
+        raise ValueError("Der Operand ist keine gültige Dezimalzahl.") from exc
+    if not parsed.is_finite():
+        raise ValueError("Nur endliche Dezimalzahlen sind erlaubt (kein NaN oder Infinity).")
+    exponent = parsed.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -_OPERAND_MAX_FRACTIONAL_DIGITS:
+        raise ValueError("Maximal 10 Nachkommastellen sind erlaubt.")
+    if abs(parsed) > _OPERAND_MAX_MAGNITUDE:
+        raise ValueError("Der Betrag darf 1e12 nicht überschreiten.")
+    return parsed

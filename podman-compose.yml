@@ -1,5 +1,5 @@
 ---
-# Vollstaendiger 7-Container-Stack des verteilten Taschenrechners.
+# Vollstaendiger 11-Container-Stack des verteilten Taschenrechners.
 # Einziger Host-Port ist die WebUI auf Loopback; alle anderen Dienste sind
 # ausschliesslich intern ueber edge_net bzw. core_net erreichbar.
 networks:
@@ -106,6 +106,150 @@ services:
         condition: service_healthy
       mq:
         condition: service_healthy
+      otel-collector:
+        condition: service_started
+      calc-add:
+        condition: service_healthy
+      calc-sub:
+        condition: service_healthy
+      calc-mul:
+        condition: service_healthy
+      calc-div:
+        condition: service_healthy
+    restart: unless-stopped
+
+  calc-add:
+    build:
+      context: .
+      dockerfile: services/calcops/Containerfile
+    env_file:
+      - config/local-secrets.conf
+    environment:
+      CALC_OPERATOR: "+"
+      OTEL_SERVICE_NAME: calculator-add
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+    networks:
+      - core_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      otel-collector:
+        condition: service_started
+    restart: unless-stopped
+
+  calc-sub:
+    build:
+      context: .
+      dockerfile: services/calcops/Containerfile
+    env_file:
+      - config/local-secrets.conf
+    environment:
+      CALC_OPERATOR: "-"
+      OTEL_SERVICE_NAME: calculator-sub
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+    networks:
+      - core_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      otel-collector:
+        condition: service_started
+    restart: unless-stopped
+
+  calc-mul:
+    build:
+      context: .
+      dockerfile: services/calcops/Containerfile
+    env_file:
+      - config/local-secrets.conf
+    environment:
+      CALC_OPERATOR: "*"
+      OTEL_SERVICE_NAME: calculator-mul
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+    networks:
+      - core_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      otel-collector:
+        condition: service_started
+    restart: unless-stopped
+
+  calc-div:
+    build:
+      context: .
+      dockerfile: services/calcops/Containerfile
+    env_file:
+      - config/local-secrets.conf
+    environment:
+      CALC_OPERATOR: "/"
+      OTEL_SERVICE_NAME: calculator-div
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+    networks:
+      - core_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    depends_on:
       otel-collector:
         condition: service_started
     restart: unless-stopped

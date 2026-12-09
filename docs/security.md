@@ -3,11 +3,13 @@
 ## Leitlinien
 
 1. **Minimale Exposition:** Einziger zum Host exponierter Port ist die WebUI auf
-   Loopback (`http://localhost:8080`). `frontend`, `backend`, `db`, `mq`,
-   `otel-collector` und `oteltui` sind nur intern erreichbar.
+   Loopback (`http://localhost:8080`). `frontend`, `backend`, `calc-add`,
+   `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und
+   `oteltui` sind nur intern erreichbar. Die vier calcops-Dienste erhalten
+   keinen Host-Port.
 2. **Netzsegmentierung:** `edge_net` enthält ausschließlich `webui` und
-   `frontend`. `core_net` enthält `frontend`, `backend`, `db`, `mq`,
-   `otel-collector` und `oteltui`.
+   `frontend`. `core_net` enthält `frontend`, `backend`, `calc-add`, `calc-sub`,
+   `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und `oteltui`.
 3. **Secrets:** Keine Secrets und keine rohen IP-Adressen im Repository.
    Versioniert wird nur `config/env-template` mit Platzhaltern. Lokale Werte
    stehen in der git-ignorierten Datei `config/local-secrets.conf`.
@@ -25,6 +27,9 @@ Die Härtung ist dienstspezifisch konfiguriert:
 - `webui`, `frontend` und `backend` verwenden ein schreibgeschütztes Root-
   Dateisystem mit `/tmp` als `tmpfs`, verwerfen alle Linux-Capabilities und
   setzen `no-new-privileges`.
+- `calc-add`, `calc-sub`, `calc-mul` und `calc-div` verwenden dieselbe Härtung
+  wie das Backend: schreibgeschütztes Root-Dateisystem, `/tmp` als `tmpfs`,
+  alle Capabilities verworfen und `no-new-privileges`.
 - `mq` und `oteltui` verwenden ebenfalls ein schreibgeschütztes Root-
   Dateisystem, `/tmp` als `tmpfs` und `no-new-privileges`; `oteltui` verwirft
   zusätzlich alle Capabilities.
@@ -39,8 +44,8 @@ Die Härtung ist dienstspezifisch konfiguriert:
 `webui` nutzt ein unprivilegiertes Nginx-Image (`1.27.5-alpine-otel`) mit
 `server_tokens off`.
 
-Die eigenen `frontend`- und `backend`-Images laufen mit UID `10001`; `webui`
-läuft mit UID `101`. Der `otel-collector` wird in `podman-compose.yml`
+Die eigenen `frontend`-, `backend`- und calcops-Images laufen mit UID `10001`;
+`webui` läuft mit UID `101`. Der `otel-collector` wird in `podman-compose.yml`
 explizit mit `user: "10001:10001"` gestartet.
 
 ## API-Rate-Limit

@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+# Linting: ruff check services/calcops/app.py
+# Testing: pytest tests/unit/test_calcops_api.py
+# Frameworks: ruff, pytest
+"""FastAPI-Anwendung der Berechnungs-Microservices (calcops)."""
+
+import json
+import logging
+import time
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Literal, cast
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.metrics import Counter, Histogram
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.trace import Tracer
+
+from services.calcops.config import CalcopsSettings
+from services.shared.decimal_math import (
+    compute_result,
+    format_decimal_fixed,
+    parse_operand,
+)
+from services.shared.otel import (
+    OtelStdlibLoggingHandler,
+    configure_otel,
+    configure_otel_logs,
+    configure_otel_metrics,
+)
+
+_EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
+_LOGGER_NAME = "calculator.calcops"
+_METER_NAME = "calculator.calcops"
+_CONTAINER_NAMES = {"+": "calc-add", "-": "calc-sub", "*": "calc-mul", "/": "calc-div"}
+_EXPECTED_FIELDS = frozenset({"operand_a", "operand_b"})
+
+_INVALID_OPERAND_DETAIL = (
+    "operand_a und operand_b müssen endliche Dezimalzahlen mit höchstens 10 "
+    "Nachkommastellen im Bereich [-1e12, 1e12] sein."
+)
+_FIELDS_DETAIL = "Der Request-Body darf genau operand_a und operand_b enthalten."
+_DIVISION_BY_ZERO_DETAIL = "Division durch Null ist nicht erlaubt."
+_BAD_JSON_DETAIL = "Der Request-Body ist kein gültiges JSON."
+
+
+def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
+    """Hängt den OTel-Bridge-Handler höchstens einmal an den calcops-Logger.
+
+    Args:
+        logger_provider: Ziel-Provider für die korrelierten LogRecords.
+
+    Returns:
+        Der konfigurierte ``calculator.calcops``-Logger.
+    """
+    logger = logging.getLogger(_LOGGER_NAME)
+    existing = next(
+        (handler for handler in logger.handlers if isinstance(handler, OtelStdlibLoggingHandler)),
+        None,
+    )
+    if existing is None:
+        logger.addHandler(OtelStdlibLoggingHandler(logger_provider))
+    else:
+        existing.set_logger_provider(logger_provider)
+    logger.setLevel(logging.INFO)
+    return logger
+
+
+def create_calcops_app(
+    settings: CalcopsSettings | None = None,
+    tracer_provider: TracerProvider | None = None,
+    meter_provider: MeterProvider | None = None,
+    logger_provider: LoggerProvider | None = None,
+) -> FastAPI:
+    """Erzeugt die konfigurierte calcops-Anwendung.
+
+    Tests können eigene SDK-Provider injizieren, ohne Netzwerkverbindungen zu
+    öffnen. Ohne injizierte Provider werden die Provider aus der Umgebung
+    konfiguriert.
+
+    Args:
+        settings: Optionale Laufzeitkonfiguration; sonst aus der Umgebung.
+        tracer_provider: Optionaler TracerProvider; sonst aus der Umgebung.
+        meter_provider: Optionaler MeterProvider; sonst aus der Umgebung.
+        logger_provider: Optionaler LoggerProvider; sonst aus der Umgebung.
+
+    Returns:
+        Konfigurierte FastAPI-Anwendung mit Compute- und Health-Endpunkt.
+    """
+    resolved_settings = settings or CalcopsSettings.from_env()
+    provider = tracer_provider or configure_otel(
+        service_name=resolved_settings.service_name,
+        otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
+    )
+    owns_meter_provider = meter_provider is None
+    resolved_meter_provider = meter_provider or configure_otel_metrics(
+        service_name=resolved_settings.service_name,
+        otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
+    )
+    owns_logger_provider = logger_provider is None
+    resolved_logger_provider = logger_provider or configure_otel_logs(
+        service_name=resolved_settings.service_name,
+        otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
+    )
+    logger = _ensure_otel_log_handler(resolved_logger_provider)
+    meter = resolved_meter_provider.get_meter(_METER_NAME)
+    computations_counter: Counter = meter.create_counter(
+        "calculator.calcops.computations",
+        unit="1",
+    )
+    duration_histogram: Histogram = meter.create_histogram(
+        "calculator.calcops.compute.duration",
+        unit="ms",
+    )
+    tracer: Tracer = provider.get_tracer(__name__)
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
+        """Fährt selbst erzeugte SDK-Provider beim Herunterfahren sauber herunter."""
+        yield
+        if owns_logger_provider:
+            resolved_logger_provider.shutdown()
+        if owns_meter_provider:
+            resolved_meter_provider.shutdown()
+
+    app = FastAPI(
+        title="Verteilter Taschenrechner Berechnungs-Microservice",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+    app.state.settings = resolved_settings
+    app.state.tracer = tracer
+    app.state.logger = logger
+
+    FastAPIInstrumentor.instrument_app(
+        app,
+        tracer_provider=provider,
+        meter_provider=resolved_meter_provider,
+        excluded_urls="/healthz",
+        exclude_spans=_EXCLUDE_SPANS,
+    )
+
+    def _error_response(status_code: int, code: str, detail: str) -> JSONResponse:
+        """Erzeugt die einheitliche JSON-Fehlerhülle."""
+        return JSONResponse(
+            status_code=status_code,
+            content={"error": {"code": code, "detail": detail}},
+        )
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        """Liefert den leichtgewichtigen Liveness-Status."""
+        return {"status": "ok"}
+
+    @app.post("/compute")
+    async def compute(request: Request) -> JSONResponse:
+        """Validiert die Operanden, berechnet das Ergebnis und liefert es formatiert."""
+        operator = resolved_settings.operator
+        service_name = _CONTAINER_NAMES[operator]
+
+        try:
+            raw_payload = await request.json()
+        except json.JSONDecodeError:
+            computations_counter.add(1, {"operator": operator, "status": "error"})
+            return _error_response(400, "INVALID_INPUT", _BAD_JSON_DETAIL)
+
+        if not isinstance(raw_payload, dict):
+            computations_counter.add(1, {"operator": operator, "status": "error"})
+            return _error_response(422, "INVALID_INPUT", _FIELDS_DETAIL)
+        payload = cast(dict[str, object], raw_payload)
+        if frozenset(payload) != _EXPECTED_FIELDS:
+            computations_counter.add(1, {"operator": operator, "status": "error"})
+            return _error_response(422, "INVALID_INPUT", _FIELDS_DETAIL)
+
+        start = time.perf_counter()
+        with tracer.start_as_current_span(
+            "calculator.compute",
+            attributes={
+                "calculation.operator": operator,
+                "calculation.service": service_name,
+            },
+        ):
+            try:
+                operand_a = parse_operand(payload["operand_a"])
+                operand_b = parse_operand(payload["operand_b"])
+            except ValueError:
+                duration_histogram.record((time.perf_counter() - start) * 1000)
+                computations_counter.add(1, {"operator": operator, "status": "error"})
+                return _error_response(422, "INVALID_INPUT", _INVALID_OPERAND_DETAIL)
+
+            if operator == "/" and operand_b == 0:
+                duration_histogram.record((time.perf_counter() - start) * 1000)
+                computations_counter.add(1, {"operator": operator, "status": "error"})
+                return _error_response(422, "DIVISION_BY_ZERO", _DIVISION_BY_ZERO_DETAIL)
+
+            result = compute_result(operand_a, operator, operand_b)
+
+        duration_histogram.record((time.perf_counter() - start) * 1000)
+        computations_counter.add(1, {"operator": operator, "status": "ok"})
+        return JSONResponse({"result": format_decimal_fixed(result)})
+
+    return app

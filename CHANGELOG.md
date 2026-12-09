@@ -9,11 +9,27 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Vier neue gehärtete Container für die Berechnungs-Microservices
+  (`calc-add`, `calc-sub`, `calc-mul`, `calc-div`) mit gemeinsamem Image und
+  HTTP/JSON-Vertrag. Details stehen in
+  [ADR-006](docs/adr/ADR-006-berechnungs-microservices.md) und der
+  [calcops-Spezifikation](docs/superpowers/specs/2026-12-09-calcops-design.md).
+- OpenTelemetry für die Berechnungsdienste ergänzt: `calculator.compute`,
+  `calculator.calcops.computations` und
+  `calculator.calcops.compute.duration`.
 - Die fehlenden Backlog-Aufgaben TASK-18 (Pasta-Loopback) und TASK-19
   (Observability-Dokumentation) wurden nachgetragen.
 
 ### Changed
 
+- Das Backend berechnet nicht mehr selbst, sondern leitet Berechnungen per
+  HTTP/JSON an den zuständigen Dienst weiter. Der Client wiederholt Transportfehler,
+  Zeitüberschreitungen und `5xx` mit höchstens drei Versuchen und einem
+  Zeitbudget von höchstens `4,5 s`; `4xx` wird nicht wiederholt. Die Reihenfolge
+  Berechnung → Datenbank → MQ bleibt bestehen. Der Backend-Span
+  `calculator.dispatch` ergänzt die bestehenden, unveränderten
+  Backend-Metriknamen. Details: [ADR-006](docs/adr/ADR-006-berechnungs-microservices.md)
+  und [Spezifikation](docs/superpowers/specs/2026-12-09-calcops-design.md).
 - TASK-Verweise in README und CHANGELOG verwenden nun die Backlog-IDs; die
   Zuordnung zwischen Branch- und Backlog-IDs ist in
   `docs/task-management.md` dokumentiert.

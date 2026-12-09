@@ -7,6 +7,10 @@
 | `webui` | Nginx mit statischen Assets, einziger Host-Port | `8080` | `edge_net` |
 | `frontend` | FastAPI REST-API, SOAP-Client, OTel-Gateway | `8000`, `4317` | `edge_net`, `core_net` |
 | `backend` | FastAPI SOAP-1.1-Server und Async-Worker | `8001` | `core_net` |
+| `calc-add` | Addition per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
+| `calc-sub` | Subtraktion per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
+| `calc-mul` | Multiplikation per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
+| `calc-div` | Division per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
 | `db` | PostgreSQL 16.6 mit `pg_otel` und `calculations`-Tabelle | `5432` | `core_net` |
 | `mq` | Redis 7 mit Streams | `6379` | `core_net` |
 | `otel-collector` | OTLP-Receiver, Prozessoren, Exporter | `4317`, `4318`, `13133`, `8888` | `core_net` |
@@ -22,18 +26,25 @@
    gleichzeitige Ausführung auf 16 Tasks. `WORKER_MAX_CONCURRENCY` kann diesen
    Wert konfigurieren. Die Zahl angenommener, noch laufender Tasks ist durch
    `WORKER_MAX_PENDING` begrenzt und beträgt standardmäßig 128.
-4. Der Worker berechnet mit `Decimal`, persistiert zuerst in PostgreSQL
+4. Der Worker leitet die Berechnung je nach Operator per HTTP/JSON an den
+   passenden Dienst (`calc-add`, `calc-sub`, `calc-mul` oder `calc-div`) weiter.
+   Der Dienst berechnet mit dem gemeinsamen `Decimal`-Kern und liefert einen
+   formatierten Ergebnis-String zurück.
+5. Bei erfolgreicher Antwort persistiert der Worker zuerst in PostgreSQL
    (`INSERT ... RETURNING created_at`) und stellt das Ergebnis **danach** in
    Redis Streams bereit (`XADD calc:result:<calculation_id>` mit `EXPIRE 60`).
    `XADD` und `EXPIRE` werden gemeinsam in einer Redis-Pipeline ausgeführt.
-5. Das `frontend` wartet mit `XREAD COUNT 1 BLOCK 5000 STREAMS ... 0-0` auf das
+6. Das `frontend` wartet mit `XREAD COUNT 1 BLOCK 5000 STREAMS ... 0-0` auf das
    Ergebnis und gibt es an die WebUI zurück.
-6. Für den unteren UI-Bereich liest das `frontend` die letzten zehn Einträge
+7. Für den unteren UI-Bereich liest das `frontend` die letzten zehn Einträge
    direkt aus PostgreSQL (`ORDER BY created_at DESC, id DESC LIMIT 10`).
 
-Schlägt der Datenbank-Write nach dem `202` fehl, schreibt der Worker ein
-`status="error"`-Event in den Stream; das `frontend` antwortet dann mit
-`502 Bad Gateway`.
+Schlägt die Berechnung oder der Dispatch fehl, wird kein Datensatz angelegt und
+kein Erfolgsereignis veröffentlicht; der Worker schreibt ein
+`status="error"`-Event in den Stream. Ein Fehler beim Datenbank-Write nach dem
+`202` führt ebenfalls zum Fehler-Event. Das `frontend` antwortet jeweils mit
+`502 Bad Gateway`. Die Reihenfolge für erfolgreiche Ergebnisse bleibt
+Berechnung, Datenbank-Insert und danach MQ-Publish.
 
 Ist die Warteschlange des Workers voll, nimmt das `backend` den SOAP-Auftrag
 nicht an und antwortet mit HTTP `503` sowie einem SOAP-`soapenv:Server`-Fault.
@@ -90,14 +101,17 @@ drei Signalpfade an das interne Frontend-Gateway weiter, das die OTLP-Payloads
 zum Collector leitet. FastAPI schließt die ASGI-Span-Arten `receive` und `send`
 aus und der Ingest selbst wird nicht instrumentiert.
 
-Frontend- und Backend-Python-Logs übernehmen Trace- und Span-ID des aktiven
-Kontexts. Die HTTP-Anfrage-Spans des Browsers enthalten Methode, Pfad und
-Antwortstatus. Backend- und Frontend-Metriken umfassen
-`calculator.backend.calculations`,
-`calculator.backend.compute.duration`,
-`calculator.frontend.requests` und
-`calculator.frontend.mq_wait.duration`; der Browser erfasst
-`webui.interaction.duration_ms`.
+Frontend-, Backend- und calcops-Python-Logs übernehmen Trace- und Span-ID des
+aktiven Kontexts. Das Backend erzeugt für die Weiterleitung den Span
+`calculator.dispatch`; der Zielservice erzeugt `calculator.compute`. Die
+HTTP-Anfrage-Spans des Browsers enthalten Methode, Pfad und Antwortstatus.
+Backend-Metriken umfassen `calculator.backend.calculations` und
+`calculator.backend.compute.duration`; Frontend-Metriken umfassen
+`calculator.frontend.requests` und `calculator.frontend.mq_wait.duration`.
+Der Browser erfasst `webui.interaction.duration_ms`. Die calcops-Services
+exportieren `calculator.calcops.computations` und
+`calculator.calcops.compute.duration`. Die Backend-Metriknamen bleiben
+unverändert.
 
 Die Datenbank basiert auf `postgres:16.6-bookworm`. Das mehrstufige Image baut
 `cbandy/pg_otel` aus einem festgelegten Commit. PostgreSQL lädt die Extension
@@ -110,8 +124,9 @@ aktiver Trace-Kontext vorliegt. Weitere Signal- und Pipeline-Details stehen in
 
 ## Gemeinsamer Kern
 
-`services/shared/` enthält Modelle, Decimal-Arithmetik, SOAP-Protokoll und
-OTel-Helfer. `frontend` und `backend` teilen diese Logik, damit Validierung,
+`services/shared/` enthält Modelle, Decimal-Arithmetik, die
+Operandenvalidierung `parse_operand`, SOAP-Protokoll und OTel-Helfer. `frontend`,
+`backend` und die calcops-Services teilen diese Logik, damit Validierung,
 Formatierung und Serialisierung identisch sind.
 
 ## Entscheidungen
@@ -125,3 +140,5 @@ Formatierung und Serialisierung identisch sind.
   für `otel-mcp`.
 - [`ADR-005`](adr/ADR-005-pg-otel-and-full-otlp-signals.md) — PostgreSQL-OTel-
   Integration und OTLP-Traces, -Metriken und -Logs.
+- [`ADR-006`](adr/ADR-006-berechnungs-microservices.md) —
+  Berechnungs-Microservices für die Grundrechenarten.
