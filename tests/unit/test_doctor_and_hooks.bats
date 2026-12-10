@@ -139,3 +139,128 @@ setup() {
     [ "$status" -eq 0 ]
   fi
 }
+
+# Hermetisches Wegwerf-Repository mit gestagter, gueltiger pyproject.toml.
+_make_toml_repo() {
+  local repo="$1"
+  rm -rf "${repo}"
+  git init -q "${repo}"
+  printf '[project]\nname = "hermetic"\nversion = "0.1.0"\n' > "${repo}/pyproject.toml"
+  git -C "${repo}" add pyproject.toml
+}
+
+@test "Hook bricht ab, wenn taplo nicht auffindbar ist" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/010-quality-checks"
+  base="${TMPDIR}/hook-taplo-missing"
+  repo="${base}/repo"
+  home="${base}/home"
+  rm -rf "${base}"
+  mkdir -p "${home}"
+  _make_toml_repo "${repo}"
+
+  run env -i HOME="${home}" PATH=/usr/bin:/bin bash -c 'cd "$1" && "$2"' _ "${repo}" "${hook}"
+  rm -rf "${base}"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *taplo* ]]
+}
+
+@test "Hook loest taplo ueber HOME/.local/bin auf" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/010-quality-checks"
+  base="${TMPDIR}/hook-taplo-local-bin"
+  repo="${base}/repo"
+  home="${base}/home"
+  marker="${base}/taplo-called"
+  rm -rf "${base}"
+  mkdir -p "${home}/.local/bin"
+  _make_toml_repo "${repo}"
+  cat > "${home}/.local/bin/taplo" <<EOF
+#!/bin/sh
+printf 'called\n' > "${marker}"
+exit 0
+EOF
+  chmod +x "${home}/.local/bin/taplo"
+
+  run env -i HOME="${home}" PATH=/usr/bin:/bin bash -c 'cd "$1" && "$2"' _ "${repo}" "${hook}"
+  if [ -f "${marker}" ]; then
+    taplo_called=1
+  else
+    taplo_called=0
+  fi
+  rm -rf "${base}"
+
+  [ "$status" -eq 0 ]
+  [ "${taplo_called}" -eq 1 ]
+}
+
+@test "Hook bricht ab, wenn das gefundene taplo fehlschlaegt" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/010-quality-checks"
+  base="${TMPDIR}/hook-taplo-failing"
+  repo="${base}/repo"
+  home="${base}/home"
+  rm -rf "${base}"
+  mkdir -p "${home}/.local/bin"
+  _make_toml_repo "${repo}"
+  cat > "${home}/.local/bin/taplo" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+  chmod +x "${home}/.local/bin/taplo"
+
+  run env -i HOME="${home}" PATH=/usr/bin:/bin bash -c 'cd "$1" && "$2"' _ "${repo}" "${hook}"
+  rm -rf "${base}"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *taplo* ]]
+}
+
+@test "Hook loest taplo ueber HOME/.cargo/bin auf" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/010-quality-checks"
+  base="${TMPDIR}/hook-taplo-cargo-bin"
+  repo="${base}/repo"
+  home="${base}/home"
+  marker="${base}/taplo-called"
+  rm -rf "${base}"
+  mkdir -p "${home}/.cargo/bin"
+  _make_toml_repo "${repo}"
+  cat > "${home}/.cargo/bin/taplo" <<EOF
+#!/bin/sh
+printf 'called\n' > "${marker}"
+exit 0
+EOF
+  chmod +x "${home}/.cargo/bin/taplo"
+
+  run env -i HOME="${home}" PATH=/usr/bin:/bin bash -c 'cd "$1" && "$2"' _ "${repo}" "${hook}"
+  if [ -f "${marker}" ]; then
+    taplo_called=1
+  else
+    taplo_called=0
+  fi
+  rm -rf "${base}"
+
+  [ "$status" -eq 0 ]
+  [ "${taplo_called}" -eq 1 ]
+}
+
+@test "doctor.sh findet taplo unter HOME/.local/bin" {
+  doctor="$(pwd)/scripts/doctor.sh"
+  base="${TMPDIR}/doctor-taplo-local-bin"
+  repo="${base}/repo"
+  home="${base}/home"
+  rm -rf "${base}"
+  mkdir -p "${home}/.local/bin"
+  _make_toml_repo "${repo}"
+  cat > "${home}/.local/bin/taplo" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+  chmod +x "${home}/.local/bin/taplo"
+
+  run env -i HOME="${home}" PATH=/usr/bin:/bin bash -c 'cd "$1" && "$2"' _ "${repo}" "${doctor}"
+  rm -rf "${base}"
+
+  # doctor.sh darf in dieser Umgebung an anderer Stelle fehlschlagen; hier
+  # zaehlt nur die Werkzeugmeldung zu taplo.
+  [[ "$output" == *taplo* ]]
+  [[ "$output" != *"taplo nicht gefunden"* ]]
+}

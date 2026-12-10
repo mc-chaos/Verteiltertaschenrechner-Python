@@ -34,6 +34,30 @@ bad() {
   failures=$((failures + 1))
 }
 
+# Loest ein Werkzeug auf: erst PATH, dann ~/.local/bin, dann ~/.cargo/bin.
+# Gibt den gefundenen Pfad aus; liefert 1, wenn nichts gefunden wurde.
+resolve_tool() {
+  local tool="$1"
+  local home_dir="${HOME:-}"
+  local candidate
+
+  if candidate="$(command -v "${tool}" 2>/dev/null)"; then
+    printf '%s\n' "${candidate}"
+    return 0
+  fi
+
+  if [ -n "${home_dir}" ]; then
+    for candidate in "${home_dir}/.local/bin/${tool}" "${home_dir}/.cargo/bin/${tool}"; do
+      if [ -x "${candidate}" ]; then
+        printf '%s\n' "${candidate}"
+        return 0
+      fi
+    done
+  fi
+
+  return 1
+}
+
 section "Git & Projektwurzel"
 if command -v git >/dev/null 2>&1 && git -C "${GIT_ROOT}" rev-parse --git-dir >/dev/null 2>&1; then
   ok "Git-Projektwurzel: ${GIT_ROOT}"
@@ -104,10 +128,17 @@ fi
 
 section "Werkzeuge (optional)"
 for tool in shellcheck ruff pyright taplo yamllint bats podman podman-compose; do
-  if command -v "${tool}" >/dev/null 2>&1; then
-    ok "${tool}"
+  if tool_path="$(resolve_tool "${tool}")"; then
+    ok "${tool} (${tool_path})"
   else
-    warn "${tool} nicht gefunden (nur fuer erweiterte Checks noetig)."
+    case "${tool}" in
+      shellcheck|taplo|yamllint)
+        warn "${tool} nicht gefunden (gesucht in PATH, ~/.local/bin, ~/.cargo/bin; wird vom pre-commit-Hook verlangt)."
+        ;;
+      *)
+        warn "${tool} nicht gefunden (nur fuer erweiterte Checks noetig)."
+        ;;
+    esac
   fi
 done
 
