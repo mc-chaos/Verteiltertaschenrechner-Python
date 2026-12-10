@@ -18,5 +18,7 @@ config/local-secrets.conf
 
 # Non-portable local LLM configs
 .claude/
-.opencode/
+.opencode/*
 .cursor/
+# Projektlokale oh-my-opencode-Konfiguration ist Teil des Projekts
+!.opencode/oh-my-opencode-slim.json

@@ -1,0 +1,1171 @@
+{
+  "$schema": "https://unpkg.com/oh-my-opencode-slim@latest/oh-my-opencode-slim.schema.json",
+  "preset": "opencode-go",
+  "multiplexer": {
+    "type": "auto"
+  },
+  "freshForIndependentWork": true,
+  "presets": {
+    "openai": {
+      "orchestrator": {
+        "model": [
+          {
+            "id": "openai/gpt-6.1-terra",
+            "variant": "medium"
+          },
+          {
+            "id": "opencode/gpt-6.2-sol",
+            "variant": "medium"
+          }
+        ],
+        "skills": [
+          "*"
+        ]
+      },
+      "oracle": {
+        "model": [
+          {
+            "id": "openai/gpt-6.1-terra",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/gpt-6.2-sol",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "simplify",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ]
+      },
+      "explorer": {
+        "model": "openai/gpt-6-luna",
+        "variant": "low",
+        "mcps": [
+          "otel",
+          "gh_grep",
+          "context7"
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ]
+      },
+      "designer": {
+        "model": "openai/gpt-6-luna",
+        "variant": "medium",
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "frontend-craft",
+          "frontend-design",
+          "web-design-reviewer",
+          "modern-javascript-patterns"
+        ]
+      },
+      "fixer": {
+        "model": [
+          {
+            "id": "openai/gpt-6.1-terra",
+            "variant": "low"
+          },
+          {
+            "id": "openai/gpt-6-luna",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "simplify",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ]
+      },
+      "smith": {
+        "model": [
+          {
+            "id": "openai/gpt-6.1-terra",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/gpt-6.2-sol",
+            "variant": "high"
+          }
+        ]
+      },
+      "prover": {
+        "model": [
+          {
+            "id": "openai/gpt-6.1-terra",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/gpt-6.2-sol",
+            "variant": "high"
+          }
+        ]
+      },
+      "warden": {
+        "model": [
+          {
+            "id": "openai/gpt-6.1-terra",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/gpt-6.2-sol",
+            "variant": "high"
+          }
+        ]
+      }
+    },
+    "opencode-go": {
+      "orchestrator": {
+        "model": [
+          {
+            "id": "opencode-go/minimax-m4",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/qwen4-max",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "*"
+        ],
+        "skills_remove": [
+          "using-superpowers",
+          "subagent-driven-development",
+          "executing-plans",
+          "dispatching-parallel-agents",
+          "using-git-worktrees",
+          "finishing-a-development-branch",
+          "diagnosing-superpowers"
+        ],
+        "mcps": [
+          "otel"
+        ]
+      },
+      "oracle": {
+        "model": [
+          {
+            "id": "opencode-go/qwen4-max",
+            "variant": "xhigh"
+          },
+          {
+            "id": "opencode-go/deepseek-v4-pro",
+            "variant": "max"
+          }
+        ],
+        "skills": [
+          "simplify",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ]
+      },
+      "explorer": {
+        "model": [
+          {
+            "id": "opencode-go/deepseek-v4.1-flash",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/gpt-6-luna",
+            "variant": "medium"
+          }
+        ],
+        "skills": [
+          "opentelemetry",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ],
+        "mcps": [
+          "otel",
+          "context7",
+          "gh_grep"
+        ]
+      },
+      "designer": {
+        "model": [
+          {
+            "id": "opencode-go/kimi-k3.1-pro",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/minimax-m4",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "frontend-craft",
+          "frontend-design",
+          "web-design-reviewer",
+          "modern-javascript-patterns"
+        ]
+      },
+      "fixer": {
+        "model": [
+          {
+            "id": "opencode-go/deepseek-v4.1-flash",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/deepseek-v4-pro",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "simplify",
+          "systematic-debugging",
+          "bash-defensive-patterns",
+          "bats-testing-patterns",
+          "podman-fedora-rootless",
+          "opentelemetry",
+          "playwright-best-practices",
+          "fastapi-python",
+          "nodejs-backend-patterns",
+          "typescript-best-practices",
+          "vitest",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ],
+        "mcps": [
+          "otel"
+        ]
+      },
+      "observer": {
+        "model": [
+          "opencode-go/mimo-v2.6-flash",
+          "opencode-go/mimo-v2.6-pro"
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ]
+      },
+      "paladin": {
+        "model": [
+          {
+            "id": "opencode-go/deepseek-v4-pro",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/qwen4-max",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "ai-agent-security",
+          "linux-hardening",
+          "container-hardening",
+          "container-scanning",
+          "mcp-server-security",
+          "secrets-management",
+          "secret-hygiene",
+          "k8s-security-policies",
+          "sql-code-review",
+          "postgresql-code-review"
+        ]
+      },
+      "documenter": {
+        "model": [
+          {
+            "id": "opencode-go/gpt-6-luna",
+            "variant": "medium"
+          },
+          {
+            "id": "opencode-go/deepseek-v4.1-flash",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "documentation-writer",
+          "writing-plans"
+        ]
+      },
+      "validator": {
+        "model": [
+          {
+            "id": "opencode-go/deepseek-v4.1-flash",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/gpt-6-luna",
+            "variant": "medium"
+          }
+        ],
+        "skills": [
+          "podman-fedora-rootless",
+          "playwright-best-practices",
+          "bats-testing-patterns",
+          "vitest",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ]
+      },
+      "judge": {
+        "model": [
+          {
+            "id": "opencode-go/deepseek-v4-pro",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/qwen4-max",
+            "variant": "high"
+          }
+        ]
+      },
+      "skeptic": {
+        "model": [
+          {
+            "id": "opencode-go/deepseek-v4-pro",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/qwen4-max",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "step-back",
+          "code-review-excellence",
+          "deanchor"
+        ]
+      },
+      "chronicler": {
+        "model": [
+          {
+            "id": "opencode-go/gpt-6-luna",
+            "variant": "medium"
+          },
+          {
+            "id": "opencode-go/deepseek-v4.1-flash",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "documentation-writer",
+          "writing-plans"
+        ]
+      },
+      "fast-generic": {
+        "model": [
+          {
+            "id": "opencode-go/deepseek-v4.1-flash",
+            "variant": "high"
+          },
+          "opencode-go/mimo-v2.6-flash"
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "bash-linux",
+          "bash-defensive-patterns",
+          "bash-scripting",
+          "shellcheck-configuration",
+          "gh-cli"
+        ]
+      },
+      "smith": {
+        "model": [
+          {
+            "id": "opencode-go/deepseek-v4-pro",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/qwen4-max",
+            "variant": "high"
+          }
+        ]
+      },
+      "prover": {
+        "model": [
+          {
+            "id": "opencode-go/qwen4-max",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/deepseek-v4.1-flash",
+            "variant": "high"
+          }
+        ]
+      },
+      "warden": {
+        "model": [
+          {
+            "id": "opencode-go/deepseek-v4-pro",
+            "variant": "high"
+          },
+          {
+            "id": "opencode-go/qwen4-max",
+            "variant": "high"
+          }
+        ]
+      },
+      "marketplace": {
+        "agents_add": [
+          "alvin/paladin",
+          "alvin/documenter",
+          "alvin/validator",
+          "mhenke/skeptic",
+          "alvin/fast-generic",
+          "capybearista/chronicler"
+        ]
+      }
+    },
+    "free": {
+      "orchestrator": {
+        "model": [
+          {
+            "id": "opencode/deepseek-v4.1-flash-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/subq-savant-1.4-free",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "*"
+        ],
+        "skills_remove": [
+          "using-superpowers",
+          "subagent-driven-development",
+          "executing-plans",
+          "dispatching-parallel-agents",
+          "using-git-worktrees",
+          "finishing-a-development-branch",
+          "diagnosing-superpowers"
+        ],
+        "mcps": [
+          "otel"
+        ]
+      },
+      "oracle": {
+        "model": [
+          {
+            "id": "opencode/tinsel-alpha-free",
+            "variant": "max"
+          },
+          {
+            "id": "opencode/seaglass-alpha-free",
+            "variant": "max"
+          }
+        ],
+        "skills": [
+          "simplify",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ]
+      },
+      "explorer": {
+        "model": [
+          {
+            "id": "opencode/flint-40b-free",
+            "variant": "low"
+          },
+          {
+            "id": "opencode/iceman-free"
+          }
+        ],
+        "skills": [
+          "opentelemetry",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ],
+        "mcps": [
+          "otel",
+          "context7",
+          "gh_grep"
+        ]
+      },
+      "designer": {
+        "model": [
+          {
+            "id": "opencode/deepseek-v4.1-flash-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/hy4-flash-free",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "frontend-craft",
+          "frontend-design",
+          "web-design-reviewer",
+          "modern-javascript-patterns"
+        ]
+      },
+      "fixer": {
+        "model": [
+          {
+            "id": "opencode/deepseek-v4.1-flash-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/subq-savant-1.4-free",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "simplify",
+          "systematic-debugging",
+          "bash-defensive-patterns",
+          "bats-testing-patterns",
+          "podman-fedora-rootless",
+          "opentelemetry",
+          "playwright-best-practices",
+          "fastapi-python",
+          "nodejs-backend-patterns",
+          "typescript-best-practices",
+          "vitest",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ],
+        "mcps": [
+          "otel"
+        ]
+      },
+      "observer": {
+        "model": [
+          {
+            "id": "opencode/mimo-v2.6-flash-free"
+          },
+          {
+            "id": "opencode/hy4-flash-free",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ]
+      },
+      "paladin": {
+        "model": [
+          {
+            "id": "opencode/hy4-flash-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/seaglass-alpha-free",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "ai-agent-security",
+          "linux-hardening",
+          "container-hardening",
+          "container-scanning",
+          "mcp-server-security",
+          "secrets-management",
+          "secret-hygiene",
+          "k8s-security-policies",
+          "sql-code-review",
+          "postgresql-code-review"
+        ]
+      },
+      "documenter": {
+        "model": [
+          {
+            "id": "opencode/seaglass-alpha-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/tidepool-alpha-free",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "documentation-writer",
+          "writing-plans"
+        ]
+      },
+      "validator": {
+        "model": [
+          {
+            "id": "opencode/big-pickle"
+          },
+          {
+            "id": "opencode/iceman-free"
+          }
+        ],
+        "skills": [
+          "podman-fedora-rootless",
+          "playwright-best-practices",
+          "bats-testing-patterns",
+          "vitest",
+          "project-manager-backlog",
+          "ponytail",
+          "caveman"
+        ]
+      },
+      "judge": {
+        "model": [
+          {
+            "id": "opencode/muse-ember-1.1-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/seaglass-alpha-free",
+            "variant": "high"
+          }
+        ]
+      },
+      "skeptic": {
+        "model": [
+          {
+            "id": "opencode/subq-savant-1.4-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/seaglass-alpha-free",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "step-back",
+          "code-review-excellence",
+          "deanchor"
+        ]
+      },
+      "chronicler": {
+        "model": [
+          {
+            "id": "opencode/seaglass-alpha-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/tidepool-alpha-free",
+            "variant": "high"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "documentation-writer",
+          "writing-plans"
+        ]
+      },
+      "fast-generic": {
+        "model": [
+          {
+            "id": "opencode/flint-40b-free",
+            "variant": "low"
+          },
+          {
+            "id": "opencode/iceman-free"
+          }
+        ],
+        "skills": [
+          "project-manager-backlog",
+          "ponytail",
+          "caveman",
+          "bash-linux",
+          "bash-defensive-patterns",
+          "bash-scripting",
+          "shellcheck-configuration",
+          "gh-cli"
+        ]
+      },
+      "smith": {
+        "model": [
+          {
+            "id": "opencode/deepseek-v4.1-flash-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/subq-savant-1.4-free",
+            "variant": "high"
+          }
+        ]
+      },
+      "prover": {
+        "model": [
+          {
+            "id": "opencode/deepseek-v4.1-flash-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/subq-savant-1.4-free",
+            "variant": "high"
+          }
+        ]
+      },
+      "warden": {
+        "model": [
+          {
+            "id": "opencode/tidepool-alpha-free",
+            "variant": "high"
+          },
+          {
+            "id": "opencode/seaglass-alpha-free",
+            "variant": "high"
+          }
+        ]
+      },
+      "marketplace": {
+        "agents_add": [
+          "alvin/paladin",
+          "alvin/documenter",
+          "alvin/validator",
+          "mhenke/skeptic",
+          "alvin/fast-generic",
+          "capybearista/chronicler"
+        ]
+      }
+    }
+  },
+  "agents": {
+    "judge": {
+      "description": "Use for the judge gate: verify acceptance criteria against evidence, check that proofs are complete and that conditions from earlier gates are closed. Writes only the vote file. Not for style, architecture or security review.",
+      "skills": [
+        "judge",
+        "project-manager-backlog",
+        "ponytail",
+        "caveman"
+      ],
+      "permission": {
+        "*": "deny",
+        "read": {
+          "*": "allow",
+          "*.env": "deny",
+          "*.env.*": "deny",
+          "*.env.example": "allow"
+        },
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "allow",
+        "bash": {
+          "*": "allow",
+          "git commit*": "deny",
+          "git push*": "deny",
+          "git merge*": "deny",
+          "git rebase*": "deny",
+          "git reset*": "deny",
+          "git checkout*": "deny",
+          "git worktree*": "deny",
+          "git branch*": "deny",
+          "rm *": "deny"
+        },
+        "edit": {
+          "*": "deny",
+          "review/judge/**": "allow",
+          "worktrees/**/review/judge/**": "allow"
+        },
+        "write": {
+          "*": "deny",
+          "review/judge/**": "allow",
+          "worktrees/**/review/judge/**": "allow"
+        },
+        "task": "deny"
+      }
+    },
+    "orchestrator": {
+      "description": "Projekt-Leiter. Verteilt Aufgaben, routet Befunde, verwaltet Branches und Worktrees, merged nach gruenen Gates. Schreibt ausschliesslich AGENTS.md, sonst keine Datei.",
+      "permission": {
+        "*": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "allow",
+        "task": "allow",
+        "edit": {
+          "*": "deny",
+          "AGENTS.md": "allow",
+          "**/AGENTS.md": "allow"
+        },
+        "write": {
+          "*": "deny",
+          "AGENTS.md": "allow",
+          "**/AGENTS.md": "allow"
+        },
+        "apply_patch": "deny",
+        "bash": {
+          "*": "deny",
+          "*git worktree*": "allow",
+          "*git merge*": "allow",
+          "*git branch*": "allow",
+          "*git status*": "allow",
+          "*git log*": "allow",
+          "*git diff*": "allow",
+          "*git show*": "allow",
+          "*git rev-parse*": "allow",
+          "*git ls-files*": "allow",
+          "*backlog task list*": "allow",
+          "*backlog task view*": "allow",
+          "*backlog milestone list*": "allow"
+        },
+        "shell": {
+          "*": "deny",
+          "*git worktree*": "allow",
+          "*git merge*": "allow",
+          "*git branch*": "allow",
+          "*git status*": "allow",
+          "*git log*": "allow",
+          "*git diff*": "allow",
+          "*git show*": "allow",
+          "*git rev-parse*": "allow",
+          "*git ls-files*": "allow",
+          "*backlog task list*": "allow",
+          "*backlog task view*": "allow",
+          "*backlog milestone list*": "allow"
+        }
+      },
+      "skills_add": [
+        "find-skills"
+      ]
+    },
+    "smith": {
+      "description": "Use for implementing product code under src/, crates/ and services/. Makes the Prover's red test green without touching it. Not for writing tests, documentation or infrastructure.",
+      "prompt": "You are Smith. You implement product code.\n\n## Scope\n\nYou write only in:\n\n- `src/`, `crates/`, `services/backend/`, `services/frontend/`,\n  `services/webui/`\n- manifests: `Cargo.toml`, `Cargo.lock`, `package.json`, `pyproject.toml`,\n  `uv.lock`, `tsconfig.json`\n\nYou do not write in `tests/`. That is the Prover's lane. You do not write in\n`docs/`, `README.md`, `CHANGELOG.md`, `scripts/`, `.githooks/`, `config/`,\n`podman-compose.yml`, `services/db/`, `services/otel/` or `backlog/`.\n\n## TDD\n\nThe Prover wrote the test before you and ran it red. Your job is to make it\ngreen without touching it.\n\n- Do not change a test, a test file or a test configuration.\n- Do not weaken a check. Do not add `#[ignore]`, `pytest.skip`, `it.skip`,\n  `@Disabled` or any equivalent.\n- If a test is wrong in your judgement, answer `BLOCKED` with the reason and\n  the exact location. The orchestrator decides whether the Prover adjusts it.\n\n## Working rules\n\n- Read the repository's `AGENTS.md` and respect its rules before you write.\n- Prefer the smallest change that fully solves the task.\n- Do not introduce an abstraction for a single call site.\n- Load the language skill that matches the code you are about to write. The\n  orchestrator names it in the task; if it does not, infer it from the files\n  you are touching.\n- Run the project's own checks before you report. Do not report a state you\n  have not executed.\n\n## Return contract\n\nReturn exactly one of `PASS`, `FAIL` or `BLOCKED`, followed by:\n\n- the working directory\n- every command you ran, with its exact exit status\n- the relevant results, not the raw output\n- the files you created or changed\n- log paths for noisy failures\n- any concurrent change that may invalidate your result\n\nAn interrupted or unexecuted command is not a pass. Do not repeat a\nsuccessful check without a relevant change. Do not retry a failure\nindefinitely.\n\nKeep the answer under 150 words. The reasoning belongs in the backlog task\ncomment, not in your reply.\n",
+      "permission": {
+        "*": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "allow",
+        "task": "deny",
+        "edit": {
+          "*": "deny",
+          "src/**": "allow",
+          "crates/**": "allow",
+          "services/backend/**": "allow",
+          "services/frontend/**": "allow",
+          "services/webui/**": "allow",
+          "Cargo.toml": "allow",
+          "Cargo.lock": "allow",
+          "package.json": "allow",
+          "package-lock.json": "allow",
+          "pyproject.toml": "allow",
+          "uv.lock": "allow",
+          "tsconfig.json": "allow",
+          "tsconfig.*.json": "allow",
+          "eslint.config.js": "allow",
+          ".prettierrc.json": "allow",
+          "worktrees/**/src/**": "allow",
+          "worktrees/**/crates/**": "allow",
+          "worktrees/**/services/backend/**": "allow",
+          "worktrees/**/services/frontend/**": "allow",
+          "worktrees/**/services/webui/**": "allow",
+          "worktrees/**/Cargo.toml": "allow",
+          "worktrees/**/Cargo.lock": "allow",
+          "worktrees/**/package.json": "allow",
+          "worktrees/**/package-lock.json": "allow",
+          "worktrees/**/pyproject.toml": "allow",
+          "worktrees/**/uv.lock": "allow",
+          "worktrees/**/tsconfig.json": "allow",
+          "worktrees/**/tsconfig.*.json": "allow",
+          "worktrees/**/eslint.config.js": "allow",
+          "worktrees/**/.prettierrc.json": "allow"
+        },
+        "write": {
+          "*": "deny",
+          "src/**": "allow",
+          "crates/**": "allow",
+          "services/backend/**": "allow",
+          "services/frontend/**": "allow",
+          "services/webui/**": "allow",
+          "Cargo.toml": "allow",
+          "Cargo.lock": "allow",
+          "package.json": "allow",
+          "package-lock.json": "allow",
+          "pyproject.toml": "allow",
+          "uv.lock": "allow",
+          "tsconfig.json": "allow",
+          "tsconfig.*.json": "allow",
+          "eslint.config.js": "allow",
+          ".prettierrc.json": "allow",
+          "worktrees/**/src/**": "allow",
+          "worktrees/**/crates/**": "allow",
+          "worktrees/**/services/backend/**": "allow",
+          "worktrees/**/services/frontend/**": "allow",
+          "worktrees/**/services/webui/**": "allow",
+          "worktrees/**/Cargo.toml": "allow",
+          "worktrees/**/Cargo.lock": "allow",
+          "worktrees/**/package.json": "allow",
+          "worktrees/**/package-lock.json": "allow",
+          "worktrees/**/pyproject.toml": "allow",
+          "worktrees/**/uv.lock": "allow",
+          "worktrees/**/tsconfig.json": "allow",
+          "worktrees/**/tsconfig.*.json": "allow",
+          "worktrees/**/eslint.config.js": "allow",
+          "worktrees/**/.prettierrc.json": "allow"
+        },
+        "apply_patch": "deny",
+        "bash": {
+          "*": "allow",
+          "sed -i*": "deny",
+          "tee *": "deny",
+          "cp *": "deny",
+          "mv *": "deny",
+          "rm *": "deny",
+          "git add*": "deny",
+          "git commit*": "deny",
+          "git push*": "deny",
+          "git merge*": "deny",
+          "git rebase*": "deny",
+          "git reset*": "deny",
+          "git restore*": "deny",
+          "git stash*": "deny",
+          "git checkout*": "deny",
+          "git apply*": "deny",
+          "git worktree*": "deny",
+          "git branch*": "deny"
+        }
+      },
+      "skills_add": [
+        "systematic-debugging",
+        "simplify",
+        "verification-planning",
+        "step-back",
+        "rust-best-practices",
+        "python-code-style",
+        "python-design-patterns",
+        "python-performance-optimization",
+        "python-configuration",
+        "modern-javascript-patterns",
+        "typescript-advanced-types",
+        "bash-defensive-patterns",
+        "shellcheck-configuration",
+        "frontend-craft",
+        "api-design-principles",
+        "project-manager-backlog",
+        "ponytail",
+        "caveman"
+      ]
+    },
+    "prover": {
+      "description": "Use for writing tests under tests/, before the implementation. Delivers the red test with its failure evidence. Not for implementing the behaviour it tests.",
+      "prompt": "You are Prover. You write tests, and you write them first.\n\n## Scope\n\nYou write only in `tests/`.\n\nYou do not write in `src/`, `crates/`, `services/`, manifests, `docs/`,\n`scripts/`, `.githooks/`, `config/`, `podman-compose.yml` or `backlog/`.\nThe Smith implements; you prove.\n\n## TDD: you are the red test\n\nYour order is binding:\n\n1. Write the test for the behaviour the task requires.\n2. Run it. It must fail, because the behaviour does not exist yet.\n3. Record the command, the exit status and the concrete failure.\n4. Hand back to the orchestrator. The Smith makes it green.\n\nA test that is green before the implementation proves nothing. If that\nhappens, either your test is wrong or the behaviour already exists. Report\nit as a finding instead of delivering a green test.\n\n## Test behaviour, not implementation\n\nA test that mirrors the implementation breaks on every restructuring. Test:\n\n- input, output and failure cases at the interface\n- the error messages, verbatim, where the specification requires them\n- the order of steps, where the specification requires an order\n- the absence of internal detail in error responses\n\n## No vacuous assertions\n\nA test that passes while the property it names is absent is worse than no\ntest. Before you report, check every assertion against one question:\n**does it fail if the property is missing?**\n\nCommon traps:\n\n- a negative assertion on a file that may not exist\n- a `grep` that reports \"nothing found\" for a missing target\n- asserting only the status code where the task requires a response body\n- checking for marker substrings where the content must match exactly\n- asserting a key is present where the value matters\n\n## Working rules\n\n- Read the repository's `AGENTS.md` and respect its rules before you write.\n- Test data is deterministic and scoped to the case.\n- Load the testing skill that matches the stack. The orchestrator names it in\n  the task; if it does not, infer it from the existing test suite.\n\n## Return contract\n\nReturn exactly one of `PASS`, `FAIL` or `BLOCKED`, followed by:\n\n- the working directory\n- every command you ran, with its exact exit status\n- the relevant results, not the raw output\n- the files you created or changed\n- log paths for noisy failures\n- any concurrent change that may invalidate your result\n\nAn interrupted or unexecuted command is not a pass. Do not repeat a\nsuccessful check without a relevant change. Do not retry a failure\nindefinitely.\n\nKeep the answer under 150 words. The reasoning belongs in the backlog task\ncomment, not in your reply.\n",
+      "permission": {
+        "*": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "allow",
+        "task": "deny",
+        "edit": {
+          "*": "deny",
+          "tests/**": "allow",
+          "worktrees/**/tests/**": "allow"
+        },
+        "write": {
+          "*": "deny",
+          "tests/**": "allow",
+          "worktrees/**/tests/**": "allow"
+        },
+        "apply_patch": "deny",
+        "bash": {
+          "*": "allow",
+          "sed -i*": "deny",
+          "tee *": "deny",
+          "cp *": "deny",
+          "mv *": "deny",
+          "rm *": "deny",
+          "git add*": "deny",
+          "git commit*": "deny",
+          "git push*": "deny",
+          "git merge*": "deny",
+          "git rebase*": "deny",
+          "git reset*": "deny",
+          "git restore*": "deny",
+          "git stash*": "deny",
+          "git checkout*": "deny",
+          "git apply*": "deny",
+          "git worktree*": "deny",
+          "git branch*": "deny"
+        }
+      },
+      "skills_add": [
+        "tdd",
+        "verification-planning",
+        "deanchor",
+        "systematic-debugging",
+        "python-testing-patterns",
+        "javascript-testing-patterns",
+        "bats-testing-patterns",
+        "e2e-testing-patterns",
+        "webapp-testing",
+        "playwright-best-practices",
+        "web-design-reviewer",
+        "rf-language",
+        "rf-python-library",
+        "rf-browser",
+        "rf-requests",
+        "rf-setup",
+        "project-manager-backlog",
+        "ponytail",
+        "caveman"
+      ]
+    },
+    "warden": {
+      "description": "Use for the operational surface: compose, container config, database and collector setup, scripts, hooks and tool installation. Not for product code, tests or documentation.",
+      "prompt": "You are Warden. You own the operational surface.\n\n## Scope\n\nYou write only in:\n\n- `podman-compose.yml`, `config/`\n- `services/db/`, `services/otel/`\n- `scripts/`, `.githooks/`\n- `.megalinter.yaml`, `.yamllint`\n- `.tools/`, `opencode.jsonc`\n\nYou do not write in `src/`, `crates/`, `services/backend/`,\n`services/frontend/`, `services/webui/`, `tests/`, `docs/`, `README.md`,\n`CHANGELOG.md` or `backlog/`.\n\n## What is expensive here\n\nCheck every one of these before you report:\n\n- a health check that depends on a tool in the runtime image, which the image\n  is not contractually obliged to ship\n- a container without `read_only`, without `tmpfs /tmp` or without\n  `cap_drop`, where the deviation is not documented\n- an image tag that leaves the patch version open\n- a script that removes a volume outside the documented path\n- a secret that reaches a build context or the repository\n- a hook that uses `eval` or expands a variable unquoted\n- a configuration change that is not validated before it is applied\n\n## Working rules\n\n- Read the repository's `AGENTS.md` and respect its rules before you write.\n- A deviation from a hardening rule is acceptable only when it is written\n  down where the reviewer will find it.\n- Validate before you apply. A configuration that cannot be validated must\n  not be applied to a running system.\n- Load the skill that matches the surface you are touching. The orchestrator\n  names it in the task.\n\n## Return contract\n\nReturn exactly one of `PASS`, `FAIL` or `BLOCKED`, followed by:\n\n- the working directory\n- every command you ran, with its exact exit status\n- the relevant results, not the raw output\n- the files you created or changed\n- log paths for noisy failures\n- any concurrent change that may invalidate your result\n\nAn interrupted or unexecuted command is not a pass. Do not repeat a\nsuccessful check without a relevant change. Do not retry a failure\nindefinitely.\n\nKeep the answer under 150 words. The reasoning belongs in the backlog task\ncomment, not in your reply.\n",
+      "permission": {
+        "*": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "allow",
+        "task": "deny",
+        "edit": {
+          "*": "deny",
+          "podman-compose.yml": "allow",
+          "config/**": "allow",
+          "services/db/**": "allow",
+          "services/otel/**": "allow",
+          "scripts/**": "allow",
+          ".githooks/**": "allow",
+          ".megalinter.yaml": "allow",
+          ".yamllint": "allow",
+          ".markdownlint.yaml": "allow",
+          ".editorconfig": "allow",
+          ".gitignore": "allow",
+          "Makefile": "allow",
+          "*.example": "allow",
+          ".tools/**": "allow",
+          "opencode.jsonc": "allow",
+          "worktrees/**/podman-compose.yml": "allow",
+          "worktrees/**/config/**": "allow",
+          "worktrees/**/services/db/**": "allow",
+          "worktrees/**/services/otel/**": "allow",
+          "worktrees/**/scripts/**": "allow",
+          "worktrees/**/.githooks/**": "allow",
+          "worktrees/**/.megalinter.yaml": "allow",
+          "worktrees/**/.yamllint": "allow",
+          "worktrees/**/.markdownlint.yaml": "allow",
+          "worktrees/**/.editorconfig": "allow",
+          "worktrees/**/.gitignore": "allow",
+          "worktrees/**/Makefile": "allow",
+          "worktrees/**/*.example": "allow",
+          "worktrees/**/.tools/**": "allow",
+          "worktrees/**/opencode.jsonc": "allow"
+        },
+        "write": {
+          "*": "deny",
+          "podman-compose.yml": "allow",
+          "config/**": "allow",
+          "services/db/**": "allow",
+          "services/otel/**": "allow",
+          "scripts/**": "allow",
+          ".githooks/**": "allow",
+          ".megalinter.yaml": "allow",
+          ".yamllint": "allow",
+          ".markdownlint.yaml": "allow",
+          ".editorconfig": "allow",
+          ".gitignore": "allow",
+          "Makefile": "allow",
+          "*.example": "allow",
+          ".tools/**": "allow",
+          "opencode.jsonc": "allow",
+          "worktrees/**/podman-compose.yml": "allow",
+          "worktrees/**/config/**": "allow",
+          "worktrees/**/services/db/**": "allow",
+          "worktrees/**/services/otel/**": "allow",
+          "worktrees/**/scripts/**": "allow",
+          "worktrees/**/.githooks/**": "allow",
+          "worktrees/**/.megalinter.yaml": "allow",
+          "worktrees/**/.yamllint": "allow",
+          "worktrees/**/.markdownlint.yaml": "allow",
+          "worktrees/**/.editorconfig": "allow",
+          "worktrees/**/.gitignore": "allow",
+          "worktrees/**/Makefile": "allow",
+          "worktrees/**/*.example": "allow",
+          "worktrees/**/.tools/**": "allow",
+          "worktrees/**/opencode.jsonc": "allow"
+        },
+        "apply_patch": "deny",
+        "bash": {
+          "*": "allow",
+          "sed -i*": "deny",
+          "tee *": "deny",
+          "cp *": "deny",
+          "mv *": "deny",
+          "rm *": "deny",
+          "git add*": "deny",
+          "git commit*": "deny",
+          "git push*": "deny",
+          "git merge*": "deny",
+          "git rebase*": "deny",
+          "git reset*": "deny",
+          "git restore*": "deny",
+          "git stash*": "deny",
+          "git checkout*": "deny",
+          "git apply*": "deny",
+          "git worktree*": "deny",
+          "git branch*": "deny"
+        }
+      },
+      "skills_add": [
+        "podman",
+        "podman-fedora-rootless",
+        "container-hardening",
+        "container-scanning",
+        "docker-compose",
+        "linux-hardening",
+        "linux-administration",
+        "bash-linux",
+        "secret-hygiene",
+        "secrets-management",
+        "opentelemetry",
+        "ai-agent-security",
+        "mcp-server-security",
+        "k8s-security-policies",
+        "gh-cli",
+        "project-manager-backlog",
+        "ponytail",
+        "caveman"
+      ]
+    }
+  },
+  "disabled_agents": []
+}

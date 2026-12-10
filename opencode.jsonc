@@ -1,0 +1,40 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // Language Server aktivieren. OpenCode startet damit die eingebauten
+  // Language Server für die im Projekt erkannten Sprachen und zeigt
+  // Diagnosen in der Oberfläche. Ob Agenten LSP-Daten nutzen können, hängt
+  // vom Berechtigungsschlüssel `lsp` und der Agenten-Konfiguration ab.
+  "lsp": true,
+
+  // Der Orchestrator dieses Projekts bleibt eingeschränkt: Er liest, verteilt
+  // Arbeit und pflegt ausschliesslich AGENTS.md. Ohne diesen Block fällt das
+  // Projekt auf die Grundregel des Plugins zurück, die jede nicht abgedeckte
+  // Aktion erlaubt.
+  "agent": {
+    "orchestrator": {
+      "permission": {
+        "*": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "allow",
+        "task": "allow",
+        "edit": {
+          "*": "deny",
+          "AGENTS.md": "allow",
+          "**/AGENTS.md": "allow"
+        },
+        "write": {
+          "*": "deny",
+          "AGENTS.md": "allow",
+          "**/AGENTS.md": "allow"
+        },
+        "apply_patch": "deny",
+        "bash": "deny",
+        "shell": "deny"
+      }
+    }
+  }
+}
