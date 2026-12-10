@@ -1,10 +1,10 @@
 ---
 id: TASK-21
 title: 'Qualitaetsschranken: Werkzeugauflösung im Hook und yamllint-Kommentar'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-10 06:45'
-updated_date: '2026-12-10 06:45'
+updated_date: '2026-12-10 07:00'
 labels:
   - tooling
   - hooks
