@@ -23,8 +23,31 @@ esac
 MAIN_ROOT="$(cd "${COMMON_DIR}/.." && pwd -P)"
 
 fail=0
-warn() { printf 'WARNUNG: %s\n' "$*" >&2; }
 error() { printf 'FEHLER: %s\n' "$*" >&2; fail=1; }
+
+# Loest ein Werkzeug auf: erst PATH, dann ~/.local/bin, dann ~/.cargo/bin.
+# Gibt den gefundenen Pfad aus; liefert 1, wenn nichts gefunden wurde.
+resolve_tool() {
+  local tool="$1"
+  local home_dir="${HOME:-}"
+  local candidate
+
+  if candidate="$(command -v "${tool}" 2>/dev/null)"; then
+    printf '%s\n' "${candidate}"
+    return 0
+  fi
+
+  if [ -n "${home_dir}" ]; then
+    for candidate in "${home_dir}/.local/bin/${tool}" "${home_dir}/.cargo/bin/${tool}"; do
+      if [ -x "${candidate}" ]; then
+        printf '%s\n' "${candidate}"
+        return 0
+      fi
+    done
+  fi
+
+  return 1
+}
 
 mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACMR)
 if [ "${#staged[@]}" -eq 0 ]; then
@@ -42,12 +65,12 @@ done < <(
   } | sort -u
 )
 if [ "${#shell_files[@]}" -gt 0 ]; then
-  if command -v shellcheck >/dev/null 2>&1; then
-    if ! shellcheck "${shell_files[@]}"; then
+  if shellcheck_bin="$(resolve_tool shellcheck)"; then
+    if ! "${shellcheck_bin}" "${shell_files[@]}"; then
       error "shellcheck hat Probleme gemeldet."
     fi
   else
-    warn "shellcheck ist nicht installiert; ueberspringe Shell-Linting."
+    error "shellcheck ist nicht installiert (gesucht in PATH, ~/.local/bin, ~/.cargo/bin)."
   fi
 fi
 
@@ -57,12 +80,12 @@ for file in pyproject.toml uv.toml; do
   [ -f "${file}" ] && toml_files+=("${file}")
 done
 if [ "${#toml_files[@]}" -gt 0 ]; then
-  if command -v taplo >/dev/null 2>&1; then
-    if ! taplo check "${toml_files[@]}"; then
+  if taplo_bin="$(resolve_tool taplo)"; then
+    if ! "${taplo_bin}" check "${toml_files[@]}"; then
       error "taplo check ist fehlgeschlagen."
     fi
   else
-    warn "taplo ist nicht installiert; ueberspringe TOML-Validierung."
+    error "taplo ist nicht installiert (gesucht in PATH, ~/.local/bin, ~/.cargo/bin)."
   fi
 fi
 
@@ -75,12 +98,12 @@ while IFS= read -r file; do
   esac
 done < <(git ls-files -- '*.yml' '*.yaml')
 if [ "${#yaml_files[@]}" -gt 0 ]; then
-  if command -v yamllint >/dev/null 2>&1; then
-    if ! yamllint "${yaml_files[@]}"; then
+  if yamllint_bin="$(resolve_tool yamllint)"; then
+    if ! "${yamllint_bin}" "${yaml_files[@]}"; then
       error "yamllint hat Probleme gemeldet."
     fi
   else
-    warn "yamllint ist nicht installiert; ueberspringe YAML-Linting."
+    error "yamllint ist nicht installiert (gesucht in PATH, ~/.local/bin, ~/.cargo/bin)."
   fi
 fi
 
@@ -147,14 +170,14 @@ while IFS= read -r file; do
   [ -n "${file}" ] && json_files+=("${file}")
 done < <(git ls-files -- '*.json')
 if [ "${#json_files[@]}" -gt 0 ]; then
-  if command -v python3 >/dev/null 2>&1; then
+  if python3_bin="$(resolve_tool python3)"; then
     for file in "${json_files[@]}"; do
-      if ! python3 -m json.tool "${file}" >/dev/null; then
+      if ! "${python3_bin}" -m json.tool "${file}" >/dev/null; then
         error "JSON-Syntaxfehler in ${file}."
       fi
     done
   else
-    warn "python3 ist nicht installiert; ueberspringe JSON-Validierung."
+    error "python3 ist nicht installiert (gesucht in PATH, ~/.local/bin, ~/.cargo/bin)."
   fi
 fi
 
