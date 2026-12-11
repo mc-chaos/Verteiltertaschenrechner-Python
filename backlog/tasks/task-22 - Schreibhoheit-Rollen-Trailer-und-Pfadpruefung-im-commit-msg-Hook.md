@@ -1,10 +1,10 @@
 ---
 id: TASK-22
 title: 'Schreibhoheit: Rollen-Trailer und Pfadpruefung im commit-msg-Hook'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-11 06:34'
-updated_date: '2026-12-11 06:34'
+updated_date: '2026-12-11 06:35'
 labels: []
 dependencies: []
 ordinal: 32000
