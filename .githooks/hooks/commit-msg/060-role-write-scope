@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Linting: shellcheck .githooks/hooks/commit-msg/060-role-write-scope
+# Testing: bats tests/unit/test_doctor_and_hooks.bats
+# Frameworks: shellcheck, bats
+#
+# Setzt die Schreibhoheit der Rollen technisch durch. Jeder Commit traegt den
+# Trailer `Role: <rolle>`. Als commit-msg-Hook bekommt dieses Skript den Pfad
+# zur aktuellen Commit-Nachricht als erstes Argument ($1) und liest den
+# Trailer daraus. Ist die Umgebungsvariable ROLE gesetzt, gilt sie als
+# Rueckfall.
+#
+# Ohne `Role:`-Trailer wird der Commit abgelehnt, sobald das Projekt
+# `backlog/` besitzt. Davor gilt die Pre-Projekt-Ausnahme mit Hinweis.
+#
+# Die Pfade entsprechen der Tabelle in docs/workflow.md Abschnitt 7
+# (Schreibhoheit). Verzeichnisse enden auf `/` und werden als Praefix
+# geprueft, Dateien muessen exakt passen.
+#
+# Umgehung: nur auf ausdrueckliche Anweisung des Menschen mit
+# `--no-verify`, und auch dann nur dokumentiert.
+
+set -euo pipefail
+
+if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
+  echo "[role-write-scope] FEHLER: Bash 4 oder neuer wird benoetigt." >&2
+  exit 1
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+# Die Rolle steht in der Commit-Nachricht, deren Pfad der commit-msg-Hook als
+# $1 uebergeben bekommt; ROLE dient nur als Rueckfall.
+msg_file="${1:-}"
+role=""
+msg_readable=0
+if [ -n "$msg_file" ] && [ -f "$msg_file" ] && [ -r "$msg_file" ]; then
+  role="$(sed -n 's/^[[:space:]]*Role:[[:space:]]*//p' "$msg_file" | tail -n 1)"
+  msg_readable=1
+fi
+
+# Merge-Commits sind ausgenommen: Die Aenderungen wurden bereits in den
+# Feature-Branches geprueft; der `Role:`-Trailer ist hier nicht Pflicht.
+is_merge=0
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+  is_merge=1
+elif [ "$msg_readable" -eq 1 ]; then
+  first_line="$(head -n 1 -- "$msg_file")"
+  case "$first_line" in
+  "Merge "*) is_merge=1 ;;
+  esac
+fi
+
+if [ "$is_merge" -eq 1 ]; then
+  echo "[role-write-scope] Merge-Commit erkannt: Rollen- und Pfadpruefung uebersprungen."
+  exit 0
+fi
+
+if [ -z "$role" ] && [ -n "${ROLE:-}" ]; then
+  role="$ROLE"
+fi
+
+role="$(printf '%s' "$role" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+
+mapfile -d '' -t staged < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+# Ohne Rolle: Ablehnung, sobald das Projekt backlog/ besitzt. Kein stiller
+# Fallback.
+if [ -z "$role" ]; then
+  if [ -d backlog ]; then
+    if [ "$msg_readable" -eq 0 ]; then
+      echo "[role-write-scope] FEHLER: Die Commit-Nachricht konnte nicht gelesen werden." >&2
+      echo "[role-write-scope]   Der commit-msg-Hook erwartet den Pfad zur Nachricht als \$1." >&2
+    else
+      echo "[role-write-scope] FEHLER: Der Commit traegt keinen 'Role:'-Trailer." >&2
+      echo "[role-write-scope]   Ab Projektstart ist der Trailer Pflicht." >&2
+      echo "[role-write-scope]   Rollen und ihre Pfade: docs/workflow.md Abschnitt 7." >&2
+    fi
+    exit 1
+  fi
+  echo "[role-write-scope] Hinweis: kein 'Role:'-Trailer, Pre-Projekt-Ausnahme greift."
+  exit 0
+fi
+
+# Pfadlisten je Rolle. Verzeichnisse enden auf `/`, Dateien muessen exakt
+# passen. Quelle: docs/workflow.md Abschnitt 7 (Schreibhoheit).
+role_paths=()
+case "$role" in
+orchestrator)
+  role_paths=(AGENTS.md)
+  ;;
+governance)
+  role_paths=(docs/ README.md CHANGELOG.md .agents/)
+  ;;
+smith)
+  role_paths=(services/ pyproject.toml uv.lock)
+  ;;
+prover)
+  role_paths=(tests/)
+  ;;
+warden)
+  role_paths=(podman-compose.yml config/ scripts/ .githooks/ .tools/ opencode.jsonc .megalinter.yaml .yamllint .markdownlint.yaml .editorconfig .gitignore .opencode/ Makefile)
+  ;;
+backlog)
+  role_paths=(backlog/)
+  ;;
+*)
+  echo "[role-write-scope] FEHLER: Unbekannte Rolle '$role'." >&2
+  echo "[role-write-scope]   Erlaubt: orchestrator, governance, smith, prover, warden, backlog." >&2
+  exit 1
+  ;;
+esac
+
+# Keine gestagten Dateien: nichts zu pruefen.
+if [ "${#staged[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+violations=()
+for file in "${staged[@]}"; do
+  allowed=0
+  for prefix in "${role_paths[@]}"; do
+    case "$prefix" in
+    */)
+      case "$file" in
+      "$prefix"*) allowed=1 ;;
+      esac
+      ;;
+    *)
+      if [ "$file" = "$prefix" ]; then
+        allowed=1
+      fi
+      ;;
+    esac
+  done
+  if [ "$allowed" -eq 0 ]; then
+    violations+=("$file")
+  fi
+done
+
+if [ "${#violations[@]}" -gt 0 ]; then
+  echo "[role-write-scope] FEHLER: Rolle '$role' darf diese Pfade nicht schreiben:" >&2
+  printf '  %s\n' "${violations[@]}" >&2
+  echo "[role-write-scope]   Schreibhoheit von '$role': ${role_paths[*]}" >&2
+  echo "[role-write-scope]   Tabelle: docs/workflow.md Abschnitt 7 (Schreibhoheit)." >&2
+  exit 1
+fi
+
+echo "[role-write-scope] Rolle '$role': ${#staged[@]} Datei(en) innerhalb der Schreibhoheit."
+exit 0

@@ -78,3 +78,21 @@ bash .githooks/autohook.sh install
 ```
 
 Details und Prüfungen: [`quality.md`](quality.md).
+
+## 7. Schreibhoheit
+
+Die folgende Tabelle ist für dieses Projekt verbindlich.
+
+| Rolle | Schreibrecht | Agent |
+| --- | --- | --- |
+| `orchestrator` | `AGENTS.md` | `orchestrator` |
+| `governance` | `docs/`, `README.md`, `CHANGELOG.md`, `.agents/` | `chronicler`, `documenter` |
+| `smith` | `services/`, `pyproject.toml`, `uv.lock` | `smith` |
+| `prover` | `tests/` | `prover` |
+| `warden` | `podman-compose.yml`, `config/`, `scripts/`, `.githooks/`, `.tools/`, `opencode.jsonc`, `.megalinter.yaml`, `.yamllint`, `.markdownlint.yaml`, `.editorconfig`, `.gitignore`, `.opencode/`, `Makefile` | `warden` |
+| `backlog` | `backlog/` | `fast-generic` |
+
+- Jeder Commit trägt einen `Role:`-Trailer; der Hook
+  `.githooks/hooks/commit-msg/060-role-write-scope` prüft ihn.
+- `.opencode/` gehört `warden`, weil die projektlokale oh-my-opencode-Konfiguration
+  dort versioniert wird.
