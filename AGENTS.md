@@ -34,6 +34,14 @@ unter [`docs/index.md`](docs/index.md).
   `config/local-secrets.conf`. XML wird ausschließlich mit `defusedxml` geparst.
 - **Sprache:** Dokumentation und Fehlermeldungen auf Deutsch, Code-Bezeichner und
   Commit-Typen auf Englisch (Conventional Commits).
+- **Bus-Kommunikation:** Der Agent-Bus ist die gemeinsame Ablage für Nachrichten
+  zwischen den Orchestrator-Sitzungen (Workroot und Projekte) und für den
+  Austausch von Dokumenten. Er ist asynchron: Eine Nachricht wartet, bis die
+  Ziel-Sitzung sie liest. Er verbindet Projekte und Workroot, ohne dass eine
+  Sitzung in einer anderen gestartet werden muss oder ein Mensch weiterreicht.
+  Eine Nachricht mit dem Betreff „Ping“ wird immer mit dem Betreff „Pong“
+  beantwortet, samt kurzer Bestätigung, dass der Bus erreichbar ist. Ein „Pong“
+  wird nicht beantwortet: Der Round-Trip endet mit dem Pong.
 - **Qualitätsschranken:** `shellcheck`, `taplo`, `yamllint`, `ruff`, `pyright`,
   `pytest`, `bats` müssen vor dem Merge grün sein.
 
