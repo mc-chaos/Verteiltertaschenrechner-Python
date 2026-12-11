@@ -9,6 +9,9 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Der neue `commit-msg`-Hook `060-role-write-scope` erzwingt für jeden
+  Nicht-Merge-Commit einen `Role:`-Trailer und prüft gestagte Pfade gegen die
+  Schreibhoheit der Rolle aus [docs/workflow.md](docs/workflow.md) Abschnitt 7.
 - Vier neue gehärtete Container für die Berechnungs-Microservices
   (`calc-add`, `calc-sub`, `calc-mul`, `calc-div`) mit gemeinsamem Image und
   HTTP/JSON-Vertrag. Details stehen in
