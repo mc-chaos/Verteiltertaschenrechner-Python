@@ -469,7 +469,7 @@
       "oracle": {
         "model": [
           {
-            "id": "opencode/tinsel-alpha-free",
+            "id": "opencode/subq-savant-1.4-free",
             "variant": "max"
           },
           {
@@ -487,8 +487,7 @@
       "explorer": {
         "model": [
           {
-            "id": "opencode/flint-40b-free",
-            "variant": "low"
+            "id": "opencode/flint-v1.1-free"
           },
           {
             "id": "opencode/iceman-free"
@@ -693,8 +692,7 @@
       "fast-generic": {
         "model": [
           {
-            "id": "opencode/flint-40b-free",
-            "variant": "low"
+            "id": "opencode/flint-v1.1-free"
           },
           {
             "id": "opencode/iceman-free"
