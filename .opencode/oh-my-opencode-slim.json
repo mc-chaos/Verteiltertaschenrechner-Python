@@ -825,7 +825,7 @@
       }
     },
     "orchestrator": {
-      "description": "Projekt-Leiter. Verteilt Aufgaben, routet Befunde, verwaltet Branches und Worktrees, merged nach gruenen Gates. Schreibt ausschliesslich AGENTS.md, sonst keine Datei.",
+      "description": "Projekt-Leiter. Verteilt Aufgaben, routet Befunde, verwaltet Branches und Worktrees, merged nach gruenen Gates. Schreibt ausschliesslich AGENTS.md und den Agent-Bus (.bus/), sonst keine Datei.",
       "permission": {
         "*": "deny",
         "read": "allow",
@@ -837,14 +837,20 @@
         "edit": {
           "*": "deny",
           "AGENTS.md": "allow",
-          "**/AGENTS.md": "allow"
+          "**/AGENTS.md": "allow",
+          ".bus/**": "allow"
         },
         "write": {
           "*": "deny",
           "AGENTS.md": "allow",
-          "**/AGENTS.md": "allow"
+          "**/AGENTS.md": "allow",
+          ".bus/**": "allow"
         },
-        "apply_patch": "deny",
+        "apply_patch": {
+          "*": "deny",
+          "AGENTS.md": "allow",
+          ".bus/**": "allow"
+        },
         "bash": {
           "*": "deny",
           "*git worktree*": "allow",
