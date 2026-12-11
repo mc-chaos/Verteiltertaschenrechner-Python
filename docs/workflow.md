@@ -45,6 +45,24 @@ git switch main
 git merge --no-ff feature/TASK-02-shared-core -m "chore(merge): integrate TASK-02 shared core"
 ```
 
+## Aufräumen nach dem Merge
+
+Nach dem Merge wird der Worktree entfernt und der Branch gelöscht. Zwischen
+beiden Schritten steht `git worktree prune`: Ein entferntes
+Worktree-Verzeichnis bleibt sonst als prunable Eintrag in der
+Git-Administration, und `git branch -d` verweigert dann das Löschen des
+Branches.
+
+```bash
+git worktree remove worktrees/task-02-shared-core
+# prunable Einträge entfernen, bevor der Branch gelöscht wird
+git worktree prune
+git branch -d feature/TASK-02-shared-core
+```
+
+Ein Worktree mit nicht versionierten Änderungen wird nicht mit `--force`
+entfernt; erst sichern, dann entfernen.
+
 ## Commits
 
 Es gelten Conventional Commits:
