@@ -7,10 +7,12 @@
   // vom Berechtigungsschlüssel `lsp` und der Agenten-Konfiguration ab.
   "lsp": true,
 
-  // Der Orchestrator dieses Projekts bleibt eingeschränkt: Er liest, verteilt
-  // Arbeit und pflegt ausschliesslich AGENTS.md. Ohne diesen Block fällt das
-  // Projekt auf die Grundregel des Plugins zurück, die jede nicht abgedeckte
-  // Aktion erlaubt.
+  // Der Orchestrator dieses Projekts darf Git-Befehle ausführen. Dateien
+  // schreibt er weiterhin nur über AGENTS.md; eine Git-Ausführung kann den
+  // Schreibschutz dennoch umgehen (checkout, restore, commit). Die
+  // Schreibhoheit der Rollen setzt deshalb der Rollen-Hook durch, nicht diese
+  // Schranke. Ohne diesen Block fällt das Projekt auf die Grundregel des
+  // Plugins zurück, die jede nicht abgedeckte Aktion erlaubt.
   "agent": {
     "orchestrator": {
       "permission": {
@@ -32,8 +34,14 @@
           "**/AGENTS.md": "allow"
         },
         "apply_patch": "deny",
-        "bash": "deny",
-        "shell": "deny"
+        "bash": {
+          "*": "deny",
+          "*git *": "allow"
+        },
+        "shell": {
+          "*": "deny",
+          "*git *": "allow"
+        }
       }
     }
   }
