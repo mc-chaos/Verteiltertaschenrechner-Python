@@ -834,6 +834,7 @@
         "list": "allow",
         "skill": "allow",
         "task": "allow",
+        "bus_*": "allow",
         "edit": {
           "*": "deny",
           "AGENTS.md": "allow",

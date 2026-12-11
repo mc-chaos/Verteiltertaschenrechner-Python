@@ -7,6 +7,17 @@
   // vom Berechtigungsschlüssel `lsp` und der Agenten-Konfiguration ab.
   "lsp": true,
 
+  // Der Agent-Bus als lokaler MCP-Server. Das Skript liegt im Workroot;
+  // der Befehl läuft im Projektverzeichnis, daher ../scripts.
+  "mcp": {
+    "servers": {
+      "bus": {
+        "type": "local",
+        "command": ["python3", "../scripts/bus_mcp.py"]
+      }
+    }
+  },
+
   // Der Orchestrator dieses Projekts darf Git-Befehle ausführen. Dateien
   // schreibt er weiterhin nur über AGENTS.md; eine Git-Ausführung kann den
   // Schreibschutz dennoch umgehen (checkout, restore, commit). Die
@@ -23,17 +34,24 @@
         "list": "allow",
         "skill": "allow",
         "task": "allow",
+        "bus_*": "allow",
         "edit": {
           "*": "deny",
           "AGENTS.md": "allow",
-          "**/AGENTS.md": "allow"
+          "**/AGENTS.md": "allow",
+          ".bus/**": "allow"
         },
         "write": {
           "*": "deny",
           "AGENTS.md": "allow",
-          "**/AGENTS.md": "allow"
+          "**/AGENTS.md": "allow",
+          ".bus/**": "allow"
         },
-        "apply_patch": "deny",
+        "apply_patch": {
+          "*": "deny",
+          "AGENTS.md": "allow",
+          ".bus/**": "allow"
+        },
         "bash": {
           "*": "deny",
           "*git *": "allow"
