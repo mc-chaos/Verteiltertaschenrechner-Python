@@ -76,8 +76,8 @@ Alle Browser-Endpunkte liegen unter `/api/` (durch `webui` an `frontend` proxied
 
 | Methode/Pfad | Auth | Zweck | Erfolg | Fehler |
 |---|---|---|---|---|
-| `POST /api/login` | nein (rate-limitiert) | Anmeldung mit `{"username":"…","password":"…"}` | `200` mit Session-Cookie + CSRF-Cookie + Body `{"user":{"name":"…","role":"admin\|user"}}` | `400` ungültiger Body, `401` falsche Credentials (einheitliche Meldung, kein Hinweis ob Nutzer existiert), `429` Rate-Limit |
-| `POST /api/logout` | Session + CSRF | Session beenden | `204` (Cookies gelöscht/ungültig) | `401` ohne gültige Session |
+| `POST /api/login` | nein (rate-limitiert) | Anmeldung mit `{"username":"…","password":"…"}` | `200` mit Session-Cookie + CSRF-Cookie + Body `{"user":{"name":"…","role":"admin\|user"}}` | `422` ungültiger Body (Schema-Validierung), `401` falsche Credentials (einheitliche Meldung, kein Hinweis ob Nutzer existiert), `429` Rate-Limit |
+| `POST /api/logout` | Session + CSRF | Beendet die aktuelle Session und löscht beide Cookies | `204` (Cookies gelöscht/ungültig) | `401` ohne gültige Session |
 | `GET /api/session` | Session | Aktuelle Identität/Rolle liefern (für UI-Initialisierung) | `200` `{"user":{"name":"…","role":"…"}}` | `401` |
 | `POST /api/calculate` | Session + CSRF | Berechnung wie bisher, Eigentümer aus Session | `200` Ergebnis (bestehender Vertrag, erweitert um `owner_name`/`status` nur intern; öffentlicher Response bleibt kompatibel, `calculation_id`/Operanden/Resultat/`created_at`) | `400`/`422` Validierung, `401`, `429` Rate-Limit, `502`/`504` wie bisher |
 | `GET /api/history` | Session | Letzte Einträge gemäß Rollen-Leseregel (Abschnitt 3/6) | `200` `{"items":[...]}` | `401` |
@@ -176,7 +176,7 @@ CREATE INDEX IF NOT EXISTS idx_calculations_owner_created
 - **Passwörter:** nur als Argon2id-Hash speichern (Parameter nach aktuellem OWASP-Argon2id-Richtwert; konkrete Werte in der Implementierung festgelegt und getestet). Kein Klartext in DB, Logs oder Fehlermeldungen.
 - **Session-Cookie:** `HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` nur bei TLS. Keine Session-ID in URL/Query/Body.
 - **CSRF:** Double-Submit für alle zustandsändernden Browser-Requests (außer Login, das stattdessen strikt rate-limitiert ist). Bei Fehler `403` (gültige Session, aber fehlender/ungültiger CSRF-Token) bzw. `401` bei fehlender Session.
-- **Session-Lebensdauer:** absolute Grenze und Inaktivitäts-Timeout serverseitig; bei Logout, Deaktivierung oder Rollenwechsel alle Sessions des betroffenen Nutzers löschen.
+- **Session-Lebensdauer:** absolute Grenze und Inaktivitäts-Timeout serverseitig; der Logout beendet in Phase 1 nur die aktuelle Session (Standardverhalten eines BFF-Logouts, das das Session-Cookie des Browsers beendet). Bei Deaktivierung oder Rollenwechsel werden dagegen alle Sessions des betroffenen Nutzers gelöscht. Das Beenden aller Sessions des Nutzers auch beim Logout bleibt eine bewusst dokumentierte, spätere Option.
 - **Rollenwechsel:** erzwingt Neuanmeldung (Session-Invalidierung, siehe oben). Bereits ausgestellte dienst-interne Tokens laufen wegen kurzer TTL (≤ 60 s) von selbst aus.
 - **Dienst-Tokens:** kurzlebig, RS256, Claims `iss`, `exp`, `iat`, `sub`, `aud`, `typ=at+jwt` (+ `scope` wo nötig). Empfänger prüfen Signatur über JWKS, `iss`, `exp`, `aud`, `typ` und (bei calcops) `scope`. `id_token`-artige Token werden nicht akzeptiert (es gibt keine).
 - **Eigentümer:** `owner_sub`/`owner_name` werden ausschließlich serverseitig aus der verifizierten Identität abgeleitet; ein vom Client gelieferter Eigentümer wird ignoriert.
