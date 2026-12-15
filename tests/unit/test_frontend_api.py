@@ -78,6 +78,7 @@ from services.shared.soap_protocol import (
 _MAX_OTEL_BYTES = 262_144
 _TEST_TIMEOUT_MS = 1234
 _SESSION_COOKIE = "calc_session"
+_CSRF_TOKEN = "csrf-secret"
 _FRONTEND_ISSUER = "http://frontend:8000"
 _DEFAULT_USER_ID = 7
 _BEARER_VALUE = "test-bearer-token"
@@ -168,12 +169,29 @@ class FakeRecentReader:
         self.records = records or []
         self.ping_ok = ping_ok
         self.fetch_count = 0
+        self.history_calls: list[tuple[str, str]] = []
+        self.by_id_calls: list[tuple[UUID | str, str, str]] = []
         self.ping_count = 0
 
     async def fetch_latest_ten(self) -> list[CalculationRecord]:
         """Liefert die vorbereitete Historie."""
         self.fetch_count += 1
         return self.records
+
+    async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
+        """Zeichnet Rolle und Owner auf und liefert die vorbereitete Historie."""
+        self.history_calls.append((role, owner_sub))
+        return self.records
+
+    async def fetch_by_id(
+        self,
+        calculation_id: UUID | str,
+        role: str,
+        owner_sub: str,
+    ) -> CalculationRecord | None:
+        """Zeichnet den Einzelabruf auf und liefert keinen Datensatz."""
+        self.by_id_calls.append((calculation_id, role, owner_sub))
+        return None
 
     async def ping(self) -> bool:
         """Liefert den konfigurierten DB-Status."""
@@ -339,10 +357,16 @@ def _make_app(
 
 
 def _client(app: FastAPI, *, authenticated: bool = True) -> httpx.AsyncClient:
-    """Erzeugt einen ASGI-Client, der standardmäßig eine Session sendet."""
+    """Erzeugt einen ASGI-Client, der standardmäßig Session und CSRF-Token sendet."""
     transport = httpx.ASGITransport(app=app)
     cookies = {_SESSION_COOKIE: "raw-session"} if authenticated else None
-    return httpx.AsyncClient(transport=transport, base_url="http://testserver", cookies=cookies)
+    headers = {"X-CSRF-Token": _CSRF_TOKEN} if authenticated else None
+    return httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+        cookies=cookies,
+        headers=headers,
+    )
 
 
 async def _oversized_chunks() -> AsyncIterator[bytes]:
@@ -739,7 +763,9 @@ async def test_get_recent_records_returns_at_most_ten_items() -> None:
     assert list(body) == ["items"]
     assert body["items"] == [record.model_dump(mode="json") for record in records]
     assert len(body["items"]) == 10
-    assert recent.fetch_count == 1
+    # Seit dem Rollen-Vertrag liest der Endpunkt über fetch_history; der Owner
+    # kommt aus der Session (Standard-Identität: admin, user_id 7).
+    assert recent.history_calls == [("admin", str(_DEFAULT_USER_ID))]
 
 
 async def test_recent_reader_orders_limits_and_formats_database_rows() -> None:
