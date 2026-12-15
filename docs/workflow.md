@@ -4,7 +4,9 @@
 
 Der Haupt-Checkout bleibt auf `main`. Jede Aufgabe wird in einem isolierten
 Worktree unter `worktrees/<slug>/` auf einem eigenen Feature-Branch bearbeitet.
-Es gibt kein GitHub-Remote; Integration erfolgt lokal.
+Das Projekt wird zusätzlich als öffentliches GitHub-Repository unter
+`https://github.com/mc-chaos/Verteiltertaschenrechner-Python` veröffentlicht;
+die Integration bleibt lokal.
 
 ```bash
 # Worktree anlegen (Beispiel)
@@ -15,6 +17,34 @@ git worktree add worktrees/task-02-shared-core -b feature/TASK-02-shared-core
   jeden Push auf `refs/heads/main` und verweist auf den lokalen Merge.
 - Feature-Branches folgen dem Muster `feature/TASK-<nr>-<slug>`.
 - `worktrees/` ist git-ignoriert und bleibt unter der Git-Wurzel.
+
+## Veröffentlichen (öffentliches GitHub-Remote)
+
+Das öffentliche Remote dient ausschließlich der Veröffentlichung. Die
+Integration bleibt lokal (siehe Merge-Gate).
+
+- Einmalig in der Git-Wurzel das Remote anlegen:
+
+  ```bash
+  git remote add origin https://github.com/mc-chaos/Verteiltertaschenrechner-Python.git
+  ```
+
+- Nach grünem Merge nach `main` und ausdrücklicher Anweisung des Menschen den
+  aktuellen Stand von `main` veröffentlichen:
+
+  ```bash
+  git push --no-verify origin main
+  ```
+
+  Begründung des Bypasses: `.githooks/hooks/pre-push/010-prevent-main-push`
+  schützt `main` vor versehentlichen Pushes. Die Veröffentlichung ist ein
+  bewusster, vom Menschen angeordneter Vorgang, der ausdrücklich dokumentiert
+  ist. Ohne Anweisung des Menschen findet kein Push statt.
+
+- Nur `main` wird veröffentlicht. Tags (`milestone-1`, `milestone-2`,
+  `v0.1.0`) und weitere Branches bleiben lokal.
+- Das Repository ist öffentlich: Nichts Vertrauliches committen;
+  `config/local-secrets.conf` bleibt ignoriert.
 
 ## Python-Umgebung in Worktrees
 

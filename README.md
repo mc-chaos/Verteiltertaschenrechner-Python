@@ -9,6 +9,8 @@ Die Anwendung besteht aus neun Fachkomponenten (`webui`, `frontend`, `backend`,
 Observability-Stack (`otel-collector`, `oteltui`). Einziger zum Host exponierter
 Port ist die WebUI auf `http://localhost:8080`.
 
+Öffentliches Repository: <https://github.com/mc-chaos/Verteiltertaschenrechner-Python>
+
 ## Architektur in einem Satz
 
 Die WebUI reicht JSON per HTTP an das `frontend` weiter; das `frontend` übergibt die
