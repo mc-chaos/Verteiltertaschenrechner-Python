@@ -241,6 +241,64 @@ class MintRateLimiter:
         return None
 
 
+class LoginRateLimiterProtocol(Protocol):
+    """Minimaler Vertrag des Limiters für Login-Versuche."""
+
+    def allow(self, key: str) -> int | None:
+        """Liefert ``None`` bei Erlaubnis, sonst Retry-After-Sekunden."""
+        ...
+
+    def reset(self, key: str) -> None:
+        """Löscht das Budget eines Schlüssels."""
+        ...
+
+
+class LoginRateLimiter:
+    """Begrenzt Login-Versuche pro Schlüssel in einem festen Zeitfenster."""
+
+    def __init__(
+        self,
+        max_attempts: int = 5,
+        window_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Speichert Limit, Fensterlänge und die injizierbare Uhr.
+
+        Args:
+            max_attempts: Erlaubte Versuche pro Schlüssel und Fenster.
+            window_seconds: Länge des festen Fensters in Sekunden.
+            clock: Zeitquelle in Sekunden; Tests injizieren eine Fake-Uhr.
+        """
+        self._max_attempts = max_attempts
+        self._window_seconds = window_seconds
+        self._clock = clock
+        self._windows: dict[str, tuple[float, int]] = {}
+
+    def allow(self, key: str) -> int | None:
+        """Prüft einen Login-Versuch und liefert Retry-After oder ``None``.
+
+        Args:
+            key: Schlüssel des Budgets, hier Client-Adresse und Nutzername.
+
+        Returns:
+            ``None``, wenn der Versuch erlaubt ist und zählt; sonst die
+            verbleibenden Sekunden bis zum Fensterende (mindestens eins).
+        """
+        now = self._clock()
+        window_start, count = self._windows.get(key, (now, 0))
+        if now - window_start >= self._window_seconds:
+            window_start, count = now, 0
+        if count >= self._max_attempts:
+            self._windows[key] = (window_start, count)
+            return max(1, math.ceil(window_start + self._window_seconds - now))
+        self._windows[key] = (window_start, count + 1)
+        return None
+
+    def reset(self, key: str) -> None:
+        """Löscht den Zähler eines Schlüssels nach erfolgreichem Login."""
+        self._windows.pop(key, None)
+
+
 class AccessTokenIssuer(Protocol):
     """Minimaler Vertrag des lokalen RS256-Token-Ausstellers."""
 
@@ -273,6 +331,7 @@ class FrontendServices:
     session_store: SessionStoreProtocol | None = None
     token_issuer: AccessTokenIssuer | None = None
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None
+    login_rate_limiter: LoginRateLimiterProtocol | None = None
 
 
 def _require[T](value: T | None, label: str) -> T:
@@ -421,6 +480,9 @@ async def _start_runtime(
     if services.otlp_rate_limiter is None:
         services.otlp_rate_limiter = MintRateLimiter()
 
+    if services.login_rate_limiter is None:
+        services.login_rate_limiter = LoginRateLimiter()
+
     if not settings.enable_grpc_relay:
         return None
     relay = AsyncTcpRelay()
@@ -443,6 +505,7 @@ def create_frontend_app(
     session_store: SessionStoreProtocol | None = None,
     token_issuer: AccessTokenIssuer | None = None,
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None,
+    login_rate_limiter: LoginRateLimiterProtocol | None = None,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
@@ -460,6 +523,8 @@ def create_frontend_app(
         token_issuer: Optionaler Token-Aussteller (Test-Injektion); sonst wird
             er beim Start der Laufzeit erzeugt.
         otlp_rate_limiter: Optionaler Minting-Limiter (Test-Injektion); sonst
+            wird er beim Start der Laufzeit erzeugt.
+        login_rate_limiter: Optionaler Login-Limiter (Test-Injektion); sonst
             wird er beim Start der Laufzeit erzeugt.
         tracer_provider: Optionaler TracerProvider; sonst wird einer erzeugt.
         meter_provider: Optionaler MeterProvider; sonst wird einer erzeugt.
@@ -513,6 +578,7 @@ def create_frontend_app(
         session_store=session_store,
         token_issuer=token_issuer,
         otlp_rate_limiter=otlp_rate_limiter,
+        login_rate_limiter=login_rate_limiter,
     )
     owns_runtime = all(
         dependency is None
@@ -525,6 +591,7 @@ def create_frontend_app(
             session_store,
             token_issuer,
             otlp_rate_limiter,
+            login_rate_limiter,
         )
     )
 
@@ -886,9 +953,24 @@ def create_frontend_app(
         request: Request,
         response: Response,
     ) -> dict[str, dict[str, str]]:
-        """Prüft die Credentials und setzt Session- sowie CSRF-Cookie."""
+        """Prüft die Credentials und setzt Session- sowie CSRF-Cookie.
+
+        Raises:
+            HTTPException: ``429`` bei erschöpftem Versuchsbudget (vor der
+                Credential-Prüfung), ``401`` bei ungültigen Credentials.
+        """
         repository = _require(services.user_repository, "Nutzer-Repository")
         store = _require(services.session_store, "Session-Store")
+        limiter = _require(services.login_rate_limiter, "Login-Rate-Limiter")
+        client_host = request.client.host if request.client is not None else "unknown"
+        limiter_key = f"{client_host}|{payload.username.strip().casefold()}"
+        retry_after = limiter.allow(limiter_key)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail=_LOGIN_FAILED,
+                headers={"Retry-After": str(max(1, retry_after))},
+            )
         record = await repository.get_by_username(payload.username)
         if (
             record is None
@@ -918,6 +1000,7 @@ def create_frontend_app(
             path="/",
             secure=secure,
         )
+        limiter.reset(limiter_key)
         return {"user": {"name": record.username, "role": record.role}}
 
     @app.get("/api/session")
