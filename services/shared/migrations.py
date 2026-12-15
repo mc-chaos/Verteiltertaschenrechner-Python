@@ -74,3 +74,22 @@ async def apply_migrations(
             await conn.execute(_INSERT_VERSION, version)
         newly_applied.append(version)
     return newly_applied
+
+
+async def ensure_schema(
+    conn: MigrationConnection,
+    directory: Path = MIGRATIONS_DIR,
+) -> list[str]:
+    """Stellt sicher, dass alle vorhandenen SQL-Migrationen angewendet sind.
+
+    Dünne Hülle um :func:`apply_migrations` für Aufrufer, die beim Start nur
+    ein aktuelles Schema brauchen (z. B. den Backend-Lifespan).
+
+    Args:
+        conn: Datenbankverbindung mit ``execute``/``fetch``/``transaction``.
+        directory: Verzeichnis mit ``*.sql``-Migrationsdateien.
+
+    Returns:
+        Liste der neu angewendeten Versionsnamen (Dateistamm ohne ``.sql``).
+    """
+    return await apply_migrations(conn, directory)
