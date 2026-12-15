@@ -219,6 +219,7 @@ class FakeOtelGateway:
         self.forward_error = forward_error
         self.forward_calls: list[tuple[bytes, str]] = []
         self.forward_signals: list[tuple[str, bytes, str]] = []
+        self.bearer_tokens: list[str] = []
         self.status_calls = 0
 
     async def forward_signal(
@@ -226,18 +227,25 @@ class FakeOtelGateway:
         signal: str,
         body: bytes,
         content_type: str,
+        bearer_token: str,
     ) -> int:
-        """Zeichnet Signal, Payload und Content-Type auf und liefert den Status."""
+        """Zeichnet Signal, Payload, Content-Type und Bearer-Token auf."""
         self.forward_signals.append((signal, body, content_type))
+        self.bearer_tokens.append(bearer_token)
         if signal == "traces":
             self.forward_calls.append((body, content_type))
         if self.forward_error is not None:
             raise self.forward_error
         return self.forward_status
 
-    async def forward_traces(self, body: bytes, content_type: str) -> int:
+    async def forward_traces(
+        self,
+        body: bytes,
+        content_type: str,
+        bearer_token: str,
+    ) -> int:
         """Leitet einen Trace-Payload über :meth:`forward_signal` weiter."""
-        return await self.forward_signal("traces", body, content_type)
+        return await self.forward_signal("traces", body, content_type, bearer_token)
 
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert den vorbereiteten Collector-Status."""
@@ -303,6 +311,20 @@ class FakeSessionStore:
         return header_value is not None and hmac.compare_digest(header_value, expected)
 
 
+class FakeRateLimiter:
+    """Ersatz für den Minting-Limiter mit konfigurierbarer Entscheidung."""
+
+    def __init__(self, retry_after: int | None = None) -> None:
+        """Speichert die Limiter-Antwort und initialisiert das Schlüsselprotokoll."""
+        self.retry_after = retry_after
+        self.keys: list[str] = []
+
+    def allow(self, key: str) -> int | None:
+        """Zeichnet den Schlüssel auf und liefert ``None`` oder Retry-After."""
+        self.keys.append(key)
+        return self.retry_after
+
+
 @cache
 def _token_issuer() -> TokenIssuer:
     """Erzeugt einmalig den echten Test-Aussteller des Frontends."""
@@ -336,8 +358,12 @@ def _make_app(
     user_repository: FakeUserRepository | None = None,
     session_store: FakeSessionStore | None = None,
     token_issuer: TokenIssuer | None = None,
+    otlp_rate_limiter: FakeRateLimiter | None = None,
 ) -> FastAPI:
     """Baut eine App mit ausschließlich injizierten Fakes."""
+    extra: dict[str, Any] = {}
+    if otlp_rate_limiter is not None:
+        extra["otlp_rate_limiter"] = otlp_rate_limiter
     return create_frontend_app(
         settings=_settings(),
         soap_client=soap if soap is not None else FakeSoapClient(),
@@ -353,6 +379,7 @@ def _make_app(
             session_store if session_store is not None else FakeSessionStore(_default_identity())
         ),
         token_issuer=token_issuer if token_issuer is not None else _token_issuer(),
+        **extra,
     )
 
 
@@ -844,7 +871,7 @@ async def test_otel_proxy_rejects_oversized_chunked_payload() -> None:
 async def test_otel_proxy_forwards_valid_payload() -> None:
     """Ein gültiger OTLP-Payload wird mit Content-Type weitergereicht."""
     otel = FakeOtelGateway(forward_status=202)
-    app = _make_app(otel=otel)
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
     payload = b'{"resourceSpans":[]}'
 
     async with _client(app) as client:
@@ -877,7 +904,7 @@ async def test_otel_proxy_rejects_unsupported_content_type() -> None:
 async def test_otel_proxy_maps_unreachable_collector_to_502() -> None:
     """Ist der Collector nicht erreichbar, antwortet das Gateway mit 502."""
     otel = FakeOtelGateway(forward_error=OtelGatewayUnavailableError("Collector nicht erreichbar"))
-    app = _make_app(otel=otel)
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
 
     async with _client(app) as client:
         response = await client.post(
@@ -902,7 +929,7 @@ async def test_otel_proxy_rejects_non_post_methods() -> None:
 async def test_otel_metrics_proxy_forwards_valid_payload() -> None:
     """``/otel/v1/metrics`` reicht den Payload als Metrik-Signal weiter."""
     otel = FakeOtelGateway(forward_status=200)
-    app = _make_app(otel=otel)
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
 
     async with _client(app) as client:
         response = await client.post(
@@ -918,7 +945,7 @@ async def test_otel_metrics_proxy_forwards_valid_payload() -> None:
 async def test_otel_logs_proxy_forwards_valid_payload() -> None:
     """``/otel/v1/logs`` reicht den Payload als Log-Signal weiter."""
     otel = FakeOtelGateway(forward_status=202)
-    app = _make_app(otel=otel)
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
 
     async with _client(app) as client:
         response = await client.post(
@@ -1455,13 +1482,44 @@ async def test_otel_gateway_forwards_payload_and_status() -> None:
             health_url="http://otel-collector:13133/",
             metrics_url="http://otel-collector:8888/metrics",
         )
-        status = await gateway.forward_traces(b"otlp-bytes", "application/x-protobuf")
+        status = await gateway.forward_traces(
+            b"otlp-bytes",
+            "application/x-protobuf",
+            "collector-token",
+        )
 
     assert status == 202
     assert len(captured) == 1
     assert str(captured[0].url) == "http://otel-collector:4318/v1/traces"
     assert captured[0].headers["content-type"] == "application/x-protobuf"
+    assert captured[0].headers["authorization"] == "Bearer collector-token"
     assert captured[0].content == b"otlp-bytes"
+
+
+async def test_otel_gateway_forward_signal_sends_bearer_per_signal() -> None:
+    """Metrik- und Log-Weiterleitung tragen jeweils ihren Bearer-Token."""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        await gateway.forward_signal("metrics", b"m", "application/json", "metric-token")
+        await gateway.forward_signal("logs", b"l", "application/x-protobuf", "log-token")
+
+    assert [request.headers["authorization"] for request in captured] == [
+        "Bearer metric-token",
+        "Bearer log-token",
+    ]
+    assert str(captured[0].url) == "http://otel-collector:4318/v1/metrics"
+    assert str(captured[1].url) == "http://otel-collector:4318/v1/logs"
 
 
 async def test_otel_gateway_maps_transport_error() -> None:
@@ -1478,7 +1536,7 @@ async def test_otel_gateway_maps_transport_error() -> None:
             metrics_url="http://otel-collector:8888/metrics",
         )
         with pytest.raises(OtelGatewayUnavailableError):
-            await gateway.forward_traces(b"{}", "application/json")
+            await gateway.forward_traces(b"{}", "application/json", "collector-token")
 
 
 async def test_otel_gateway_parses_health_and_span_metrics() -> None:
@@ -1707,6 +1765,7 @@ async def test_forward_traces_suppresses_httpx_client_spans() -> None:
             status = await gateway.forward_traces(
                 b'{"resourceSpans":[]}',
                 "application/json",
+                "collector-token",
             )
         forwarding_spans = _client_spans(exporter)
     finally:

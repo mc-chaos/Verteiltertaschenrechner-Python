@@ -12,11 +12,13 @@ sowie den OTLP/gRPC-Relay. Tests injizieren Fakes und laufen ohne I/O.
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 from typing import Annotated, Any, Literal, Protocol, cast
 from uuid import UUID, uuid4
 
@@ -152,6 +154,7 @@ async def _forward_otlp(
     signal: _OtlpSignal,
     request: Request,
     limit: int,
+    bearer_token: Callable[[], Awaitable[str]],
 ) -> Response:
     """Validiert und leitet einen OTLP-Payload an den Collector weiter.
 
@@ -160,6 +163,7 @@ async def _forward_otlp(
         signal: OTLP-Signal des eingehenden Requests.
         request: Eingehender Starlette-Request.
         limit: Maximal erlaubte Body-Größe in Bytes.
+        bearer_token: Liefert nach erfolgreicher Prüfung das Collector-Token.
 
     Returns:
         Antwort mit dem Upstream-Status.
@@ -176,14 +180,65 @@ async def _forward_otlp(
             detail="Nur application/json oder application/x-protobuf werden unterstützt.",
         )
     body = await _read_limited_body(request, limit)
+    token = await bearer_token()
     try:
-        upstream_status = await gateway.forward_signal(signal, body, content_type)
+        upstream_status = await gateway.forward_signal(signal, body, content_type, token)
     except OtelGatewayUnavailableError as exc:
         raise HTTPException(
             status_code=502,
             detail=f"Der OTel-Collector ist nicht erreichbar: {exc}",
         ) from exc
     return Response(status_code=upstream_status)
+
+
+class OtlpRateLimiterProtocol(Protocol):
+    """Minimaler Vertrag des Limiters für OTLP-Token-Minting."""
+
+    def allow(self, key: str) -> int | None:
+        """Liefert ``None`` bei Erlaubnis, sonst Retry-After-Sekunden."""
+        ...
+
+
+class MintRateLimiter:
+    """Begrenzt Token-Minting pro Schlüssel in einem festen Zeitfenster."""
+
+    def __init__(
+        self,
+        max_requests: int = 30,
+        window_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Speichert Limit, Fensterlänge und die injizierbare Uhr.
+
+        Args:
+            max_requests: Erlaubte Anfragen pro Schlüssel und Fenster.
+            window_seconds: Länge des festen Fensters in Sekunden.
+            clock: Zeitquelle in Sekunden; Tests injizieren eine Fake-Uhr.
+        """
+        self._max_requests = max_requests
+        self._window_seconds = window_seconds
+        self._clock = clock
+        self._windows: dict[str, tuple[float, int]] = {}
+
+    def allow(self, key: str) -> int | None:
+        """Prüft eine Anfrage und liefert Retry-After oder ``None``.
+
+        Args:
+            key: Schlüssel des Budgets, hier die Nutzer-ID als String.
+
+        Returns:
+            ``None``, wenn die Anfrage erlaubt ist; sonst die verbleibenden
+            Sekunden bis zum Fensterende (mindestens eins).
+        """
+        now = self._clock()
+        window_start, count = self._windows.get(key, (now, 0))
+        if now - window_start >= self._window_seconds:
+            window_start, count = now, 0
+        if count >= self._max_requests:
+            self._windows[key] = (window_start, count)
+            return max(1, math.ceil(window_start + self._window_seconds - now))
+        self._windows[key] = (window_start, count + 1)
+        return None
 
 
 class AccessTokenIssuer(Protocol):
@@ -217,6 +272,7 @@ class FrontendServices:
     user_repository: UserRepositoryProtocol | None = None
     session_store: SessionStoreProtocol | None = None
     token_issuer: AccessTokenIssuer | None = None
+    otlp_rate_limiter: OtlpRateLimiterProtocol | None = None
 
 
 def _require[T](value: T | None, label: str) -> T:
@@ -362,6 +418,9 @@ async def _start_runtime(
 
         services.token_issuer = TokenIssuer()
 
+    if services.otlp_rate_limiter is None:
+        services.otlp_rate_limiter = MintRateLimiter()
+
     if not settings.enable_grpc_relay:
         return None
     relay = AsyncTcpRelay()
@@ -383,6 +442,7 @@ def create_frontend_app(
     user_repository: UserRepositoryProtocol | None = None,
     session_store: SessionStoreProtocol | None = None,
     token_issuer: AccessTokenIssuer | None = None,
+    otlp_rate_limiter: OtlpRateLimiterProtocol | None = None,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
@@ -399,6 +459,8 @@ def create_frontend_app(
         session_store: Optionaler Session-Store (Test-Injektion).
         token_issuer: Optionaler Token-Aussteller (Test-Injektion); sonst wird
             er beim Start der Laufzeit erzeugt.
+        otlp_rate_limiter: Optionaler Minting-Limiter (Test-Injektion); sonst
+            wird er beim Start der Laufzeit erzeugt.
         tracer_provider: Optionaler TracerProvider; sonst wird einer erzeugt.
         meter_provider: Optionaler MeterProvider; sonst wird einer erzeugt.
         logger_provider: Optionaler LoggerProvider; sonst wird einer erzeugt.
@@ -450,6 +512,7 @@ def create_frontend_app(
         user_repository=user_repository,
         session_store=session_store,
         token_issuer=token_issuer,
+        otlp_rate_limiter=otlp_rate_limiter,
     )
     owns_runtime = all(
         dependency is None
@@ -461,6 +524,7 @@ def create_frontend_app(
             user_repository,
             session_store,
             token_issuer,
+            otlp_rate_limiter,
         )
     )
 
@@ -550,6 +614,54 @@ def create_frontend_app(
         store = _require(services.session_store, "Session-Store")
         if not store.validate_csrf(request.headers.get("X-CSRF-Token"), session):
             raise HTTPException(status_code=403, detail="Das CSRF-Token ist ungültig.")
+
+    async def _otlp_bearer_token(session: SessionIdentity) -> str:
+        """Prüft Nutzer und Minting-Limit und stellt ein Collector-Token aus.
+
+        Args:
+            session: Bereits geprüfte Session-Identität.
+
+        Returns:
+            Kurzlebiges Token für den OTLP-Collector.
+
+        Raises:
+            HTTPException: ``401`` bei unbekanntem oder deaktiviertem Nutzer,
+                ``429`` bei erschöpftem Budget, ``503`` ohne gebundenen Dienst.
+        """
+        repository = _require(services.user_repository, "Nutzer-Repository")
+        user = await repository.get_by_id(session.user_id)
+        if user is None or user.disabled:
+            raise _unauthorized()
+        limiter = _require(services.otlp_rate_limiter, "OTLP-Rate-Limiter")
+        retry_after = limiter.allow(str(session.user_id))
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail="Zu viele OTLP-Anfragen.",
+                headers={"Retry-After": str(max(1, retry_after))},
+            )
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        return issuer.issue(
+            subject=str(session.user_id),
+            name=user.username,
+            role=user.role,
+            audience="otlp-collector",
+        )
+
+    async def _proxy_otlp(
+        signal: _OtlpSignal,
+        request: Request,
+        session: SessionIdentity,
+    ) -> Response:
+        """Validiert den Payload und leitet ihn mit gemintetem Token weiter."""
+        gateway = _require(services.otel_gateway, "OTel-Gateway")
+        return await _forward_otlp(
+            gateway,
+            signal,
+            request,
+            effective_settings.max_otel_payload_bytes,
+            partial(_otlp_bearer_token, session),
+        )
 
     @app.post("/api/calculate", response_model=CalculationRecord)
     async def calculate(
@@ -702,37 +814,28 @@ def create_frontend_app(
         return record
 
     @app.post("/otel/v1/traces")
-    async def proxy_otlp_traces(request: Request) -> Response:
+    async def proxy_otlp_traces(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> Response:
         """Leitet einen begrenzten OTLP-Trace-Payload an den Collector weiter."""
-        gateway = _require(services.otel_gateway, "OTel-Gateway")
-        return await _forward_otlp(
-            gateway,
-            "traces",
-            request,
-            effective_settings.max_otel_payload_bytes,
-        )
+        return await _proxy_otlp("traces", request, session)
 
     @app.post("/otel/v1/metrics")
-    async def proxy_otlp_metrics(request: Request) -> Response:
+    async def proxy_otlp_metrics(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> Response:
         """Leitet einen begrenzten OTLP-Metrik-Payload an den Collector weiter."""
-        gateway = _require(services.otel_gateway, "OTel-Gateway")
-        return await _forward_otlp(
-            gateway,
-            "metrics",
-            request,
-            effective_settings.max_otel_payload_bytes,
-        )
+        return await _proxy_otlp("metrics", request, session)
 
     @app.post("/otel/v1/logs")
-    async def proxy_otlp_logs(request: Request) -> Response:
+    async def proxy_otlp_logs(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> Response:
         """Leitet einen begrenzten OTLP-Log-Payload an den Collector weiter."""
-        gateway = _require(services.otel_gateway, "OTel-Gateway")
-        return await _forward_otlp(
-            gateway,
-            "logs",
-            request,
-            effective_settings.max_otel_payload_bytes,
-        )
+        return await _proxy_otlp("logs", request, session)
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
