@@ -1,10 +1,10 @@
 ---
 id: TASK-27.6.4
 title: 'Browser-API-Schutz: Session, CSRF und per-User-Historie'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 21:09'
-updated_date: '2026-12-15 21:09'
+updated_date: '2026-12-15 21:19'
 labels: []
 dependencies: []
 parent_task_id: TASK-27.6
