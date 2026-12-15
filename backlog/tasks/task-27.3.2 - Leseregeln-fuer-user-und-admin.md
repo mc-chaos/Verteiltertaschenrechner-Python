@@ -1,9 +1,10 @@
 ---
 id: TASK-27.3.2
 title: Leseregeln fuer user und admin
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:10'
+updated_date: '2026-12-15 18:25'
 labels: []
 dependencies: []
 parent_task_id: TASK-27.3
