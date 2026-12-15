@@ -16,13 +16,14 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Literal, cast
+from datetime import timedelta
+from typing import Annotated, Literal, cast
 from uuid import uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
 import redis.asyncio as redis_asyncio
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from opentelemetry.instrumentation.asyncpg import (  # pyright: ignore[reportMissingTypeStubs]
     AsyncPGInstrumentor,
@@ -34,7 +35,21 @@ from opentelemetry.metrics import Counter, Histogram
 from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
+from pydantic import BaseModel, ConfigDict, Field
 
+from services.frontend.auth.passwords import verify_password
+from services.frontend.auth.sessions import (
+    SessionIdentity,
+    SessionPolicy,
+    SessionPool,
+    SessionStore,
+    SessionStoreProtocol,
+)
+from services.frontend.auth.users import (
+    UserPool,
+    UserRepository,
+    UserRepositoryProtocol,
+)
 from services.frontend.config import FrontendSettings
 from services.frontend.mq_reader import (
     BackendComputationError,
@@ -80,6 +95,34 @@ _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _FRONTEND_LOGGER_NAME = "calculator.frontend"
 _METER_NAME = "calculator.frontend"
 _OtlpSignal = Literal["traces", "metrics", "logs"]
+
+_SESSION_COOKIE = "calc_session"
+_CSRF_COOKIE = "calc_csrf"
+_LOGIN_FAILED = "Anmeldung fehlgeschlagen."
+_AUTH_CHALLENGE = {"WWW-Authenticate": "Session"}
+_SESSION_POLICY = SessionPolicy(
+    absolute_lifetime=timedelta(hours=12),
+    inactivity_timeout=timedelta(minutes=30),
+    touch_interval=timedelta(minutes=1),
+)
+
+
+class LoginRequest(BaseModel):
+    """Login-Payload der Browser-API; unbekannte Felder werden abgewiesen."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+
+
+def _unauthorized() -> HTTPException:
+    """Erzeugt die einheitliche ``401``-Antwort für fehlende Sessions."""
+    return HTTPException(
+        status_code=401,
+        detail="Nicht angemeldet.",
+        headers=dict(_AUTH_CHALLENGE),
+    )
 
 
 def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
@@ -151,6 +194,8 @@ class FrontendServices:
     mq_reader: ResultStreamReaderProtocol | None = None
     recent_reader: RecentCalculationsReaderProtocol | None = None
     otel_gateway: OtelGatewayProtocol | None = None
+    user_repository: UserRepositoryProtocol | None = None
+    session_store: SessionStoreProtocol | None = None
 
 
 def _require[T](value: T | None, label: str) -> T:
@@ -257,15 +302,27 @@ async def _start_runtime(
         )
         closers.append(redis_client.aclose)
 
-    if services.recent_reader is None:
+    if (
+        services.recent_reader is None
+        or services.user_repository is None
+        or services.session_store is None
+    ):
         db_pool = await asyncpg.create_pool(  # pyright: ignore[reportUnknownMemberType]
             dsn=settings.database_dsn(),
             min_size=settings.database_pool_min_size,
             max_size=settings.database_pool_max_size,
             reset=reset_stateless_pg_connection,
         )
-        services.recent_reader = RecentCalculationsReader(cast(DatabasePool, db_pool))
         closers.append(db_pool.close)
+        if services.recent_reader is None:
+            services.recent_reader = RecentCalculationsReader(cast(DatabasePool, db_pool))
+        if services.user_repository is None:
+            services.user_repository = UserRepository(cast(UserPool, db_pool))
+        if services.session_store is None:
+            services.session_store = SessionStore(
+                cast(SessionPool, db_pool),
+                _SESSION_POLICY,
+            )
 
     if services.otel_gateway is None:
         otel_http = httpx.AsyncClient(timeout=settings.otel_request_timeout)
@@ -297,6 +354,8 @@ def create_frontend_app(
     mq_reader: ResultStreamReaderProtocol | None = None,
     recent_reader: RecentCalculationsReaderProtocol | None = None,
     otel_gateway: OtelGatewayProtocol | None = None,
+    user_repository: UserRepositoryProtocol | None = None,
+    session_store: SessionStoreProtocol | None = None,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
@@ -309,6 +368,8 @@ def create_frontend_app(
         mq_reader: Optionaler Redis-Stream-Reader (Test-Injektion).
         recent_reader: Optionaler Historien-Reader (Test-Injektion).
         otel_gateway: Optionales OTel-Gateway (Test-Injektion).
+        user_repository: Optionales Nutzer-Repository (Test-Injektion).
+        session_store: Optionaler Session-Store (Test-Injektion).
         tracer_provider: Optionaler TracerProvider; sonst wird einer erzeugt.
         meter_provider: Optionaler MeterProvider; sonst wird einer erzeugt.
         logger_provider: Optionaler LoggerProvider; sonst wird einer erzeugt.
@@ -357,9 +418,19 @@ def create_frontend_app(
         mq_reader=mq_reader,
         recent_reader=recent_reader,
         otel_gateway=otel_gateway,
+        user_repository=user_repository,
+        session_store=session_store,
     )
     owns_runtime = all(
-        dependency is None for dependency in (soap_client, mq_reader, recent_reader, otel_gateway)
+        dependency is None
+        for dependency in (
+            soap_client,
+            mq_reader,
+            recent_reader,
+            otel_gateway,
+            user_repository,
+            session_store,
+        )
     )
 
     @asynccontextmanager
@@ -581,5 +652,113 @@ def create_frontend_app(
             status_code=200 if db_ok and mq_ok else 503,
             content=payload,
         )
+
+    async def require_session(request: Request) -> SessionIdentity:
+        """Lädt die Session aus dem Cookie oder antwortet mit ``401``.
+
+        Args:
+            request: Eingehender Browser-Request mit ``calc_session``-Cookie.
+
+        Returns:
+            Die geprüfte Session-Identität.
+
+        Raises:
+            HTTPException: ``401`` bei fehlendem oder ungültigem Cookie.
+        """
+        store = _require(services.session_store, "Session-Store")
+        raw_id = request.cookies.get(_SESSION_COOKIE)
+        if not raw_id:
+            raise _unauthorized()
+        identity = await store.get(raw_id)
+        if identity is None:
+            raise _unauthorized()
+        return identity
+
+    async def require_csrf(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> None:
+        """Prüft den ``X-CSRF-Token``-Header gegen das Session-Secret.
+
+        Args:
+            request: Eingehender Browser-Request.
+            session: Bereits geprüfte Session-Identität.
+
+        Raises:
+            HTTPException: ``403`` bei fehlendem oder falschem Token.
+        """
+        store = _require(services.session_store, "Session-Store")
+        if not store.validate_csrf(request.headers.get("X-CSRF-Token"), session):
+            raise HTTPException(status_code=403, detail="Das CSRF-Token ist ungültig.")
+
+    @app.post("/api/login")
+    async def login(
+        payload: LoginRequest,
+        request: Request,
+        response: Response,
+    ) -> dict[str, dict[str, str]]:
+        """Prüft die Credentials und setzt Session- sowie CSRF-Cookie."""
+        repository = _require(services.user_repository, "Nutzer-Repository")
+        store = _require(services.session_store, "Session-Store")
+        record = await repository.get_by_username(payload.username)
+        if (
+            record is None
+            or record.disabled
+            or not verify_password(payload.password, record.password_hash)
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail=_LOGIN_FAILED,
+                headers=dict(_AUTH_CHALLENGE),
+            )
+        raw_id, csrf_secret = await store.create(record.user_id, record.role)
+        secure = request.url.scheme == "https"
+        response.set_cookie(
+            _SESSION_COOKIE,
+            raw_id,
+            httponly=True,
+            samesite="lax",
+            path="/",
+            secure=secure,
+        )
+        response.set_cookie(
+            _CSRF_COOKIE,
+            csrf_secret,
+            httponly=False,
+            samesite="lax",
+            path="/",
+            secure=secure,
+        )
+        return {"user": {"name": record.username, "role": record.role}}
+
+    @app.get("/api/session")
+    async def read_session(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> dict[str, dict[str, str]]:
+        """Liefert Name und Rolle der angemeldeten Person."""
+        repository = _require(services.user_repository, "Nutzer-Repository")
+        store = _require(services.session_store, "Session-Store")
+        record = await repository.get_by_id(session.user_id)
+        if record is None or record.disabled:
+            raw_id = request.cookies.get(_SESSION_COOKIE)
+            if raw_id:
+                await store.delete(raw_id)
+            raise _unauthorized()
+        return {"user": {"name": record.username, "role": record.role}}
+
+    @app.post("/api/logout", status_code=204)
+    async def logout(
+        request: Request,
+        response: Response,
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> None:
+        """Beendet die Session und löscht beide Cookies."""
+        store = _require(services.session_store, "Session-Store")
+        raw_id = request.cookies.get(_SESSION_COOKIE)
+        if raw_id:
+            await store.delete(raw_id)
+        response.delete_cookie(_SESSION_COOKIE, path="/")
+        response.delete_cookie(_CSRF_COOKIE, path="/")
 
     return app
