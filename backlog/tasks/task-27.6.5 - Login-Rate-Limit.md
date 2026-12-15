@@ -1,10 +1,10 @@
 ---
 id: TASK-27.6.5
 title: Login-Rate-Limit
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 22:00'
-updated_date: '2026-12-15 22:00'
+updated_date: '2026-12-15 22:08'
 labels: []
 dependencies: []
 parent_task_id: TASK-27.6
