@@ -5,7 +5,7 @@
 
 ## Kontext
 
-[ADR-009](ADR-009-lokale-session-auth-und-token-aussteller.md) legt eine serverseitige Browser-Session im BFF fest. Dafür wird ein persistenter, abfragbarer Speicher benötigt, der Session-Erzeugung, Lookup, Ablauf, Inaktivitätsprüfung und gezielte Invalidierung (Logout, Rollenwechsel, Deaktivierung, „alle Sessions eines Nutzers“) unterstützt.
+[ADR-009](ADR-009-lokale-session-auth-und-token-aussteller.md) legt eine serverseitige Browser-Session im BFF fest. Dafür wird ein persistenter, abfragbarer Speicher benötigt, der Session-Erzeugung, Lookup, Ablauf, Inaktivitätsprüfung und gezielte Invalidierung (Logout der aktuellen Session; bei Rollenwechsel und Deaktivierung aller Sessions eines Nutzers) unterstützt.
 
 Das Projekt betreibt bereits PostgreSQL (`db`) als autoritative Datenbank für Berechnungen und Redis (`mq`) für den Ergebnisfluss.
 
