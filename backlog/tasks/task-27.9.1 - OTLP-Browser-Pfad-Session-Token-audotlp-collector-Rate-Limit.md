@@ -1,10 +1,10 @@
 ---
 id: TASK-27.9.1
 title: 'OTLP-Browser-Pfad: Session, Token aud=otlp-collector, Rate-Limit'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 21:21'
-updated_date: '2026-12-15 21:22'
+updated_date: '2026-12-15 21:38'
 labels: []
 dependencies: []
 parent_task_id: TASK-27.9
