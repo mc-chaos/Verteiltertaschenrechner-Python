@@ -17,7 +17,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Annotated, Literal, cast
+from typing import Annotated, Any, Literal, Protocol, cast
 from uuid import uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
@@ -186,6 +186,26 @@ async def _forward_otlp(
     return Response(status_code=upstream_status)
 
 
+class AccessTokenIssuer(Protocol):
+    """Minimaler Vertrag des lokalen RS256-Token-Ausstellers."""
+
+    def issue(
+        self,
+        *,
+        subject: str,
+        name: str,
+        role: str,
+        audience: str,
+        scope: str | None = None,
+    ) -> str:
+        """Stellt ein audience-gebundenes Access-Token aus."""
+        ...
+
+    def jwks(self) -> dict[str, Any]:
+        """Liefert die öffentliche JWKS des Ausstellers."""
+        ...
+
+
 @dataclass(slots=True)
 class FrontendServices:
     """Veränderlicher Container für die zur Laufzeit gebundenen Randdienste."""
@@ -196,6 +216,7 @@ class FrontendServices:
     otel_gateway: OtelGatewayProtocol | None = None
     user_repository: UserRepositoryProtocol | None = None
     session_store: SessionStoreProtocol | None = None
+    token_issuer: AccessTokenIssuer | None = None
 
 
 def _require[T](value: T | None, label: str) -> T:
@@ -336,6 +357,11 @@ async def _start_runtime(
         )
         closers.append(otel_http.aclose)
 
+    if services.token_issuer is None:
+        from services.frontend.auth.tokens import TokenIssuer
+
+        services.token_issuer = TokenIssuer()
+
     if not settings.enable_grpc_relay:
         return None
     relay = AsyncTcpRelay()
@@ -356,6 +382,7 @@ def create_frontend_app(
     otel_gateway: OtelGatewayProtocol | None = None,
     user_repository: UserRepositoryProtocol | None = None,
     session_store: SessionStoreProtocol | None = None,
+    token_issuer: AccessTokenIssuer | None = None,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
@@ -370,6 +397,8 @@ def create_frontend_app(
         otel_gateway: Optionales OTel-Gateway (Test-Injektion).
         user_repository: Optionales Nutzer-Repository (Test-Injektion).
         session_store: Optionaler Session-Store (Test-Injektion).
+        token_issuer: Optionaler Token-Aussteller (Test-Injektion); sonst wird
+            er beim Start der Laufzeit erzeugt.
         tracer_provider: Optionaler TracerProvider; sonst wird einer erzeugt.
         meter_provider: Optionaler MeterProvider; sonst wird einer erzeugt.
         logger_provider: Optionaler LoggerProvider; sonst wird einer erzeugt.
@@ -420,6 +449,7 @@ def create_frontend_app(
         otel_gateway=otel_gateway,
         user_repository=user_repository,
         session_store=session_store,
+        token_issuer=token_issuer,
     )
     owns_runtime = all(
         dependency is None
@@ -430,6 +460,7 @@ def create_frontend_app(
             otel_gateway,
             user_repository,
             session_store,
+            token_issuer,
         )
     )
 
@@ -471,11 +502,57 @@ def create_frontend_app(
         """Leichtgewichtiger Prozess-Liveness-Check ohne Abhängigkeiten."""
         return {"status": "ok"}
 
+    @app.get("/auth/jwks")
+    async def auth_jwks() -> dict[str, Any]:
+        """Veröffentlicht die öffentlichen Signaturschlüssel des Token-Ausstellers.
+
+        Raises:
+            HTTPException: ``503``, solange kein Aussteller gebunden ist.
+        """
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        return issuer.jwks()
+
+    async def require_session(request: Request) -> SessionIdentity:
+        """Lädt die Session aus dem Cookie oder antwortet mit ``401``.
+
+        Args:
+            request: Eingehender Browser-Request mit ``calc_session``-Cookie.
+
+        Returns:
+            Die geprüfte Session-Identität.
+
+        Raises:
+            HTTPException: ``503`` ohne gebundenen Store, ``401`` bei
+                fehlendem oder ungültigem Cookie.
+        """
+        store = _require(services.session_store, "Session-Store")
+        raw_id = request.cookies.get(_SESSION_COOKIE)
+        if not raw_id:
+            raise _unauthorized()
+        identity = await store.get(raw_id)
+        if identity is None:
+            raise _unauthorized()
+        return identity
+
     @app.post("/api/calculate", response_model=CalculationRecord)
-    async def calculate(payload: CalculateApiRequest) -> CalculationRecord:
+    async def calculate(
+        payload: CalculateApiRequest,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> CalculationRecord:
         """Führt eine Berechnung über SOAP und den Redis-Stream aus."""
         soap = _require(services.soap_client, "SOAP-Client")
         mq = _require(services.mq_reader, "Redis-Stream-Reader")
+        repository = _require(services.user_repository, "Nutzer-Repository")
+        user = await repository.get_by_id(session.user_id)
+        if user is None or user.disabled:
+            raise _unauthorized()
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        bearer_token = issuer.issue(
+            subject=str(session.user_id),
+            name=user.username,
+            role=user.role,
+            audience="backend",
+        )
         calculation_id = uuid4()
         command = SubmitCalculationCommand(
             calculation_id=calculation_id,
@@ -491,7 +568,7 @@ def create_frontend_app(
         outcome = "error"
         try:
             try:
-                await soap.submit_calculation(command)
+                await soap.submit_calculation(command, bearer_token)
             except SoapClientFaultError as exc:
                 outcome = "rejected"
                 logger.warning(
@@ -652,27 +729,6 @@ def create_frontend_app(
             status_code=200 if db_ok and mq_ok else 503,
             content=payload,
         )
-
-    async def require_session(request: Request) -> SessionIdentity:
-        """Lädt die Session aus dem Cookie oder antwortet mit ``401``.
-
-        Args:
-            request: Eingehender Browser-Request mit ``calc_session``-Cookie.
-
-        Returns:
-            Die geprüfte Session-Identität.
-
-        Raises:
-            HTTPException: ``401`` bei fehlendem oder ungültigem Cookie.
-        """
-        store = _require(services.session_store, "Session-Store")
-        raw_id = request.cookies.get(_SESSION_COOKIE)
-        if not raw_id:
-            raise _unauthorized()
-        identity = await store.get(raw_id)
-        if identity is None:
-            raise _unauthorized()
-        return identity
 
     async def require_csrf(
         request: Request,

@@ -7,6 +7,7 @@
 # pyright: reportMissingTypeStubs=false
 
 import asyncio
+import json
 import logging
 import re
 from collections.abc import AsyncGenerator
@@ -17,6 +18,7 @@ import asyncpg
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
+from jwt.algorithms import RSAAlgorithm
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
@@ -40,6 +42,11 @@ from services.backend.repository import (
     CalculationRepositoryProtocol,
 )
 from services.backend.worker import CalculationWorker, WorkerOverloadedError
+from services.shared.bearer_auth import (
+    BearerTokenValidator,
+    InsufficientScopeError,
+    InvalidTokenError,
+)
 from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.migrations import MigrationConnection, ensure_schema
 from services.shared.models import Operator
@@ -67,6 +74,71 @@ _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _BACKEND_LOGGER_NAME = "calculator.backend"
 _METER_NAME = "calculator.backend"
 _OPERATOR_PATTERN = re.compile(rb"<(?:\w+:)?operator>\s*([+\-*/])\s*</(?:\w+:)?operator>")
+_BEARER_CHALLENGE = 'Bearer realm="verteilter-taschenrechner", error="invalid_token"'
+_UNAUTHORIZED_STATUS = 401
+_FORBIDDEN_STATUS = 403
+_ALLOWED_ROLES = frozenset({"admin", "user"})
+_JWKS_TIMEOUT_SECONDS = 1.0
+
+
+class _JwksKeyResolver:
+    """Lädt öffentliche Signaturschlüssel vom JWKS-Endpunkt des Frontends.
+
+    Die Schlüssel werden im Speicher gehalten. Ist ein ``kid`` unbekannt, wird
+    die JWKS genau einmal neu geladen. Netzwerk- und Konfigurationsfehler
+    führen zu ``None`` und damit fail-closed zu einer Ablehnung des Tokens.
+    """
+
+    def __init__(self, jwks_url: str, *, timeout: float = _JWKS_TIMEOUT_SECONDS) -> None:
+        """Speichert URL und Timeout des JWKS-Abrufs.
+
+        Args:
+            jwks_url: Vollständige URL des öffentlichen JWKS-Endpunkts.
+            timeout: Timeout eines einzelnen Abrufs in Sekunden.
+        """
+        self._jwks_url = jwks_url
+        self._timeout = timeout
+        self._keys: dict[str, object] = {}
+
+    def resolve(self, kid: str | None) -> object | None:
+        """Liefert den öffentlichen Schlüssel zum ``kid``.
+
+        Args:
+            kid: Schlüssel-ID aus dem Token-Header.
+
+        Returns:
+            Der Prüfschlüssel oder ``None``, wenn er unbekannt ist oder die
+            JWKS nicht geladen werden kann.
+        """
+        if kid is None:
+            return None
+        cached = self._keys.get(kid)
+        if cached is not None:
+            return cached
+        try:
+            self._reload()
+        except Exception:
+            # Fail-closed: ein nicht erreichbarer Aussteller macht das Token
+            # ungültig, aber nicht den gesamten Dienst unbrauchbar.
+            return None
+        return self._keys.get(kid)
+
+    def _reload(self) -> None:
+        """Lädt die JWKS neu und baut die öffentlichen RSA-Schlüssel auf."""
+        response = httpx.get(self._jwks_url, timeout=self._timeout)
+        response.raise_for_status()
+        payload = cast(dict[str, object], response.json())
+        raw_entries = payload.get("keys", [])
+        entries = cast(list[object], raw_entries) if isinstance(raw_entries, list) else []
+        loaded: dict[str, object] = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            jwk = cast(dict[str, object], entry)
+            kid = jwk.get("kid")
+            if isinstance(kid, str):
+                loaded[kid] = RSAAlgorithm.from_jwk(json.dumps(jwk))
+        self._keys = loaded
 
 
 def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
@@ -110,6 +182,7 @@ def _soap_fault_response(
     detail: str,
     status_code: int = _FAULT_STATUS,
     fault_code: str = "soapenv:Client",
+    headers: dict[str, str] | None = None,
 ) -> Response:
     """Erzeugt eine standardkonforme SOAP-Fault-Antwort.
 
@@ -117,6 +190,7 @@ def _soap_fault_response(
         detail: Deutschsprachige Fehlerbeschreibung.
         status_code: HTTP-Statuscode der Antwort.
         fault_code: SOAP-Fault-Code, z. B. ``soapenv:Client`` oder ``soapenv:Server``.
+        headers: Optionale zusätzliche HTTP-Header.
 
     Returns:
         ``text/xml``-Antwort mit dem gewünschten SOAP-Fault.
@@ -125,6 +199,7 @@ def _soap_fault_response(
         content=build_soap_fault_xml(fault_code, detail),
         status_code=status_code,
         media_type=_WSDL_MEDIA_TYPE,
+        headers=headers,
     )
 
 
@@ -132,6 +207,7 @@ def create_backend_app(
     settings: BackendSettings | None = None,
     repository: CalculationRepositoryProtocol | None = None,
     publisher: ResultStreamPublisherProtocol | None = None,
+    token_validator: BearerTokenValidator | None = None,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
@@ -147,6 +223,8 @@ def create_backend_app(
         settings: Optionale Laufzeitkonfiguration; sonst aus der Umgebung.
         repository: Optionale Persistenz-Schnittstelle.
         publisher: Optionale MQ-Schnittstelle.
+        token_validator: Optionaler Bearer-Token-Validator. Ohne Angabe wird
+            ein fail-closed-Validator gegen die konfigurierte JWKS gebaut.
         tracer_provider: Optionaler TracerProvider; sonst aus der Umgebung.
         meter_provider: Optionaler MeterProvider; sonst aus der Umgebung.
         logger_provider: Optionaler LoggerProvider; sonst aus der Umgebung.
@@ -155,6 +233,14 @@ def create_backend_app(
         Konfigurierte FastAPI-Anwendung mit SOAP-, WSDL- und Health-Endpunkten.
     """
     resolved_settings = settings or BackendSettings.from_env()
+    resolved_token_validator = (
+        token_validator
+        if token_validator is not None
+        else BearerTokenValidator(
+            _JwksKeyResolver(resolved_settings.auth_jwks_url),
+            issuer=resolved_settings.auth_issuer,
+        )
+    )
     provider = tracer_provider or configure_otel(
         service_name=resolved_settings.service_name,
         otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
@@ -335,7 +421,35 @@ def create_backend_app(
 
     @app.post("/ws/calculator", response_class=Response)
     async def submit_calculation(request: Request) -> Response:
-        """Validiert den SOAP-Request und nimmt ihn zur asynchronen Berechnung an."""
+        """Prüft Bearer-Token und SOAP-Request und nimmt ihn zur Berechnung an."""
+        try:
+            identity = resolved_token_validator.validate(
+                request.headers.get("authorization"),
+                audience="backend",
+            )
+        except InvalidTokenError as exc:
+            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
+            logger.warning("SOAP-Request ohne gültiges Bearer-Token abgewiesen: %s", exc)
+            return _soap_fault_response(
+                "Das Bearer-Token fehlt oder ist ungültig.",
+                status_code=_UNAUTHORIZED_STATUS,
+                headers={"WWW-Authenticate": _BEARER_CHALLENGE},
+            )
+        except InsufficientScopeError as exc:
+            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
+            logger.warning("SOAP-Request mit unzureichendem Scope abgewiesen: %s", exc)
+            return _soap_fault_response(str(exc), status_code=_FORBIDDEN_STATUS)
+        if identity.role not in _ALLOWED_ROLES:
+            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
+            logger.warning(
+                "SOAP-Request mit nicht berechtigter Rolle abgewiesen: role=%s",
+                identity.role,
+            )
+            return _soap_fault_response(
+                "Die Rolle des Bearer-Tokens ist für diesen Dienst nicht berechtigt.",
+                status_code=_FORBIDDEN_STATUS,
+            )
+
         body = await request.body()
         if len(body) > _MAX_SOAP_BODY_BYTES:
             calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
@@ -352,6 +466,10 @@ def create_backend_app(
             )
             logger.warning("SOAP-Request wurde abgewiesen: %s", exc)
             return _soap_fault_response(str(exc))
+
+        command = command.model_copy(
+            update={"owner_sub": identity.subject, "owner_name": identity.name}
+        )
 
         active_worker = cast(CalculationWorker | None, app.state.worker)
         if active_worker is None:

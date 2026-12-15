@@ -117,9 +117,15 @@ class CalculateApiRequest(_ValidatedOperands):
 
 
 class SubmitCalculationCommand(_ValidatedOperands):
-    """Auftrag für die SOAP-Operation ``SubmitCalculation``."""
+    """Auftrag für die SOAP-Operation ``SubmitCalculation``.
+
+    ``owner_sub`` und ``owner_name`` stammen aus dem geprüften Bearer-Token
+    und werden nicht aus dem SOAP-XML geparst.
+    """
 
     calculation_id: UUID
+    owner_sub: str = ""
+    owner_name: str = ""
 
     def __init__(
         self,
@@ -128,13 +134,17 @@ class SubmitCalculationCommand(_ValidatedOperands):
         operand_a: Decimal | str | int | float,
         operator: Operator | str,
         operand_b: Decimal | str | int | float,
+        owner_sub: str = "",
+        owner_name: str = "",
     ) -> None:
-        """Nimmt eine UUID oder deren String-Repräsentation entgegen."""
+        """Nimmt eine UUID oder deren String-Repräsentation und den Eigentümer entgegen."""
         super().__init__(
             calculation_id=calculation_id,
             operand_a=operand_a,
             operator=operator,
             operand_b=operand_b,
+            owner_sub=owner_sub,
+            owner_name=owner_name,
         )
 
 
