@@ -9,6 +9,13 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Authentifizierungs-Spezifikation für Multi-User-Betrieb (Session-BFF,
+  lokaler RS256-Token-Aussteller, Rollen `admin`/`user`, per-User-Historie)
+  mit [ADR-009](docs/adr/ADR-009-lokale-session-auth-und-token-aussteller.md),
+  [ADR-010](docs/adr/ADR-010-session-store-postgresql.md) und
+  [PDR-001](docs/pdr/PDR-001-auth-rollen-und-per-user-historie.md); siehe
+  [Spezifikation](docs/superpowers/specs/2026-12-15-auth-multiuser-design.md).
+
 - GPL-3.0-Lizenz und GitHub-Security-Automatisierung mit PR-basiertem
   Schreiben auf `origin/main` (siehe
   [ADR-008](docs/adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)
