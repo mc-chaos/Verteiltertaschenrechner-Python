@@ -260,6 +260,7 @@ class FakeOtelGateway:
         """Initialisiert einen gesunden Collector-Status."""
         self.forward_calls: list[tuple[bytes, str]] = []
         self.forward_signals: list[tuple[str, bytes, str]] = []
+        self.bearer_tokens: list[str] = []
         self.status = CollectorStatus(
             healthy=True,
             accepted_spans=42,
@@ -273,16 +274,23 @@ class FakeOtelGateway:
         signal: str,
         body: bytes,
         content_type: str,
+        bearer_token: str,
     ) -> int:
-        """Zeichnet Signal und Payload auf und bestätigt ihn mit ``202``."""
+        """Zeichnet Signal, Payload und Bearer-Token auf und bestätigt ihn mit ``202``."""
         self.forward_signals.append((signal, body, content_type))
+        self.bearer_tokens.append(bearer_token)
         if signal == "traces":
             self.forward_calls.append((body, content_type))
         return 202
 
-    async def forward_traces(self, body: bytes, content_type: str) -> int:
+    async def forward_traces(
+        self,
+        body: bytes,
+        content_type: str,
+        bearer_token: str,
+    ) -> int:
         """Zeichnet den OTLP-Payload auf und bestätigt ihn mit ``202``."""
-        return await self.forward_signal("traces", body, content_type)
+        return await self.forward_signal("traces", body, content_type, bearer_token)
 
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert den vorbereiteten Collector-Status."""
