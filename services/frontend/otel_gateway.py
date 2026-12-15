@@ -45,11 +45,17 @@ class OtelGatewayProtocol(Protocol):
         signal: Literal["traces", "metrics", "logs"],
         body: bytes,
         content_type: str,
+        bearer_token: str,
     ) -> int:
         """Leitet einen OTLP-HTTP-Payload eines Signals weiter."""
         ...
 
-    async def forward_traces(self, body: bytes, content_type: str) -> int:
+    async def forward_traces(
+        self,
+        body: bytes,
+        content_type: str,
+        bearer_token: str,
+    ) -> int:
         """Leitet einen OTLP-HTTP-Payload weiter und liefert den Upstream-Status."""
         ...
 
@@ -105,12 +111,18 @@ class OtelGateway:
         self._health_url = health_url
         self._metrics_url = metrics_url
 
-    async def forward_traces(self, body: bytes, content_type: str) -> int:
+    async def forward_traces(
+        self,
+        body: bytes,
+        content_type: str,
+        bearer_token: str,
+    ) -> int:
         """Leitet einen OTLP-Payload an ``/v1/traces`` weiter.
 
         Args:
             body: Rohe OTLP-Bytes (maximal vom Aufrufer begrenzt).
             content_type: Ursprünglicher ``Content-Type``-Header.
+            bearer_token: Kurzlebiges Token für den Collector.
 
         Returns:
             Der HTTP-Status des Collectors.
@@ -118,13 +130,14 @@ class OtelGateway:
         Raises:
             OtelGatewayUnavailableError: Wenn der Collector nicht erreichbar ist.
         """
-        return await self.forward_signal("traces", body, content_type)
+        return await self.forward_signal("traces", body, content_type, bearer_token)
 
     async def forward_signal(
         self,
         signal: Literal["traces", "metrics", "logs"],
         body: bytes,
         content_type: str,
+        bearer_token: str,
     ) -> int:
         """Leitet einen OTLP-Payload an ``/v1/{signal}`` weiter.
 
@@ -132,6 +145,7 @@ class OtelGateway:
             signal: OTLP-Signal, das weitergeleitet wird.
             body: Rohe OTLP-Bytes (maximal vom Aufrufer begrenzt).
             content_type: Ursprünglicher ``Content-Type``-Header.
+            bearer_token: Kurzlebiges Token für den Collector.
 
         Returns:
             Der HTTP-Status des Collectors.
@@ -145,7 +159,10 @@ class OtelGateway:
                 response = await self._client.post(
                     target_url,
                     content=body,
-                    headers={"content-type": content_type},
+                    headers={
+                        "content-type": content_type,
+                        "authorization": f"Bearer {bearer_token}",
+                    },
                 )
         except httpx.HTTPError as exc:
             raise OtelGatewayUnavailableError(
