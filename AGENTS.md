@@ -32,6 +32,10 @@ unter [`docs/index.md`](docs/index.md).
   auf Anweisung des Menschen. Der dokumentierte Veröffentlichungs-Push ist die
   ausdrücklich benannte Ausnahme (siehe
   [`docs/workflow.md`](docs/workflow.md)).
+- **Merge-Trailer:** Merge-Commits werden immer mit
+  `-m "Role: <rolle>" -m "Task: <id>"` abgeschlossen. Bricht der Hook den
+  Merge-Commit ab, wird der Merge mit `git commit` samt Trailern nachgezogen
+  statt erneut zu mergen.
 - **TDD:** Erst ein fehlschlagender Test (RED), dann die minimale Implementierung
   (GREEN), dann Refactoring. Keine Funktionalität ohne Test.
 - **Pflicht-Header:** Jedes Shell- und Python-Skript beginnt mit
