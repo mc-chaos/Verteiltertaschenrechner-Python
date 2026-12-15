@@ -14,6 +14,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`architecture.md`](architecture.md) — Komponenten, SOAP- und Datenfluss.
 - [`observability.md`](observability.md) — OpenTelemetry-Pipeline und `otel-tui`.
 - [`session-log.md`](session-log.md) — Sitzungsprotokoll (S-001 ff.).
+- [`abnahme.md`](abnahme.md) — Checkliste für die menschliche Abnahme (TASK-26).
 
 ## Architekturentscheidungen (ADRs)
 
