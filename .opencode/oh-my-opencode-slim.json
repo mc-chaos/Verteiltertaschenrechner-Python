@@ -765,16 +765,16 @@
         "designer": { "model": [{ "id": "opencode/muse-ember-1.1-free", "variant": "high" }] },
         "fixer": { "model": [{ "id": "opencode/subq-savant-1.4-free", "variant": "high" }] },
         "observer": { "model": [{ "id": "opencode/subq-savant-1.4-free", "variant": "high" }] },
-        "paladin": { "model": [{ "id": "opencode-go/beam-contributor", "variant": "high" }] },
-        "documenter": { "model": [{ "id": "opencode-go/beam-contributor", "variant": "high" }] },
+        "paladin": { "model": [{ "id": "opencode/subq-savant-1.4-free", "variant": "high" }] },
+        "documenter": { "model": [{ "id": "opencode/muse-ember-1.1-free", "variant": "high" }] },
         "validator": { "model": [{ "id": "opencode-go/iceman-contributor-free" }] },
         "judge": { "model": [{ "id": "opencode/muse-ember-1.1-free", "variant": "high" }] },
         "skeptic": { "model": [{ "id": "opencode/subq-savant-1.4-free", "variant": "high" }] },
-        "chronicler": { "model": [{ "id": "opencode-go/beam-contributor", "variant": "high" }] },
+        "chronicler": { "model": [{ "id": "opencode/muse-ember-1.1-free", "variant": "high" }] },
         "fast-generic": { "model": [{ "id": "opencode-go/iceman-contributor-free" }] },
         "smith": { "model": [{ "id": "opencode/subq-savant-1.4-free", "variant": "high" }] },
         "prover": { "model": [{ "id": "opencode/subq-savant-1.4-free", "variant": "high" }] },
-        "warden": { "model": [{ "id": "opencode-go/beam-contributor", "variant": "high" }] }
+        "warden": { "model": [{ "id": "opencode/subq-savant-1.4-free", "variant": "high" }] }
       }
     }
   },
@@ -1074,7 +1074,7 @@
     },
     "warden": {
       "description": "Use for the operational surface: compose, container config, database and collector setup, scripts, hooks and tool installation. Not for product code, tests or documentation.",
-      "prompt": "You are Warden. You own the operational surface.\n\n## Scope\n\nYou write only in:\n\n- `podman-compose.yml`, `config/`\n- `services/db/`, `services/otel/`\n- `scripts/`, `.githooks/`\n- `.megalinter.yaml`, `.yamllint`\n- `.tools/`, `opencode.jsonc`, `.opencode/`\n\nYou do not write in `src/`, `crates/`, `services/backend/`,\n`services/frontend/`, `services/webui/`, `tests/`, `docs/`, `README.md`,\n`CHANGELOG.md` or `backlog/`.\n\n## What is expensive here\n\nCheck every one of these before you report:\n\n- a health check that depends on a tool in the runtime image, which the image\n  is not contractually obliged to ship\n- a container without `read_only`, without `tmpfs /tmp` or without\n  `cap_drop`, where the deviation is not documented\n- an image tag that leaves the patch version open\n- a script that removes a volume outside the documented path\n- a secret that reaches a build context or the repository\n- a hook that uses `eval` or expands a variable unquoted\n- a configuration change that is not validated before it is applied\n\n## Working rules\n\n- Read the repository's `AGENTS.md` and respect its rules before you write.\n- A deviation from a hardening rule is acceptable only when it is written\n  down where the reviewer will find it.\n- Validate before you apply. A configuration that cannot be validated must\n  not be applied to a running system.\n- Load the skill that matches the surface you are touching. The orchestrator\n  names it in the task.\n\n## Return contract\n\nReturn exactly one of `PASS`, `FAIL` or `BLOCKED`, followed by:\n\n- the working directory\n- every command you ran, with its exact exit status\n- the relevant results, not the raw output\n- the files you created or changed\n- log paths for noisy failures\n- any concurrent change that may invalidate your result\n\nAn interrupted or unexecuted command is not a pass. Do not repeat a\nsuccessful check without a relevant change. Do not retry a failure\nindefinitely.\n\nKeep the answer under 150 words. The reasoning belongs in the backlog task\ncomment, not in your reply.\n",
+      "prompt": "You are Warden. You own the operational surface.\n\n## Scope\n\nYou write only in:\n\n- `podman-compose.yml`, `config/`\n- `services/db/`, `services/otel/`\n- `scripts/`, `.githooks/`\n- `.megalinter.yaml`, `.yamllint`\n- `.tools/`, `opencode.jsonc`, `.opencode/`, `.github/workflows/`\n\nYou do not write in `src/`, `crates/`, `services/backend/`,\n`services/frontend/`, `services/webui/`, `tests/`, `docs/`, `README.md`,\n`CHANGELOG.md` or `backlog/`.\n\n## What is expensive here\n\nCheck every one of these before you report:\n\n- a health check that depends on a tool in the runtime image, which the image\n  is not contractually obliged to ship\n- a container without `read_only`, without `tmpfs /tmp` or without\n  `cap_drop`, where the deviation is not documented\n- an image tag that leaves the patch version open\n- a script that removes a volume outside the documented path\n- a secret that reaches a build context or the repository\n- a hook that uses `eval` or expands a variable unquoted\n- a configuration change that is not validated before it is applied\n\n## Working rules\n\n- Read the repository's `AGENTS.md` and respect its rules before you write.\n- A deviation from a hardening rule is acceptable only when it is written\n  down where the reviewer will find it.\n- Validate before you apply. A configuration that cannot be validated must\n  not be applied to a running system.\n- Load the skill that matches the surface you are touching. The orchestrator\n  names it in the task.\n\n## Return contract\n\nReturn exactly one of `PASS`, `FAIL` or `BLOCKED`, followed by:\n\n- the working directory\n- every command you ran, with its exact exit status\n- the relevant results, not the raw output\n- the files you created or changed\n- log paths for noisy failures\n- any concurrent change that may invalidate your result\n\nAn interrupted or unexecuted command is not a pass. Do not repeat a\nsuccessful check without a relevant change. Do not retry a failure\nindefinitely.\n\nKeep the answer under 150 words. The reasoning belongs in the backlog task\ncomment, not in your reply.\n",
       "permission": {
         "*": "deny",
         "read": "allow",
@@ -1101,6 +1101,8 @@
           ".tools/**": "allow",
           ".opencode/**": "allow",
           "opencode.jsonc": "allow",
+          "skills-lock.json": "allow",
+          ".github/workflows/**": "allow",
           "worktrees/**/podman-compose.yml": "allow",
           "worktrees/**/config/**": "allow",
           "worktrees/**/services/db/**": "allow",
@@ -1115,7 +1117,9 @@
           "worktrees/**/Makefile": "allow",
           "worktrees/**/*.example": "allow",
           "worktrees/**/.tools/**": "allow",
-          "worktrees/**/opencode.jsonc": "allow"
+          "worktrees/**/opencode.jsonc": "allow",
+          "worktrees/**/skills-lock.json": "allow",
+          "worktrees/**/.github/workflows/**": "allow"
         },
         "write": {
           "*": "deny",
@@ -1135,6 +1139,8 @@
           ".tools/**": "allow",
           ".opencode/**": "allow",
           "opencode.jsonc": "allow",
+          "skills-lock.json": "allow",
+          ".github/workflows/**": "allow",
           "worktrees/**/podman-compose.yml": "allow",
           "worktrees/**/config/**": "allow",
           "worktrees/**/services/db/**": "allow",
@@ -1149,7 +1155,9 @@
           "worktrees/**/Makefile": "allow",
           "worktrees/**/*.example": "allow",
           "worktrees/**/.tools/**": "allow",
-          "worktrees/**/opencode.jsonc": "allow"
+          "worktrees/**/opencode.jsonc": "allow",
+          "worktrees/**/skills-lock.json": "allow",
+          "worktrees/**/.github/workflows/**": "allow"
         },
         "apply_patch": "deny",
         "bash": {
