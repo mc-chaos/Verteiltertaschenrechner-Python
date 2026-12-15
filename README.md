@@ -92,6 +92,20 @@ Bei laufendem Collector lädt das Skript die Änderung nach der Validierung per
 `SIGHUP` live nach. Weitere Details:
 [Debugging mit `otel-mcp`](docs/observability.md#debugging-mit-otel-mcp).
 
+## Anmeldung und Rollen
+
+Rechnen und Historie setzen eine Anmeldung über das Frontend (BFF) voraus:
+`POST /api/login` prüft Benutzername und Passwort gegen den lokalen
+Benutzer-Store in PostgreSQL; danach hält der Browser nur eine opake
+Session-ID als `HttpOnly`-Cookie (`calc_session`) — ein Access-Token liegt
+nicht im Browser-JavaScript. Es gibt die Rollen `admin` und `user`: Wer
+`user` ist, sieht die neuesten 10 eigenen Berechnungseinträge; `admin` sieht
+die Union der neuesten 10 Einträge je Nutzer (höchstens 30 Zeilen), und
+fremde Einzelabrufe antworten einheitlich mit `404`. Zwischen den Diensten
+stellt das Frontend kurzlebige RS256-Bearer-Tokens aus (JWKS unter
+`GET /auth/jwks`). Details, Bedrohungsmodell und Umsetzungsstand stehen in
+[`docs/auth.md`](docs/auth.md).
+
 ## Projektstruktur (Auszug)
 
 ```text
@@ -134,3 +148,14 @@ und `backend` (TASK-15) sowie die PostgreSQL-16-Integration mit
 `cbandy/pg_otel` (TASK-16). Details stehen im [`CHANGELOG.md`](CHANGELOG.md), in
 [`docs/observability.md`](docs/observability.md) und in
 [`ADR-005`](docs/adr/ADR-005-pg-otel-and-full-otlp-signals.md).
+
+Zur Authentifizierung (TASK-27) sind Login/Session/Logout mit CSRF,
+Argon2id-Passwort-Hashing, der lokale Token-Aussteller mit `GET /auth/jwks`,
+die Bearer-Prüfung im `backend` (`aud=backend`) mit Owner-Ableitung aus dem
+Token, der Schutz der Browser-API (`/api/calculate`, `/api/history`,
+`/api/results/{id}`) sowie der OTLP-Browser-Pfad mit gemintetem
+`aud=otlp-collector`-Token und Rate-Limit umgesetzt. Offen sind die
+calcops-Prüfung (`aud=calcops`, Scope `invoke`) inklusive Token-Exchange,
+die Collector-seitige Prüfung, die Admin-Nutzerverwaltung sowie
+Integration-/E2E-Tests. Siehe
+[`docs/auth.md`](docs/auth.md#umsetzungsstand).

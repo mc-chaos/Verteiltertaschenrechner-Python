@@ -10,6 +10,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`workflow.md`](workflow.md) — Branches, Worktrees, Merge-Gate und Commits.
 - [`quality.md`](quality.md) — Linter, Hooks und Testpyramide.
 - [`security.md`](security.md) — Sicherheitsregeln, Container-Härtung und Secrets.
+- [`auth.md`](auth.md) — Anmeldung, Rollen `admin`/`user`, per-User-Historie, Session- und Token-Konzept.
 - [`task-management.md`](task-management.md) — Arbeit mit der `backlog`-CLI.
 - [`architecture.md`](architecture.md) — Komponenten, SOAP- und Datenfluss.
 - [`observability.md`](observability.md) — OpenTelemetry-Pipeline und `otel-tui`.

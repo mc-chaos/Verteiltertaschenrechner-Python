@@ -1,0 +1,360 @@
+# Authentifizierung, Rollen und per-User-Historie
+
+Dieses Dokument beschreibt das Auth-Konzept des Projekts: Anmeldung über das
+Frontend (BFF), Rollen `admin`/`user`, getrennte Historie je Nutzer und
+kurzlebige Bearer-Tokens für die internen Dienstaufrufe. Es fasst die
+[Design-Spezifikation](superpowers/specs/2026-12-15-auth-multiuser-design.md),
+[PDR-001](pdr/PDR-001-auth-rollen-und-per-user-historie.md),
+[ADR-009](adr/ADR-009-lokale-session-auth-und-token-aussteller.md) und
+[ADR-010](adr/ADR-010-session-store-postgresql.md) zusammen und trennt
+ausdrücklich zwischen bereits umgesetztem Verhalten und geplanten Schritten
+(siehe [Umsetzungsstand](#umsetzungsstand)). Die allgemeinen
+Sicherheitsregeln des Stacks stehen in [`security.md`](security.md).
+
+## Überblick und Ziele
+
+Das Projekt war ursprünglich anonym: Jede Person konnte rechnen, und die
+Historie war eine gemeinsame Liste aller Einträge. Mit Multi-User-Auth gilt:
+
+- **Anmeldung** über Benutzername und Passwort gegen einen lokalen
+  Benutzer-Store in PostgreSQL. Das Frontend ist dabei BFF und
+  Session-Inhaber.
+- **Zwei Rollen:** `admin` und `user`. Konten und Rollen führt die Tabelle
+  `users`; Passwörter werden nur als Argon2id-Hash gespeichert.
+- **Historie je Nutzer:** Der Eigentümer eines Eintrags wird serverseitig aus
+  der geprüften Identität abgeleitet, nie aus einem Client-Feld. Die
+  Leseregeln hängen von der Rolle ab (Abschnitt [Konzept](#konzept)).
+- **Dienst-interne Absicherung:** Browser-Endpunkte, der SOAP-Aufruf
+  Frontend → Backend, die Aufrufe Backend → calcops und der OTLP-Eingang
+  werden geschützt. Dafür stellt das Frontend als lokaler Token-Aussteller
+  kurzlebige RS256-JWTs mit je einer Audience pro Empfänger aus.
+- **Health-Endpunkte bleiben ohne Authentifizierung erreichbar** und liefern
+  keine sensiblen Daten.
+
+Nicht in Phase 1 enthalten sind ein externer Identity Provider, SSO,
+OAuth/OIDC-Login-Flow, mTLS zwischen Diensten, TLS-Zwang in der lokalen
+Entwicklung, Self-Service-Registrierung, Passwort-Reset per E-Mail und
+Mehr-Faktor-Authentifizierung. Der dienst-interne Token-Vertrag ist so
+geschnitten, dass ein späterer Wechsel auf einen externen OIDC-Issuer die
+Prüflogik der Empfänger (Signatur über JWKS, `iss`, `exp`, `aud`, `typ`) nicht
+grundsätzlich neu erfinden muss; die Entscheidung steht in ADR-009.
+
+## Konzept
+
+### Authentifizierung und Autorisierung
+
+**Authentifizierung** (wer ist die Person?) erfolgt im Browser ausschließlich
+über die Session: `POST /api/login` prüft Benutzername und Passwort gegen
+`users`. Unbekannter Nutzer, deaktivierter Nutzer und falsches Passwort
+antworten einheitlich mit `401` und der Meldung „Anmeldung fehlgeschlagen.“,
+ohne zu offenbaren, ob der Nutzer existiert. Das Login-Schema erlaubt nur
+`username` und `password`; unbekannte Felder werden abgewiesen.
+
+**Autorisierung** (was darf diese Identität?) entscheidet danach je
+Endpunkt: Die Rolle kommt aus der `users`-Zeile (die Session-Abfrage joint
+sie bei jedem Request mit), der Eigentümer `owner_sub` wird aus der
+geprüften Identität gesetzt. Für dienst-interne Aufrufe leiten die Empfänger
+den Eigentümer aus dem verifizierten Token ab — das Backend setzt
+`owner_sub`/`owner_name` aus `sub`/`name` des Tokens und ignoriert jede
+Client-Angabe.
+
+### Rollen und Leseregeln für die Historie
+
+- **`user`:** sieht die neuesten 10 **eigenen** Einträge, neueste zuerst
+  (`created_at DESC, id DESC`). Fremde Einträge sind in der Liste nicht
+  sichtbar.
+- **`admin`:** sieht in der Historie die **Union der neuesten 10 Einträge je
+  Nutzer**, insgesamt höchstens 30 Zeilen. Das ist eine reine
+  Anzeige-Grenze, keine Retention: Gelöscht wird dadurch nichts, und
+  `admin`-Einträge werden nicht automatisch getrimmt.
+- **Einzelabruf** `GET /api/results/{id}`: Der Eigentümer liest seinen
+  Eintrag immer. Fremde `done`- und `error`-Einträge sind nur für `admin`
+  lesbar; fremde `timeout`-Einträge sind auch für `admin` nicht lesbar.
+  Jeder Fehlschlag — nicht vorhanden, fremd oder verborgen — antwortet mit
+  derselben `404` in gleicher Struktur, sodass die Existenz fremder
+  Einträge nicht offengelegt wird. Die Prüfung erfolgt serverseitig.
+
+Herrenlose Alt-Einträge ohne Eigentümer werden per Migration dem Platzhalter
+`admin` zugeordnet (Migrationen 001 und 003); nichts wird dabei gelöscht
+oder verborgen.
+
+### Session statt Access-Token im Browser
+
+Der Browser erhält **nie ein Access-Token** — keine Token in JavaScript,
+`localStorage`/`sessionStorage`, URLs oder Request-Bodies öffentlicher
+Aufrufe. Er hält nur eine opake, zufällige Session-ID als Cookie
+(`calc_session`):
+
+- Cookie-Attribute: `HttpOnly`, `SameSite=Lax`, `Path=/`; das Attribut
+  `Secure` wird nur gesetzt, wenn die Anfrage über TLS ankommt.
+- Die Session ist serverseitig in PostgreSQL (`sessions`). Gespeichert wird
+  nur der SHA-256-Hash der Session-ID (`id_hash`), nicht die rohe ID; ein
+  Leak der Tabelle legt daher keine verwendbaren Session-IDs offen.
+- Lebensdauer: absolute Obergrenze (12 h, über `expires_at`) und
+  Inaktivitätsgrenze (30 min, über `last_seen`) werden bei jedem Zugriff
+  serverseitig geprüft; abgelaufene Sessions werden gelöscht. Ein noch
+  vorhandenes Cookie ohne gültige Datenbankzeile ist ungültig.
+- Der Logout beendet die aktuelle Session und löscht beide Cookies.
+  Rollenwechsel und Deaktivierung zerstören dagegen alle Sessions des
+  betroffenen Nutzers, sodass eine Neuanmeldung nötig ist; die dafür
+  vorgesehene Store-Methode (`delete_for_user`) existiert, die
+  Admin-Verwaltung selbst ist noch offen (siehe Umsetzungsstand).
+
+### CSRF-Schutz (Double-Submit)
+
+Zusätzlich zur Session setzt das Frontend ein zweites Cookie (`calc_csrf`,
+nicht `HttpOnly`, `SameSite=Lax`, ebenfalls `Path=/`), das die SPA lesen
+kann. Zustandsändernde Browser-Requests (`POST /api/calculate`,
+`POST /api/logout`) müssen denselben Wert im Header `X-CSRF-Token` senden;
+der Server vergleicht ihn in konstanter Zeit mit dem in der Session
+gespeicherten `csrf_secret`. Beide Werte werden bei jedem Login neu erzeugt.
+Fehlt die Session, antwortet der Schutz mit `401`; bei gültiger Session und
+fehlendem oder falschem CSRF-Token mit `403`. `POST /api/login` ist von
+diesem Session-CSRF ausgenommen, weil noch keine Session existiert.
+
+### Token-Aussteller im BFF (RS256/JWKS)
+
+Zwischen den Diensten authentifiziert sich das Frontend nicht über die
+Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
+
+- **Aussteller:** Das Frontend-Prozess erzeugt den Signierschlüssel zur
+  Laufzeit (RSA-2048) oder lädt ihn aus einem nicht versionierten lokalen
+  PEM. Öffentlich wird nur der öffentliche Schlüssel über `GET /auth/jwks`
+  veröffentlicht (Schlüssel-ID `kid` als gekürzter Fingerprint des
+  öffentlichen Schlüssels; eine Instanz veröffentlicht genau einen
+  Schlüssel).
+- **Claims:** `iss` (stabiler lokaler Issuer), `sub` (stabile
+  Nutzer-Identität, im Code die `users.id` als String), `aud` (genau ein
+  Ziel), `typ=at+jwt`, `iat`, `exp` (Lebensdauer standardmäßig 60 s),
+  optional `scope` sowie die nicht-autorisierenden Anzeige-Claims `name`
+  und `role`.
+- **Selbstprüfung der Empfänger:** Backend (und geplant: calcops) prüfen
+  Signatur über JWKS, `iss`, `exp`, `aud`, `typ` und gegebenenfalls
+  `scope` selbst und schlagen bei fehlender Konfiguration fehl (**fail
+  closed**), statt offen zu werden. Das Backend lädt die JWKS bei unbekanntem
+  `kid` einmalig neu; ist der Aussteller nicht erreichbar, wird das Token
+  abgewiesen.
+- **Kein Passthrough:** Ein Token gilt nur für seine eine Audience; ein
+  `aud=backend`-Token ist für calcops oder den OTLP-Eingang ungültig. Für
+  den noch offenen Aufruf Backend → calcops ist ein RFC-8693-artiger
+  Token-Exchange vorgesehen (Beschluss aus den Schwesterprojekten), kein
+  Durchreichen des Backend-Tokens.
+
+## Architektur
+
+### Komponenten und Verantwortung
+
+| Komponente | Rolle im Auth-Modell |
+|---|---|
+| `webui` (nginx) | Statische SPA und Reverse-Proxy; keine Token-Prüfung, keine Session-Kenntnis. Reicht `/api/*` und `/otel/*` an `frontend` weiter. |
+| `frontend` (BFF) | Session-Inhaber und lokaler Token-Aussteller. Prüft Browser-Sessions und CSRF, setzt den Eigentümer aus der Session, stellt JWKS bereit und ruft Backend und OTLP-Eingang mit dienst-internen Tokens auf. |
+| `backend` | Prüft Bearer-Tokens mit `aud=backend` selbst, leitet `owner_sub`/`owner_name` aus dem verifizierten Token ab, validiert Eingaben, persistiert und publiziert. |
+| `calcops` (`calc-add` usw.) | Reine Rechenfunktion ohne Benutzerkontext. Die Bearer-Prüfung mit `aud=calcops` und Scope `invoke` ist geplant; aktuell ist `/compute` im `core_net` noch ohne Token-Prüfung erreichbar. |
+| OTLP-Eingang | Das Frontend proxyt den Browser-OTLP-Pfad nur nach gültiger Session und leitet ihn mit einem `aud=otlp-collector`-Token an den Collector weiter. Eine Collector-seitige Prüfung ist die spätere Ausbaustufe und noch offen. |
+| `db` (PostgreSQL) | Speichert `users`, `sessions` und `calculations`; die native DB-Auth mit getrennten DB-Rollen bleibt bestehen. |
+| `mq` (Redis) | Unverändert; kein Benutzerkontext im Stream-Payload außer dem bereits serverseitig gesetzten Eigentümer im Berechnungsdatensatz. |
+
+Vertrauensgrenzen: Der Browser ist nicht vertrauenswürdig und erhält nie ein
+Access-Token. `webui`/nginx ist nur Transport-Proxy, keine
+Auth-Entscheidungsstelle. Das Frontend ist die einzige Komponente, die
+Browser-Sessions ausstellt und prüft. Backend und calcops vertrauen keiner
+Identitätsbehauptung des Frontends, sondern verifizieren das Token selbst.
+
+### Browser-Endpunkte (Spezifikation 5.1)
+
+Alle Browser-Endpunkte liegen unter `/api/` (von `webui` an `frontend`
+proxied) und antworten JSON. Zustandsändernde Requests erfordern
+`X-CSRF-Token` passend zum CSRF-Cookie.
+
+| Methode/Pfad | Auth | Zweck |
+|---|---|---|
+| `POST /api/login` | keine (Spezifikation: rate-limitiert) | Anmeldung; setzt Session- und CSRF-Cookie, liefert `{"user":{"name":"…","role":"…"}}` |
+| `POST /api/logout` | Session + CSRF | Beendet die aktuelle Session, löscht beide Cookies (`204`) |
+| `GET /api/session` | Session | Aktuelle Identität/Rolle für die UI-Initialisierung |
+| `POST /api/calculate` | Session + CSRF | Berechnung wie bisher; Eigentümer aus der Session |
+| `GET /api/history` | Session | Letzte Einträge gemäß Rollen-Leseregel |
+| `GET /api/results/{id}` | Session | Einzelabruf; `404` bei nicht vorhanden, fremd oder verborgen |
+| `GET /api/otlp/token` | Session | *Spezifikation:* kurzlebigen OTLP-Token für direkt sendendes Browser-OTLP — im Code nicht vorhanden, stattdessen proxyt das Frontend (siehe Umsetzungsstand) |
+| `GET /api/health` | keine | Readiness/Liveness wie bisher |
+| `GET /auth/jwks` | keine (nur öffentliche Schlüssel) | JWKS des lokalen Ausstellers |
+
+### Dienst-interne Endpunkte (Spezifikation 5.2)
+
+| Aufruf | Auth-Vertrag |
+|---|---|
+| `frontend` → `backend`, SOAP `POST /ws/calculator` | `Authorization: Bearer <jwt>` mit `aud=backend`, `typ=at+jwt`; Identität (`sub`, `name`) reist im Token, der SOAP-Body erhält kein Client-`owner`-Feld |
+| `backend` → `calcops`, `POST /compute` | *Geplant:* `Authorization: Bearer <jwt>` mit `aud=calcops`, `scope=invoke`, `typ=at+jwt`; der bestehende JSON-Vertrag (`operand_a`, `operand_b`) bleibt unverändert |
+| `frontend` → OTLP-Collector | `Authorization: Bearer <jwt>` mit `aud=otlp-collector`, `typ=at+jwt` |
+
+Token-Fluss für eine Berechnung: Browser (Session-Cookie) → Frontend
+(Bearer, `aud=backend`) → Backend (künftig Bearer, `aud=calcops` mit
+`scope=invoke`, per Token-Exchange) → calcops.
+
+### Datenmodell
+
+Die Tabellen entstehen über die Migrationen in
+[`services/db/migrations/`](../services/db/migrations/):
+
+- **`users`** (Migration 002): `id` (BIGSERIAL), `username` (eindeutig),
+  `password_hash` (Argon2id, kein Klartext), `role` (`admin` oder `user`,
+  per CHECK), `created_at`, `disabled`. Deaktivierte Nutzer können sich
+  nicht anmelden. Die Spezifikation und PDR-001 sehen Startnutzer
+  (`admin`, `user1`, `user2`) über einen Seed-Mechanismus vor; ein solcher
+  Seed ist im Code nicht vorhanden (siehe Umsetzungsstand).
+- **`sessions`** (Migration 002): `id_hash` (Primärschlüssel, nur der Hash
+  der Session-ID), `user_id` (Fremdschlüssel auf `users` mit
+  `ON DELETE CASCADE`), `created_at`, `expires_at` (absolute Grenze),
+  `csrf_secret`, `last_seen` (Inaktivitätsprüfung). Indizes auf `user_id`
+  und `expires_at`; das Aufräumen abgelaufener Sessions erfolgt best-effort
+  beim Zugriff.
+- **`calculations`-Erweiterung** (Migrationen 001 und 003): `owner_sub`
+  (autoritativer Eigentümer, maßgeblich für Berechtigungen), `owner_name`
+  (reine Anzeige) und `status` (`done`, `error`, `timeout`, per CHECK),
+  danach als `NOT NULL` erzwungen. Index auf
+  `(owner_sub, created_at DESC, id DESC)` für die Historien-Abfragen.
+
+### Fehlersemantik 401/403/404
+
+- **401 Unauthorized:** fehlende, abgelaufene oder ungültige Session bzw.
+  fehlendes/ungültiges Token. Browser-Antworten tragen
+  `WWW-Authenticate: Session`; Token-Antworten des Backends
+  `WWW-Authenticate: Bearer realm="verteilter-taschenrechner", error="invalid_token"`
+  (im SOAP-Fault des Backends). Der Körper ist ein einheitliches
+  deutschsprachiges Fehlerobjekt ohne interne Details.
+- **403 Forbidden:** nur bei **gültiger** Identität ohne Berechtigung, etwa
+  falsches CSRF-Token bei gültiger Session oder eine Rolle, die der Dienst
+  nicht zulässt. Für fremde Einzelabrufe wird bewusst **nicht** 403,
+  sondern 404 geliefert.
+- **404 Not Found:** Ressource existiert nicht **oder** darf nicht
+  offengelegt werden (fremde bzw. verborgene Einträge). Text und Struktur
+  sind in beiden Fällen identisch.
+- **429 Too Many Requests:** Rate-Limit erreicht, mit `Retry-After`
+  (beispielsweise beim OTLP-Minting). **5xx**-Antworten leaken keine
+  Auth-Details; fehlt die Auth-Konfiguration, schlagen geschützte Endpunkte
+  fehl statt offen zu werden.
+
+## Bedrohungsmodell
+
+### Schutzgüter (Assets)
+
+| Asset | Schutzziel |
+|---|---|
+| Passwörter | Vertraulichkeit; nur als Argon2id-Hash speichern, nie im Klartext in DB, Logs oder Fehlermeldungen |
+| Session-IDs und CSRF-Secrets | Vertraulichkeit; die rohe Session-ID nur im `HttpOnly`-Cookie, in der DB nur ihr Hash |
+| Dienst-Bearer-Tokens | Vertraulichkeit und Einmaligkeit je Empfänger; kurzlebig, nie im Browser |
+| Signierschlüssel des Token-Ausstellers | Vertraulichkeit; nie ins Repository, öffentliche Schlüssel nur über JWKS |
+| Historie (Berechnungen je Nutzer) | Vertraulichkeit je Eigentümer; keine Existenz-Offenbarung fremder Einträge |
+
+### Angreifer
+
+- **Bösartiger oder kompromittierter Browser-Client:** versucht, fremde
+  Historie zu lesen, fremde Berechnungen unter fremdem Namen einzureichen
+  oder ohne Session zu rechnen.
+- **Netz-Angreifer innerhalb des Stacks:** erreicht `core_net`-Dienste
+  direkt (etwa `calcops` oder den Collector) und versucht, sie ohne Token
+  oder unter fremder Identität aufzurufen.
+- **Diebstahl von Cookies oder Tokens:** gestohlene Session-Cookies oder
+  Bearer-Tokens werden wiederverwendet, solange sie gültig sind.
+
+### Gegenmaßnahmen je Bedrohung
+
+| Bedrohung | Gegenmaßnahme |
+|---|---|
+| XSS im Browser liest Tokens aus | Session-Cookie ist `HttpOnly`; Access-Tokens erscheinen nicht in JavaScript, `localStorage`/`sessionStorage` oder URLs. Skript aus fremdem Kontext kommt an die Session-ID nicht heran. |
+| CSRF: angesteuerte zustandsändernde Requests mit fremdem Cookie | `SameSite=Lax` auf beiden Cookies plus Double-Submit: `X-CSRF-Token`-Header wird mit dem serverseitigen Session-Secret verglichen; beide Werte entstehen bei jedem Login neu. |
+| Session-Diebstahl / DB-Leak von Sessions | In der DB steht nur der SHA-256-Hash der Session-ID; absolute Lebensdauer (12 h) und Inaktivitätsgrenze (30 min) werden serverseitig erzwungen; Logout und (geplant) Rollenwechsel/Deaktivierung invalidieren serverseitig. |
+| Missbrauch gestohlener oder fremder Dienst-Tokens | RS256-Signatur über JWKS, Prüfung von `iss`, `exp`, `aud`, `typ=at+jwt` durch jeden Empfänger selbst, kurze TTL (60 s), genau eine Audience je Token; calcops wird zusätzlich `scope=invoke` verlangen. Kein Token für einen Empfänger gilt bei einem anderen. |
+| Passwort-Diebstahl (DB-Leak) | Argon2id-Hash mit OWASP-Richtwert (`time_cost=3`, `memory_cost=65536` KiB, `parallelism=4`), zufälliges Salt je Passwort; Klartext verlässt die Hashfunktion nie. |
+| Leaks über Logs und Fehlermeldungen | Logs enthalten keine Passwörter, Session-IDs, Bearer-Tokens, CSRF-Secrets oder Signierschlüssel; erlaubt sind pseudonyme Felder (`user_id`/`owner_sub`, Rolle, Request-ID, Ergebniscode). Fehlermeldungen sind deutsch, knapp und einheitlich (`401` beim Login, `404` beim Einzelabruf). Das OTLP-Minting ist pro Nutzer rate-limitiert (30 Anfragen je 60-s-Fenster, `429` mit `Retry-After`); für `/api/` greift zusätzlich das allgemeine Gateway-Limit aus [`security.md`](security.md). |
+| Existenzprobe über Fehlercodes | Fremde, verborgene und nicht vorhandene Einträge antworten identisch mit `404`; Login-Fehler sind unabhängig von der Ursache einheitlich. |
+
+### Restrisiken und offene Punkte
+
+- **Direktaufruf im `core_net`:** Solange calcops keine Token-Prüfung hat
+  und der Collector das OTLP-Token nicht selbst prüft, kann ein Akteur mit
+  Netz-Zugang im `core_net` diese Dienste ohne Token erreichen. Die
+  Schutzmaßnahme ist geplant (Umsetzungsstand).
+- **Kein TLS-Zwang lokal:** Ohne TLS fehlt das `Secure`-Attribut am Cookie;
+  ein Netz-Angreifer außerhalb des Stacks könnte Session-Cookies im
+  Klartext abfangen. Für gehärteten Betrieb ist eine TLS-Terminierung
+  vorzusehen.
+- **Replay innerhalb der TTL:** Ein gestohlenes kurzlebiges Token ist bis
+  zu seiner Ablaufzeit (60 s) gültig; es gibt keine Replay-Sperre (etwa
+  per `jti`). Die kurze Lebensdauer begrenzt das Fenster.
+- **Kein dediziertes Login-Rate-Limit in der Anwendung:** Die Spezifikation
+  sieht ein Rate-Limit für `POST /api/login` vor; im Frontend-Code gibt es
+  dafür keinen eigenen Limiter (es greift nur das allgemeine Gateway-Limit
+  für `/api/` aus [`security.md`](security.md)). Brute-Force-Schutz auf
+  Kontoebene ist offen.
+- **Schlüsselrotation:** Eine Instanz veröffentlicht genau einen Schlüssel;
+  Rotation mit mehreren aktiven `kid`s ist vorgesehen, in Phase 1 aber
+  manuell über die Laufzeit-Erzeugung bzw. ein geladenes PEM.
+- **Kein MFA, keine Selbstregistrierung, kein Passwort-Reset:** Phase-1
+  bewusste Negativ-Abgrenzung; Passwortsicherheit hängt an der
+  Argon2id-Härtung und an der Geheimhaltung von `config/local-secrets.conf`.
+
+## Umsetzungsstand
+
+### Umgesetzt
+
+- **Login, Session, Logout und CSRF:** `POST /api/login` (einheitliche
+  `401`-Meldung bei unbekanntem, deaktiviertem Nutzer oder falschem
+  Passwort), `GET /api/session` und `POST /api/logout` (beendet die
+  aktuelle Session, löscht beide Cookies). Session-Store in PostgreSQL mit
+  Hash-only-Speicherung, absoluter Grenze, Inaktivitätsgrenze und
+  CSRF-Prüfung gegen das serverseitige Secret.
+- **Passwort-Hashing:** Argon2id über `argon2-cffi` mit den Parametern aus
+  dem Bedrohungsmodell; Verifikation liefert für leere/fremde Hashformate
+  `False` statt einer Ausnahme.
+- **Token-Aussteller und JWKS:** Das Frontend stellt RS256-Tokens mit
+  `typ=at+jwt` und je einer Audience aus (`aud=backend`,
+  `aud=otlp-collector`; `scope` ist im Aussteller bereits unterstützt) und
+  veröffentlicht die öffentliche JWKS unter `GET /auth/jwks`.
+- **Backend-Bearer-Prüfung:** `POST /ws/calculator` verlangt ein
+  `aud=backend`-Token, prüft Signatur/Claims selbst (JWKS-Abruf mit
+  einmaligem Reload bei unbekanntem `kid`, fail closed), verlangt eine
+  Rolle `admin` oder `user` und leitet `owner_sub`/`owner_name` aus dem
+  verifizierten Token ab. Fehler werden als SOAP-Fault mit `401` bzw.
+  `403` abgebildet.
+- **Browser-API-Schutz:** `POST /api/calculate` erfordert Session + CSRF,
+  lehnt unbekannte/deaktivierte Nutzer ab und mintet ein
+  `aud=backend`-Token für den SOAP-Aufruf. `GET /api/history` liefert die
+  rollenbasierte Historie (user: 10 eigene; admin: Union, max. 30).
+  `GET /api/results/{id}` liefert nur sichtbare Einträge und sonst
+  einheitlich `404`.
+- **OTLP-Browser-Pfad:** `POST /otel/v1/traces`, `/metrics` und `/logs`
+  erfordern eine gültige Session; das Frontend mintet je Weiterleitung ein
+  `aud=otlp-collector`-Token und begrenzt das Minting pro Nutzer
+  (30/60 s, `429` mit `Retry-After`). Der Endpunkt `GET /api/otlp/token`
+  aus der Spezifikation ist dafür nicht vorhanden; der Proxy-Pfad ist die
+  gewählte Variante bei gleichem Token-Vertrag.
+
+### Geplant / offen
+
+- **calcops-Prüfung und Token-Exchange:** `POST /compute` soll
+  `aud=calcops` mit `scope=invoke` verlangen (fail closed). Dafür ist ein
+  RFC-8693-artiger Token-Exchange am BFF vorgesehen (Beschluss aus den
+  Schwesterprojekten), kein Passthrough des Backend-Tokens. Aktuell sendet
+  der Backend-Client kein `Authorization`-Header und calcops prüft keines.
+- **Collector-seitige Prüfung:** Dass der Collector das
+  `aud=otlp-collector`-Token selbst verifiziert (und im OIDC-Ausbau gegen
+  den externen Issuer), ist die spätere Stufe; heute prüft nur das
+  Frontend die Session und mintet das Token.
+- **Admin-Nutzerverwaltung:** Anlegen/Deaktivieren von Nutzern und
+  Rollenwechsel über die API sind offen. Die Store-Methode zum Löschen
+  aller Sessions eines Nutzers ist vorhanden, hat aber noch keinen
+  aufrufenden Endpunkt. Ebenso ist der in Spezifikation/PDR vorgesehene
+  Seed der Startnutzer im Code noch nicht vorhanden.
+- **Integration- und E2E-Tests:** Die Unit-Tests der Auth-Module
+  (Passwörter, Sessions, Token, Backend-Prüfung, Historien-Leseregeln,
+  OTLP-Pfad) sind vorhanden; die in der Spezifikation (Abschnitt 9)
+  vorgesehenen Integrations-, Playwright- und Negativtests gegen den
+  laufenden Stack stehen noch aus.
+
+## Quellen
+
+- [Design-Spezifikation Auth (2026-12-15)](superpowers/specs/2026-12-15-auth-multiuser-design.md)
+- [PDR-001: Authentifizierung, Rollen und per-User-Historie](pdr/PDR-001-auth-rollen-und-per-user-historie.md)
+- [ADR-009: Lokale Session-Auth im BFF plus lokaler RS256-Token-Aussteller](adr/ADR-009-lokale-session-auth-und-token-aussteller.md)
+- [ADR-010: Session-Store in PostgreSQL](adr/ADR-010-session-store-postgresql.md)
+- [`security.md`](security.md) — allgemeine Sicherheitsregeln des Stacks
