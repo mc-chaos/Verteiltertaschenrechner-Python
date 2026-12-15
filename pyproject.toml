@@ -22,6 +22,8 @@ dependencies = [
   "opentelemetry-instrumentation-httpx>=0.49b0",
   "opentelemetry-instrumentation-asyncpg>=0.49b0",
   "opentelemetry-instrumentation-redis>=0.49b0",
+  "pyjwt[crypto]>=2.15.1",
+  "argon2-cffi>=25.1.0",
 ]
 
 [tool.uv]
