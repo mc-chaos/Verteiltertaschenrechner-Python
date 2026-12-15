@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated, Any, Literal, Protocol, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
@@ -534,10 +534,28 @@ def create_frontend_app(
             raise _unauthorized()
         return identity
 
+    async def require_csrf(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> None:
+        """Prüft den ``X-CSRF-Token``-Header gegen das Session-Secret.
+
+        Args:
+            request: Eingehender Browser-Request.
+            session: Bereits geprüfte Session-Identität.
+
+        Raises:
+            HTTPException: ``403`` bei fehlendem oder falschem Token.
+        """
+        store = _require(services.session_store, "Session-Store")
+        if not store.validate_csrf(request.headers.get("X-CSRF-Token"), session):
+            raise HTTPException(status_code=403, detail="Das CSRF-Token ist ungültig.")
+
     @app.post("/api/calculate", response_model=CalculationRecord)
     async def calculate(
         payload: CalculateApiRequest,
         session: Annotated[SessionIdentity, Depends(require_session)],
+        _csrf: Annotated[None, Depends(require_csrf)],
     ) -> CalculationRecord:
         """Führt eine Berechnung über SOAP und den Redis-Stream aus."""
         soap = _require(services.soap_client, "SOAP-Client")
@@ -648,11 +666,40 @@ def create_frontend_app(
             )
 
     @app.get("/api/history")
-    async def get_recent_records() -> dict[str, list[CalculationRecord]]:
-        """Liefert die letzten zehn Berechnungen aus PostgreSQL."""
+    async def get_recent_records(
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> dict[str, list[CalculationRecord]]:
+        """Liefert die für die Session sichtbare Historie aus PostgreSQL."""
         reader = _require(services.recent_reader, "Historien-Reader")
-        records = await reader.fetch_latest_ten()
-        return {"items": records[:10]}
+        records = await reader.fetch_history(
+            role=session.role,
+            owner_sub=str(session.user_id),
+        )
+        return {"items": records}
+
+    @app.get("/api/results/{result_id}", response_model=CalculationRecord)
+    async def get_result(
+        result_id: UUID,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> CalculationRecord:
+        """Liefert einen einzelnen sichtbaren Eintrag oder eine einheitliche ``404``.
+
+        Raises:
+            HTTPException: ``404``, wenn der Eintrag unbekannt oder nicht
+                sichtbar ist; die Fälle sind bewusst nicht unterscheidbar.
+        """
+        reader = _require(services.recent_reader, "Historien-Reader")
+        record = await reader.fetch_by_id(
+            result_id,
+            session.role,
+            str(session.user_id),
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Der Eintrag wurde nicht gefunden.",
+            )
+        return record
 
     @app.post("/otel/v1/traces")
     async def proxy_otlp_traces(request: Request) -> Response:
@@ -729,23 +776,6 @@ def create_frontend_app(
             status_code=200 if db_ok and mq_ok else 503,
             content=payload,
         )
-
-    async def require_csrf(
-        request: Request,
-        session: Annotated[SessionIdentity, Depends(require_session)],
-    ) -> None:
-        """Prüft den ``X-CSRF-Token``-Header gegen das Session-Secret.
-
-        Args:
-            request: Eingehender Browser-Request.
-            session: Bereits geprüfte Session-Identität.
-
-        Raises:
-            HTTPException: ``403`` bei fehlendem oder falschem Token.
-        """
-        store = _require(services.session_store, "Session-Store")
-        if not store.validate_csrf(request.headers.get("X-CSRF-Token"), session):
-            raise HTTPException(status_code=403, detail="Das CSRF-Token ist ungültig.")
 
     @app.post("/api/login")
     async def login(

@@ -96,6 +96,19 @@ class RecentCalculationsReaderProtocol(Protocol):
         """Liefert die zehn neuesten Berechnungen."""
         ...
 
+    async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
+        """Liefert die für Rolle und Eigentümer sichtbare Historie."""
+        ...
+
+    async def fetch_by_id(
+        self,
+        calculation_id: UUID | str,
+        role: str,
+        owner_sub: str,
+    ) -> CalculationRecord | None:
+        """Liefert einen sichtbaren Einzeleintrag oder ``None``."""
+        ...
+
     async def ping(self) -> bool:
         """Prüft die Datenbank-Erreichbarkeit."""
         ...
