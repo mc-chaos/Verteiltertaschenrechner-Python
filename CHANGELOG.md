@@ -9,6 +9,11 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- GPL-3.0-Lizenz und GitHub-Security-Automatisierung mit PR-basiertem
+  Schreiben auf `origin/main` (siehe
+  [ADR-008](docs/adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)
+  und [`docs/workflow.md`](docs/workflow.md)).
+
 - Der neue `commit-msg`-Hook `060-role-write-scope` erzwingt für jeden
   Nicht-Merge-Commit einen `Role:`-Trailer und prüft gestagte Pfade gegen die
   Schreibhoheit der Rolle aus [docs/workflow.md](docs/workflow.md) Abschnitt 7.

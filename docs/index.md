@@ -26,6 +26,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`adr/ADR-005-pg-otel-and-full-otlp-signals.md`](adr/ADR-005-pg-otel-and-full-otlp-signals.md)
 - [`adr/ADR-006-berechnungs-microservices.md`](adr/ADR-006-berechnungs-microservices.md)
 - [`adr/ADR-007-oeffentliches-github-repository.md`](adr/ADR-007-oeffentliches-github-repository.md)
+- [`adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md`](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)
 
 ## Projektgedächtnis
 
