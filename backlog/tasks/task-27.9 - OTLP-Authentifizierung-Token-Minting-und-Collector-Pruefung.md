@@ -1,9 +1,10 @@
 ---
 id: TASK-27.9
 title: 'OTLP-Authentifizierung: Token-Minting und Collector-Pruefung'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-15 18:09'
+updated_date: '2026-12-15 21:22'
 labels: []
 dependencies: []
 parent_task_id: TASK-27
