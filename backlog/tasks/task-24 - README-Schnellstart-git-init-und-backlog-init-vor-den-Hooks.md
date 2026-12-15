@@ -1,10 +1,10 @@
 ---
 id: TASK-24
 title: 'README-Schnellstart: git init und backlog init vor den Hooks'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 17:32'
-updated_date: '2026-12-15 17:32'
+updated_date: '2026-12-15 17:34'
 labels: []
 dependencies: []
 ordinal: 34000
