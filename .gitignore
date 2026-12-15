@@ -24,3 +24,4 @@ config/local-secrets.conf
 .cursor/
 # Projektlokale oh-my-opencode-Konfiguration ist Teil des Projekts
 !.opencode/oh-my-opencode-slim.json
+.security/sentinel-allowlist.json
