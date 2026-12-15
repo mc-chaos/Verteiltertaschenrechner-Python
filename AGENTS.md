@@ -49,6 +49,13 @@ unter [`docs/index.md`](docs/index.md).
   Eine Nachricht mit dem Betreff „Ping“ wird immer mit dem Betreff „Pong“
   beantwortet, samt kurzer Bestätigung, dass der Bus erreichbar ist. Ein „Pong“
   wird nicht beantwortet: Der Round-Trip endet mit dem Pong.
+- **Kontext-Kompaktierung:** Wird der Kontext zu groß, kann die
+  Orchestrator-Sitzung ein `/compact` per Bus bestellen: `bus_send` an
+  `opencode-slim-test` mit `kind: task`, `subject: "Bestellung: /compact"`,
+  `state: submitted`, `refs: {"project": "<eigene Projekt-ID>"}` und einem kurzen
+  Grund im Text. Der Bus-Watcher im Workroot erkennt dieses Muster und löst die
+  Kompression aus; ein eigenes Werkzeug gibt es nicht. Die Antwort ist ein Event
+  (`completed` heißt gesendet, nicht ausgeführt).
 - **Qualitätsschranken:** `shellcheck`, `taplo`, `yamllint`, `ruff`, `pyright`,
   `pytest`, `bats` müssen vor dem Merge grün sein.
 
