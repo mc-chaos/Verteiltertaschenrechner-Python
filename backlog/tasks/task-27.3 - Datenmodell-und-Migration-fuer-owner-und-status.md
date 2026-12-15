@@ -1,9 +1,10 @@
 ---
 id: TASK-27.3
 title: Datenmodell und Migration fuer owner und status
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:09'
+updated_date: '2026-12-15 18:25'
 labels: []
 dependencies: []
 parent_task_id: TASK-27
