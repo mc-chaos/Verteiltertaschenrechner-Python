@@ -41,6 +41,7 @@ from services.backend.repository import (
 )
 from services.backend.worker import CalculationWorker, WorkerOverloadedError
 from services.shared.db_pool import reset_stateless_pg_connection
+from services.shared.migrations import MigrationConnection, ensure_schema
 from services.shared.models import Operator
 from services.shared.otel import (
     OtelStdlibLoggingHandler,
@@ -219,6 +220,9 @@ def create_backend_app(
                 reset=reset_stateless_pg_connection,
             )
             pool = created_pool
+            if hasattr(pool, "acquire"):
+                async with pool.acquire() as connection:  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                    await ensure_schema(cast(MigrationConnection, connection))
             repository_instance = CalculationRepository(pool)
             application.state.repository = repository_instance
             application.state.pool = pool

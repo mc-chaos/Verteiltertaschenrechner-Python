@@ -16,10 +16,10 @@ from typing import cast
 
 import httpx
 import pytest
-import services.backend.calc_client as calc_client_module
 from pydantic import ValidationError
-from services.backend.calc_client import CalculationUnavailableError, HttpCalculationClient
 
+import services.backend.calc_client as calc_client_module
+from services.backend.calc_client import CalculationUnavailableError, HttpCalculationClient
 from services.backend.config import BackendSettings
 from services.shared.models import Operator
 

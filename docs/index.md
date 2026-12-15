@@ -14,6 +14,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`architecture.md`](architecture.md) — Komponenten, SOAP- und Datenfluss.
 - [`observability.md`](observability.md) — OpenTelemetry-Pipeline und `otel-tui`.
 - [`session-log.md`](session-log.md) — Sitzungsprotokoll (S-001 ff.).
+- [`abnahme.md`](abnahme.md) — Checkliste für die menschliche Abnahme (TASK-26).
 
 ## Architekturentscheidungen (ADRs)
 
@@ -25,6 +26,14 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`adr/ADR-005-pg-otel-and-full-otlp-signals.md`](adr/ADR-005-pg-otel-and-full-otlp-signals.md)
 - [`adr/ADR-006-berechnungs-microservices.md`](adr/ADR-006-berechnungs-microservices.md)
 - [`adr/ADR-007-oeffentliches-github-repository.md`](adr/ADR-007-oeffentliches-github-repository.md)
+- [`adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md`](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)
+- [`adr/ADR-009-lokale-session-auth-und-token-aussteller.md`](adr/ADR-009-lokale-session-auth-und-token-aussteller.md)
+- [`adr/ADR-010-session-store-postgresql.md`](adr/ADR-010-session-store-postgresql.md)
+
+## Product Decision Records (PDRs)
+
+- [`pdr/index.md`](pdr/index.md) — Übersicht der Product Decision Records.
+- [`pdr/PDR-001-auth-rollen-und-per-user-historie.md`](pdr/PDR-001-auth-rollen-und-per-user-historie.md)
 
 ## Projektgedächtnis
 
@@ -35,6 +44,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 
 - [`superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md)
 - [`superpowers/specs/2026-12-09-calcops-design.md`](superpowers/specs/2026-12-09-calcops-design.md)
+- [`superpowers/specs/2026-12-15-auth-multiuser-design.md`](superpowers/specs/2026-12-15-auth-multiuser-design.md)
 - [`superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md`](superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md)
 
 Die Spezifikation ist die führende Quelle für fachliche und technische Details.
