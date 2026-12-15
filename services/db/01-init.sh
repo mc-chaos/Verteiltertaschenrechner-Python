@@ -25,11 +25,18 @@ CREATE TABLE IF NOT EXISTS calculations (
     operand_b NUMERIC(24, 10) NOT NULL,
     result NUMERIC(36, 10) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_no_div_zero CHECK (NOT (operator = '/' AND operand_b = 0))
+    owner_sub TEXT,
+    owner_name TEXT,
+    status TEXT NOT NULL DEFAULT 'done',
+    CONSTRAINT chk_no_div_zero CHECK (NOT (operator = '/' AND operand_b = 0)),
+    CONSTRAINT chk_calculations_status CHECK (status IN ('done', 'error', 'timeout'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_calculations_created_at_desc
     ON calculations (created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_calculations_owner_created_at_desc
+    ON calculations (owner_sub, created_at DESC, id DESC);
 SQL
 
 # Rolle anlegen, falls sie fehlt; anschließend Passwort und Login-Recht
