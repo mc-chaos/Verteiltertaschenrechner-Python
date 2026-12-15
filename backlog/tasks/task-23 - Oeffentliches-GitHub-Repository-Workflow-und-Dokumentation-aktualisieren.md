@@ -1,10 +1,10 @@
 ---
 id: TASK-23
 title: 'Oeffentliches GitHub-Repository: Workflow und Dokumentation aktualisieren'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 14:51'
-updated_date: '2026-12-15 14:51'
+updated_date: '2026-12-15 16:01'
 labels: []
 dependencies: []
 ordinal: 33000
