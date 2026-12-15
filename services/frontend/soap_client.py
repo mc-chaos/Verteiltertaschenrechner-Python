@@ -25,8 +25,12 @@ class SoapTransportError(RuntimeError):
 class BackendSoapClientProtocol(Protocol):
     """Schnittstelle für den synchronen ``SubmitCalculation``-SOAP-Aufruf."""
 
-    async def submit_calculation(self, cmd: SubmitCalculationCommand) -> None:
-        """Übermittelt einen Berechnungsauftrag und bestätigt die Annahme."""
+    async def submit_calculation(
+        self,
+        cmd: SubmitCalculationCommand,
+        bearer_token: str,
+    ) -> None:
+        """Übermittelt einen Berechnungsauftrag mit Bearer-Token und bestätigt die Annahme."""
         ...
 
 
@@ -48,11 +52,16 @@ class BackendSoapClient:
         """Liefert den verwendeten HTTP-Client inklusive konfiguriertem Timeout."""
         return self._client
 
-    async def submit_calculation(self, cmd: SubmitCalculationCommand) -> None:
-        """Übermittelt einen Auftrag und prüft die ``202 Accepted``-Antwort.
+    async def submit_calculation(
+        self,
+        cmd: SubmitCalculationCommand,
+        bearer_token: str,
+    ) -> None:
+        """Übermittelt einen Auftrag samt Bearer-Token und prüft ``202 Accepted``.
 
         Args:
             cmd: Bereits validierter Berechnungsauftrag.
+            bearer_token: Kurzlebiges, vom Frontend ausgestelltes RS256-Token.
 
         Raises:
             SoapClientFaultError: Wenn das Backend einen SOAP-Fault oder einen
@@ -64,6 +73,7 @@ class BackendSoapClient:
         headers = {
             "Content-Type": "text/xml; charset=utf-8",
             "SOAPAction": f'"{SOAP_ACTION_SUBMIT}"',
+            "Authorization": f"Bearer {bearer_token}",
         }
         try:
             response = await self._client.post(

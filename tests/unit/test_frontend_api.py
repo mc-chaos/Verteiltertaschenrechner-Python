@@ -11,19 +11,23 @@ einen lokalen Loopback-Sink, weil ``MockTransport`` die Instrumentierung umgeht.
 """
 
 import asyncio
+import hmac
 import socket
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import cache
 from typing import Any, cast
 from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
+import jwt
 import pytest
 import redis.asyncio as redis_asyncio
 from fastapi import FastAPI
+from jwt.algorithms import RSAAlgorithm
 from opentelemetry.instrumentation.asyncpg import (  # pyright: ignore[reportMissingTypeStubs]
     AsyncPGInstrumentor,
 )
@@ -44,6 +48,9 @@ from services.frontend.app import (
     _start_runtime,  # pyright: ignore[reportPrivateUsage]
     create_frontend_app,
 )
+from services.frontend.auth.sessions import SessionIdentity
+from services.frontend.auth.tokens import TokenIssuer
+from services.frontend.auth.users import UserRecord
 from services.frontend.config import FrontendSettings
 from services.frontend.mq_reader import (
     BackendComputationError,
@@ -70,6 +77,10 @@ from services.shared.soap_protocol import (
 
 _MAX_OTEL_BYTES = 262_144
 _TEST_TIMEOUT_MS = 1234
+_SESSION_COOKIE = "calc_session"
+_FRONTEND_ISSUER = "http://frontend:8000"
+_DEFAULT_USER_ID = 7
+_BEARER_VALUE = "test-bearer-token"
 
 
 def _record(
@@ -96,10 +107,16 @@ class FakeSoapClient:
         """Speichert den optionalen Fehler, den der Aufruf auslösen soll."""
         self.error = error
         self.commands: list[SubmitCalculationCommand] = []
+        self.bearer_tokens: list[str] = []
 
-    async def submit_calculation(self, cmd: SubmitCalculationCommand) -> None:
-        """Zeichnet den Auftrag auf und löst optional den konfigurierten Fehler aus."""
+    async def submit_calculation(
+        self,
+        cmd: SubmitCalculationCommand,
+        bearer_token: str,
+    ) -> None:
+        """Zeichnet Auftrag und Bearer-Token auf und löst optional den Fehler aus."""
         self.commands.append(cmd)
+        self.bearer_tokens.append(bearer_token)
         if self.error is not None:
             raise self.error
 
@@ -219,12 +236,88 @@ def _settings() -> FrontendSettings:
     )
 
 
+class FakeUserRepository:
+    """Ersatz für ``UserRepository`` mit aufgezeichneten Zugriffen."""
+
+    def __init__(self, records: Sequence[UserRecord] | None = None) -> None:
+        """Indiziert die Nutzer nach ID."""
+        self._by_id = {record.user_id: record for record in records or []}
+        self.id_calls: list[int] = []
+
+    async def get_by_id(self, user_id: int) -> UserRecord | None:
+        """Zeichnet die ID auf und liefert den Nutzer oder ``None``."""
+        self.id_calls.append(user_id)
+        return self._by_id.get(user_id)
+
+    async def get_by_username(self, username: str) -> UserRecord | None:
+        """Sucht den Nutzer nach Name (für die Protokoll-Konformität)."""
+        return next(
+            (record for record in self._by_id.values() if record.username == username),
+            None,
+        )
+
+
+class FakeSessionStore:
+    """Ersatz für ``SessionStore`` für die Session-Abhängigkeit."""
+
+    def __init__(self, identity: SessionIdentity | None = None) -> None:
+        """Speichert die Identität, die ``get`` zurückliefert."""
+        self.identity = identity
+        self.get_calls: list[str] = []
+
+    async def get(self, raw_id: str) -> SessionIdentity | None:
+        """Zeichnet den Cookie-Wert auf und liefert die vorbereitete Identität."""
+        self.get_calls.append(raw_id)
+        return self.identity
+
+    async def create(self, user_id: int, role: str) -> tuple[str, str]:
+        """Liefert feste Cookie-Werte (in diesen Tests nicht benötigt)."""
+        del user_id, role
+        return "raw-session", "csrf-value"
+
+    async def delete(self, raw_id: str) -> None:
+        """Löscht nichts (in diesen Tests nicht benötigt)."""
+        del raw_id
+
+    def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
+        """Vergleicht den CSRF-Header mit dem Wert der Session."""
+        expected = session.csrf_secret
+        return header_value is not None and hmac.compare_digest(header_value, expected)
+
+
+@cache
+def _token_issuer() -> TokenIssuer:
+    """Erzeugt einmalig den echten Test-Aussteller des Frontends."""
+    return TokenIssuer(issuer=_FRONTEND_ISSUER, ttl_seconds=60)
+
+
+@cache
+def _default_user() -> UserRecord:
+    """Liefert den Standardnutzer für nicht explizit gesetzte Fakes."""
+    return UserRecord(
+        user_id=_DEFAULT_USER_ID,
+        username="ada",
+        role="admin",
+        password_hash="",
+        disabled=False,
+    )
+
+
+@cache
+def _default_identity() -> SessionIdentity:
+    """Liefert die Standard-Session für nicht explizit gesetzte Fakes."""
+    return SessionIdentity(user_id=_DEFAULT_USER_ID, role="admin", csrf_secret="csrf-secret")
+
+
 def _make_app(
     *,
     soap: FakeSoapClient | None = None,
     mq: FakeMqReader | None = None,
     recent: FakeRecentReader | None = None,
     otel: FakeOtelGateway | None = None,
+    user_repository: FakeUserRepository | None = None,
+    session_store: FakeSessionStore | None = None,
+    token_issuer: TokenIssuer | None = None,
 ) -> FastAPI:
     """Baut eine App mit ausschließlich injizierten Fakes."""
     return create_frontend_app(
@@ -233,13 +326,23 @@ def _make_app(
         mq_reader=mq if mq is not None else FakeMqReader(),
         recent_reader=recent if recent is not None else FakeRecentReader(),
         otel_gateway=otel if otel is not None else FakeOtelGateway(),
+        user_repository=(
+            user_repository
+            if user_repository is not None
+            else FakeUserRepository([_default_user()])
+        ),
+        session_store=(
+            session_store if session_store is not None else FakeSessionStore(_default_identity())
+        ),
+        token_issuer=token_issuer if token_issuer is not None else _token_issuer(),
     )
 
 
-def _client(app: FastAPI) -> httpx.AsyncClient:
-    """Erzeugt einen ASGI-Client ohne echten Netzwerk-Socket."""
+def _client(app: FastAPI, *, authenticated: bool = True) -> httpx.AsyncClient:
+    """Erzeugt einen ASGI-Client, der standardmäßig eine Session sendet."""
     transport = httpx.ASGITransport(app=app)
-    return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+    cookies = {_SESSION_COOKIE: "raw-session"} if authenticated else None
+    return httpx.AsyncClient(transport=transport, base_url="http://testserver", cookies=cookies)
 
 
 async def _oversized_chunks() -> AsyncIterator[bytes]:
@@ -478,6 +581,140 @@ async def test_calculate_maps_result_timeout_to_504() -> None:
         )
 
     assert response.status_code == 504
+
+
+def _decode_backend_token(token: str) -> dict[str, Any]:
+    """Dekodiert ein vom Frontend ausgestelltes Backend-Token."""
+    keys = cast(list[dict[str, Any]], _token_issuer().jwks()["keys"])
+    public_key: Any = RSAAlgorithm.from_jwk(keys[0])
+    return jwt.decode(
+        token,
+        public_key,
+        algorithms=["RS256"],
+        audience="backend",
+        issuer=_FRONTEND_ISSUER,
+    )
+
+
+async def test_calculate_without_session_is_unauthorized() -> None:
+    """Ohne Session-Cookie wird ``/api/calculate`` mit 401 abgewiesen."""
+    soap = FakeSoapClient()
+    app = _make_app(soap=soap)
+
+    async with _client(app, authenticated=False) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 401
+    assert response.headers.get("www-authenticate")
+    assert soap.commands == []
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [],
+        [
+            UserRecord(
+                user_id=_DEFAULT_USER_ID,
+                username="ada",
+                role="admin",
+                password_hash="",
+                disabled=True,
+            )
+        ],
+    ],
+    ids=["unknown", "disabled"],
+)
+async def test_calculate_rejects_missing_or_disabled_user(
+    records: list[UserRecord],
+) -> None:
+    """Ein unbekannter oder deaktivierter Nutzer beendet die Session mit 401."""
+    soap = FakeSoapClient()
+    app = _make_app(soap=soap, user_repository=FakeUserRepository(records))
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 401
+    assert soap.commands == []
+
+
+async def test_calculate_sends_minted_backend_token_to_soap_client() -> None:
+    """Der SOAP-Client erhält ein RS256-Token mit Identität aus Session und Nutzer."""
+    soap = FakeSoapClient()
+    user = UserRecord(
+        user_id=9,
+        username="grace",
+        role="user",
+        password_hash="",
+        disabled=False,
+    )
+    app = _make_app(
+        soap=soap,
+        user_repository=FakeUserRepository([user]),
+        session_store=FakeSessionStore(
+            SessionIdentity(user_id=9, role="user", csrf_secret="csrf-secret")
+        ),
+    )
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 200
+    assert len(soap.bearer_tokens) == 1
+    payload = _decode_backend_token(soap.bearer_tokens[0])
+    assert payload["sub"] == "9"
+    assert payload["name"] == "grace"
+    assert payload["role"] == "user"
+    assert payload["typ"] == "at+jwt"
+
+
+# ---------------------------------------------------------------------------
+# GET /auth/jwks
+# ---------------------------------------------------------------------------
+
+
+async def test_jwks_endpoint_serves_public_keys_without_auth() -> None:
+    """Die JWKS ist ohne Session erreichbar und enthält nur öffentliche Parameter."""
+    app = _make_app()
+
+    async with _client(app, authenticated=False) as client:
+        response = await client.get("/auth/jwks")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    body = cast(dict[str, Any], response.json())
+    assert body == _token_issuer().jwks()
+    for key in cast(list[dict[str, Any]], body["keys"]):
+        assert set(key) == {"kty", "use", "alg", "kid", "n", "e"}
+
+
+async def test_jwks_without_bound_issuer_is_unavailable() -> None:
+    """Ohne gebundenen Aussteller antwortet der Endpunkt fail-closed mit 503."""
+    app = create_frontend_app(
+        settings=_settings(),
+        soap_client=FakeSoapClient(),
+        mq_reader=FakeMqReader(),
+        recent_reader=FakeRecentReader(),
+        otel_gateway=FakeOtelGateway(),
+        user_repository=FakeUserRepository(),
+        session_store=FakeSessionStore(),
+        token_issuer=None,
+    )
+
+    async with _client(app, authenticated=False) as client:
+        response = await client.get("/auth/jwks")
+
+    assert response.status_code == 503
 
 
 # ---------------------------------------------------------------------------
@@ -741,6 +978,9 @@ async def test_frontend_records_custom_metrics_and_structured_logs() -> None:
         mq_reader=FakeMqReader(),
         recent_reader=FakeRecentReader(),
         otel_gateway=FakeOtelGateway(),
+        user_repository=FakeUserRepository([_default_user()]),
+        session_store=FakeSessionStore(_default_identity()),
+        token_issuer=_token_issuer(),
         meter_provider=meter_provider,
         logger_provider=logger_provider,
     )
@@ -778,6 +1018,9 @@ async def test_frontend_records_timeout_outcome_metric() -> None:
         mq_reader=FakeMqReader(error=ResultTimeoutError("kein Ergebnis")),
         recent_reader=FakeRecentReader(),
         otel_gateway=FakeOtelGateway(),
+        user_repository=FakeUserRepository([_default_user()]),
+        session_store=FakeSessionStore(_default_identity()),
+        token_issuer=_token_issuer(),
         meter_provider=meter_provider,
         logger_provider=LoggerProvider(),
     )
@@ -935,12 +1178,13 @@ async def test_soap_client_sends_envelope_and_accepts_202() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
-        await client.submit_calculation(command)
+        await client.submit_calculation(command, _BEARER_VALUE)
 
     assert len(captured) == 1
     request = captured[0]
     assert request.method == "POST"
     assert str(request.url) == "http://backend:8001/ws/calculator"
+    assert request.headers["authorization"] == f"Bearer {_BEARER_VALUE}"
     assert request.headers["soapaction"] == f'"{SOAP_ACTION_SUBMIT}"'
     assert "text/xml" in request.headers["content-type"]
     assert str(calculation_id).encode() in request.content
@@ -966,7 +1210,7 @@ async def test_soap_client_maps_fault_response_to_client_fault() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapClientFaultError):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 async def test_soap_client_maps_server_fault_to_envelope_error() -> None:
@@ -988,7 +1232,7 @@ async def test_soap_client_maps_server_fault_to_envelope_error() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapEnvelopeError, match="Server-Fehler"):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 async def test_soap_client_maps_connection_error_to_transport_error() -> None:
@@ -1006,7 +1250,7 @@ async def test_soap_client_maps_connection_error_to_transport_error() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapTransportError):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 async def test_soap_client_rejects_malformed_response_envelope() -> None:
@@ -1024,7 +1268,7 @@ async def test_soap_client_rejects_malformed_response_envelope() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapEnvelopeError):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 async def test_soap_client_rejects_unexpected_status() -> None:
@@ -1043,7 +1287,7 @@ async def test_soap_client_rejects_unexpected_status() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapEnvelopeError):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 # ---------------------------------------------------------------------------

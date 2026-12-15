@@ -179,3 +179,22 @@ async def test_apply_migrations_runs_each_file_in_transaction_and_rolls_back_on_
 
     assert "001_ok" in conn.versions
     assert "002_broken" not in conn.versions
+
+
+async def test_owner_not_null_migration_is_applied_once() -> None:
+    """Migration 003 setzt fehlende Eigentümer auf admin und erzwingt NOT NULL."""
+    conn = FakeMigrationConnection()
+
+    applied = await apply_migrations(conn)
+
+    assert "003_calculations_owner_not_null" in applied
+    owner_sql = next(
+        sql
+        for sql in conn.executed_sql
+        if "OWNER_SUB" in sql.upper() and "SET NOT NULL" in sql.upper()
+    ).upper()
+    assert "UPDATE CALCULATIONS" in owner_sql
+    assert "ADMIN" in owner_sql
+    assert "ALTER TABLE CALCULATIONS" in owner_sql
+    assert owner_sql.count("SET NOT NULL") >= 2
+    assert await apply_migrations(conn) == []

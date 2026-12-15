@@ -16,8 +16,10 @@ from services.shared.models import SubmitCalculationCommand
 from services.shared.otel import sql_with_traceparent
 
 _INSERT_CALCULATION_SQL = """
-INSERT INTO calculations (calculation_id, operand_a, operator, operand_b, result)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO calculations (
+    calculation_id, operand_a, operator, operand_b, result, owner_sub, owner_name
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 RETURNING created_at
 """
 
@@ -70,6 +72,8 @@ class CalculationRepository:
             cmd.operator,
             cmd.operand_b,
             result,
+            cmd.owner_sub,
+            cmd.owner_name,
         )
         if not isinstance(created_at, datetime):
             raise RuntimeError("Die Datenbank lieferte keinen gültigen created_at-Zeitstempel.")
