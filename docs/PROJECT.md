@@ -34,7 +34,11 @@ laufen.
 
 - Authentifizierung, Benutzerkonten oder mandantenfähige Historien.
 - Freitext-Formelparser mit Klammern oder Operator-Präzedenz.
-- GitHub-Remote, externe CI-Runner, Cloud- oder Kubernetes-Deployment.
+- Externe CI-Runner, Cloud- oder Kubernetes-Deployment.
+
+Die Veröffentlichung als öffentliches GitHub-Repository ist reine
+Veröffentlichung, kein Integrationspfad (siehe
+[`ADR-007`](adr/ADR-007-oeffentliches-github-repository.md)).
 
 ## Erfolgskriterien
 

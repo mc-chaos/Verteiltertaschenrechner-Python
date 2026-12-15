@@ -25,6 +25,9 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Changed
 
+- Das Projekt wird als öffentliches GitHub-Repository veröffentlicht; die
+  Integration bleibt lokal, nur `main` wird veröffentlicht. Details:
+  [ADR-007](docs/adr/ADR-007-oeffentliches-github-repository.md).
 - Das Backend berechnet nicht mehr selbst, sondern leitet Berechnungen per
   HTTP/JSON an den zuständigen Dienst weiter. Der Client wiederholt Transportfehler,
   Zeitüberschreitungen und `5xx` mit höchstens drei Versuchen und einem
