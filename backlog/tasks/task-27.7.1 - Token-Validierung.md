@@ -1,9 +1,10 @@
 ---
 id: TASK-27.7.1
 title: Token-Validierung
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-15 18:10'
+updated_date: '2026-12-15 19:36'
 labels: []
 dependencies: []
 parent_task_id: TASK-27.7
