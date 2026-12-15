@@ -1,10 +1,10 @@
 ---
 id: TASK-28
 title: 'Projektregel: Compact-Bestellung ueber den Bus dokumentieren'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 18:22'
-updated_date: '2026-12-15 18:22'
+updated_date: '2026-12-15 18:23'
 labels: []
 dependencies: []
 ordinal: 58000
