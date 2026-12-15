@@ -31,7 +31,9 @@ verknüpft PostgreSQL-Spans mit dem aufrufenden Trace.
 # 1. Umgebung prüfen (Python 3.12, Hooks, Backlog, Werkzeuge)
 scripts/doctor.sh
 
-# 2. Hooks installieren
+# 2. Repository und Aufgabenverwaltung initialisieren (einmalig), dann Hooks installieren
+git init
+backlog init
 bash .githooks/autohook.sh install
 
 # 3. Python-Abhängigkeiten synchronisieren
