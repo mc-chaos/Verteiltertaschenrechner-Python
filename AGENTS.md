@@ -22,9 +22,16 @@ unter [`docs/index.md`](docs/index.md).
 
 - **Selbstgeschlossenheit:** Alle Dateien, Caches und temporären Daten bleiben unter
   der Git-Wurzel (`tmp/`, `.venv/`, `worktrees/`). Kein Zugriff auf System-Temp.
-- **Rein lokaler Git-Workflow:** `main` ist geschützt. Feature-Arbeit erfolgt in
-  `worktrees/<slug>/` auf `feature/TASK-<nr>-<slug>` und wird nach grünen Checks
-  lokal mit `git merge --no-ff` integriert. Direkte Pushes auf `main` sind blockiert.
+- **Lokale Integration, öffentliche Veröffentlichung:** `main` ist geschützt.
+  Feature-Arbeit erfolgt in `worktrees/<slug>/` auf
+  `feature/TASK-<nr>-<slug>` und wird nach grünen Checks lokal mit
+  `git merge --no-ff` integriert. Direkte Pushes auf `main` sind für den
+  normalen Workflow blockiert. Das Projekt wird zusätzlich als öffentliches
+  GitHub-Repository `https://github.com/mc-chaos/Verteiltertaschenrechner-Python`
+  veröffentlicht; veröffentlicht wird ausschließlich `main` per bewusstem Push
+  auf Anweisung des Menschen. Der dokumentierte Veröffentlichungs-Push ist die
+  ausdrücklich benannte Ausnahme (siehe
+  [`docs/workflow.md`](docs/workflow.md)).
 - **TDD:** Erst ein fehlschlagender Test (RED), dann die minimale Implementierung
   (GREEN), dann Refactoring. Keine Funktionalität ohne Test.
 - **Pflicht-Header:** Jedes Shell- und Python-Skript beginnt mit
