@@ -90,7 +90,7 @@ orchestrator)
   role_paths=(AGENTS.md)
   ;;
 governance)
-  role_paths=(docs/ README.md CHANGELOG.md .agents/)
+  role_paths=(docs/ README.md CHANGELOG.md .agents/ CLAUDE.md)
   ;;
 smith)
   role_paths=(services/ pyproject.toml uv.lock)
@@ -99,7 +99,7 @@ prover)
   role_paths=(tests/)
   ;;
 warden)
-  role_paths=(podman-compose.yml config/ scripts/ .githooks/ .tools/ opencode.jsonc .megalinter.yaml .yamllint .markdownlint.yaml .editorconfig .gitignore .opencode/ Makefile)
+  role_paths=(podman-compose.yml config/ scripts/ .githooks/ .tools/ opencode.jsonc .megalinter.yaml .yamllint .markdownlint.yaml .editorconfig .gitignore .opencode/ Makefile skills-lock.json .env.example)
   ;;
 backlog)
   role_paths=(backlog/)
