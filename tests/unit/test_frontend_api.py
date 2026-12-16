@@ -269,6 +269,7 @@ class FakeUserRepository:
         """Indiziert die Nutzer nach ID."""
         self._by_id = {record.user_id: record for record in records or []}
         self.id_calls: list[int] = []
+        self.created: list[tuple[str, str, str]] = []
 
     async def get_by_id(self, user_id: int) -> UserRecord | None:
         """Zeichnet die ID auf und liefert den Nutzer oder ``None``."""
@@ -281,6 +282,26 @@ class FakeUserRepository:
             (record for record in self._by_id.values() if record.username == username),
             None,
         )
+
+    async def create(
+        self,
+        username: str,
+        password_hash: str,
+        role: str,
+    ) -> UserRecord | None:
+        """Legt neue Nutzer an und liefert bei Namenskonflikt ``None``."""
+        self.created.append((username, password_hash, role))
+        if any(record.username == username for record in self._by_id.values()):
+            return None
+        record = UserRecord(
+            user_id=max(self._by_id, default=0) + 1,
+            username=username,
+            role=role,
+            password_hash=password_hash,
+            disabled=False,
+        )
+        self._by_id[record.user_id] = record
+        return record
 
 
 class FakeSessionStore:
@@ -1778,3 +1799,32 @@ async def test_forward_traces_suppresses_httpx_client_spans() -> None:
     assert probe_spans == ["GET"]
     assert status == 202
     assert forwarding_spans == []
+
+
+async def test_lifespan_seeds_configured_users_once() -> None:
+    """Der Lifespan legt konfigurierte Startnutzer einmalig über das Repository an."""
+    repository = FakeUserRepository()
+    settings = FrontendSettings(
+        enable_grpc_relay=False,
+        enable_trace_export=False,
+        enable_instrumentation=False,
+        seed_admin_password="admin-geheim",
+        seed_user1_password="user1-geheim",
+    )
+    app = create_frontend_app(
+        settings=settings,
+        soap_client=FakeSoapClient(),
+        mq_reader=FakeMqReader(),
+        recent_reader=FakeRecentReader(),
+        otel_gateway=FakeOtelGateway(),
+        user_repository=repository,
+        session_store=FakeSessionStore(_default_identity()),
+        token_issuer=_token_issuer(),
+    )
+
+    async with app.router.lifespan_context(app):
+        pass
+
+    assert [call[0] for call in repository.created] == ["admin", "user1"]
+    assert [call[2] for call in repository.created] == ["admin", "user"]
+    assert all(call[1] != "admin-geheim" for call in repository.created)
