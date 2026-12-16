@@ -11,7 +11,7 @@ und wird per SQL-Alias als ``user_id`` selektiert.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -34,12 +34,41 @@ ON CONFLICT (username) DO NOTHING
 RETURNING id AS user_id, username, role, password_hash, disabled
 """
 
+_SELECT_ALL = """
+SELECT id AS user_id, username, role, password_hash, disabled
+FROM users
+ORDER BY id
+"""
+
+_UPDATE_USER = """
+UPDATE users
+SET role = COALESCE($1, role),
+    disabled = COALESCE($2, disabled),
+    password_hash = COALESCE($3, password_hash)
+WHERE id = $4
+RETURNING id AS user_id, username, role, password_hash, disabled
+"""
+
+_DELETE_USER = """
+DELETE FROM users
+WHERE id = $1
+RETURNING id AS user_id, username, role, password_hash, disabled
+"""
+
 
 class UserPool(Protocol):
     """Minimaler asyncpg-Pool für das Nutzer-Repository."""
 
     async def fetchrow(self, query: str, *args: object) -> Mapping[str, object] | None:
         """Führt eine Abfrage aus und liefert höchstens eine Zeile."""
+        ...
+
+    async def fetch(
+        self,
+        query: str,
+        *args: object,
+    ) -> Sequence[Mapping[str, object]]:
+        """Führt eine Abfrage aus und liefert alle Zeilen."""
         ...
 
 
@@ -76,6 +105,29 @@ class UserCreatorProtocol(Protocol):
         role: str,
     ) -> UserRecord | None:
         """Legt einen Nutzer an oder liefert ``None`` bei vorhandenem Namen."""
+        ...
+
+
+class AdminUserRepositoryProtocol(UserRepositoryProtocol, UserCreatorProtocol, Protocol):
+    """Verwaltender Zugriff auf Nutzer für die Admin-Endpunkte."""
+
+    async def list_all(self) -> list[UserRecord]:
+        """Liefert alle Nutzer."""
+        ...
+
+    async def update(
+        self,
+        user_id: int,
+        *,
+        role: str | None = None,
+        disabled: bool | None = None,
+        password_hash: str | None = None,
+    ) -> UserRecord | None:
+        """Ändert gesetzte Felder oder liefert ``None`` bei unbekannter ID."""
+        ...
+
+    async def delete(self, user_id: int) -> bool:
+        """Löscht einen Nutzer und meldet, ob er existierte."""
         ...
 
 
@@ -176,3 +228,59 @@ class UserRepository:
             role,
         )
         return _to_record(row)
+
+    async def list_all(self) -> list[UserRecord]:
+        """Liefert alle Nutzer als Datensätze.
+
+        Returns:
+            Liste aller Zeilen aus ``users``; unerwartete Zeilen werden
+            übersprungen.
+        """
+        records: list[UserRecord] = []
+        for row in await self._pool.fetch(_SELECT_ALL):
+            record = _to_record(row)
+            if record is not None:
+                records.append(record)
+        return records
+
+    async def update(
+        self,
+        user_id: int,
+        *,
+        role: str | None = None,
+        disabled: bool | None = None,
+        password_hash: str | None = None,
+    ) -> UserRecord | None:
+        """Ändert die gesetzten Felder eines Nutzers.
+
+        Nicht übergebene Felder bleiben dank ``COALESCE`` unverändert.
+
+        Args:
+            user_id: Wert der Spalte ``users.id``.
+            role: Neue Rolle oder ``None``.
+            disabled: Neuer Deaktivierungsstatus oder ``None``.
+            password_hash: Neuer Argon2id-Hash oder ``None``.
+
+        Returns:
+            Der aktualisierte Datensatz oder ``None`` bei unbekannter ID.
+        """
+        row = await self._pool.fetchrow(
+            _UPDATE_USER,
+            role,
+            disabled,
+            password_hash,
+            user_id,
+        )
+        return _to_record(row)
+
+    async def delete(self, user_id: int) -> bool:
+        """Löscht einen Nutzer.
+
+        Args:
+            user_id: Wert der Spalte ``users.id``.
+
+        Returns:
+            ``True``, wenn eine Zeile entfernt wurde, sonst ``False``.
+        """
+        row = await self._pool.fetchrow(_DELETE_USER, user_id)
+        return row is not None
