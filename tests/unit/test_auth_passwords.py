@@ -2,7 +2,7 @@
 # Linting: ruff check tests/unit/test_auth_passwords.py
 # Testing: pytest tests/unit/test_auth_passwords.py
 # Frameworks: ruff, pytest
-"""Unit-Tests für Passwort-Hashing und -Verifikation (PBKDF2-HMAC-SHA256)."""
+"""Unit-Tests für Passwort-Hashing und -Verifikation (Argon2id)."""
 
 from __future__ import annotations
 
@@ -19,14 +19,14 @@ def _passwords() -> Any:
 
 
 def test_hash_password_returns_algorithm_prefixed_salted_hash() -> None:
-    """Der Hash trägt das PBKDF2-Präfix, entspricht nicht dem Klartext und ist gesalzen."""
+    """Der Hash trägt das Argon2id-Präfix, entspricht nicht dem Klartext und ist gesalzen."""
     passwords = _passwords()
 
     first = passwords.hash_password("korrekt-pferd-batterie")
     second = passwords.hash_password("korrekt-pferd-batterie")
 
     assert isinstance(first, str)
-    assert first.startswith("pbkdf2_sha256$600000$")
+    assert first.startswith("$argon2id$")
     assert first != "korrekt-pferd-batterie"
     assert first != second
 

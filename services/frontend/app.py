@@ -12,17 +12,20 @@ sowie den OTLP/gRPC-Relay. Tests injizieren Fakes und laufen ohne I/O.
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Literal, cast
-from uuid import uuid4
+from datetime import timedelta
+from functools import partial
+from typing import Annotated, Any, Literal, Protocol, Self, cast
+from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
 import redis.asyncio as redis_asyncio
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from opentelemetry.instrumentation.asyncpg import (  # pyright: ignore[reportMissingTypeStubs]
     AsyncPGInstrumentor,
@@ -34,7 +37,26 @@ from opentelemetry.metrics import Counter, Histogram
 from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from services.frontend.auth import passwords as password_tools
+from services.frontend.auth.passwords import verify_password
+from services.frontend.auth.seed import seed_users
+from services.frontend.auth.sessions import (
+    SessionIdentity,
+    SessionPolicy,
+    SessionPool,
+    SessionStore,
+    SessionStoreProtocol,
+)
+from services.frontend.auth.users import (
+    AdminUserRepositoryProtocol,
+    UserCreatorProtocol,
+    UserPool,
+    UserRecord,
+    UserRepository,
+    UserRepositoryProtocol,
+)
 from services.frontend.config import FrontendSettings
 from services.frontend.mq_reader import (
     BackendComputationError,
@@ -81,6 +103,97 @@ _FRONTEND_LOGGER_NAME = "calculator.frontend"
 _METER_NAME = "calculator.frontend"
 _OtlpSignal = Literal["traces", "metrics", "logs"]
 
+_SESSION_COOKIE = "calc_session"
+_CSRF_COOKIE = "calc_csrf"
+_LOGIN_FAILED = "Anmeldung fehlgeschlagen."
+_AUTH_CHALLENGE = {"WWW-Authenticate": "Session"}
+_SESSION_POLICY = SessionPolicy(
+    absolute_lifetime=timedelta(hours=12),
+    inactivity_timeout=timedelta(minutes=30),
+    touch_interval=timedelta(minutes=1),
+)
+
+
+class LoginRequest(BaseModel):
+    """Login-Payload der Browser-API; unbekannte Felder werden abgewiesen."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+
+
+class AdminUserCreateRequest(BaseModel):
+    """Anlage-Payload der Admin-Nutzerverwaltung."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+    role: Literal["admin", "user"]
+
+
+class AdminUserUpdateRequest(BaseModel):
+    """Änderungs-Payload; mindestens ein Feld muss gesetzt sein."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["admin", "user"] | None = None
+    disabled: bool | None = None
+    password: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _require_change(self) -> Self:
+        """Weist ein leeres Änderungsobjekt zurück.
+
+        Raises:
+            ValueError: Wenn kein Feld gesetzt ist; FastAPI antwortet mit 422.
+        """
+        if self.role is None and self.disabled is None and self.password is None:
+            raise ValueError("Mindestens ein Feld muss gesetzt sein.")
+        return self
+
+
+class AdminUserResponse(BaseModel):
+    """Öffentliche Sicht auf einen Nutzer ohne Passwort-Hash."""
+
+    id: int
+    username: str
+    role: str
+    disabled: bool
+
+
+class AdminUserListResponse(BaseModel):
+    """Liste öffentlicher Nutzer-Datensätze."""
+
+    items: list[AdminUserResponse]
+
+
+def _public_user(record: UserRecord) -> AdminUserResponse:
+    """Bildet einen Datensatz auf die öffentliche Antwort ab.
+
+    Args:
+        record: Nutzer-Datensatz aus dem Repository.
+
+    Returns:
+        Antwort ohne Passwort-Hash.
+    """
+    return AdminUserResponse(
+        id=record.user_id,
+        username=record.username,
+        role=record.role,
+        disabled=record.disabled,
+    )
+
+
+def _unauthorized() -> HTTPException:
+    """Erzeugt die einheitliche ``401``-Antwort für fehlende Sessions."""
+    return HTTPException(
+        status_code=401,
+        detail="Nicht angemeldet.",
+        headers=dict(_AUTH_CHALLENGE),
+    )
+
 
 def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
     """Hängt den OTel-Bridge-Handler höchstens einmal an den Frontend-Logger.
@@ -109,6 +222,7 @@ async def _forward_otlp(
     signal: _OtlpSignal,
     request: Request,
     limit: int,
+    bearer_token: Callable[[], Awaitable[str]],
 ) -> Response:
     """Validiert und leitet einen OTLP-Payload an den Collector weiter.
 
@@ -117,6 +231,7 @@ async def _forward_otlp(
         signal: OTLP-Signal des eingehenden Requests.
         request: Eingehender Starlette-Request.
         limit: Maximal erlaubte Body-Größe in Bytes.
+        bearer_token: Liefert nach erfolgreicher Prüfung das Collector-Token.
 
     Returns:
         Antwort mit dem Upstream-Status.
@@ -133,14 +248,151 @@ async def _forward_otlp(
             detail="Nur application/json oder application/x-protobuf werden unterstützt.",
         )
     body = await _read_limited_body(request, limit)
+    token = await bearer_token()
     try:
-        upstream_status = await gateway.forward_signal(signal, body, content_type)
+        upstream_status = await gateway.forward_signal(signal, body, content_type, token)
     except OtelGatewayUnavailableError as exc:
         raise HTTPException(
             status_code=502,
             detail=f"Der OTel-Collector ist nicht erreichbar: {exc}",
         ) from exc
     return Response(status_code=upstream_status)
+
+
+class OtlpRateLimiterProtocol(Protocol):
+    """Minimaler Vertrag des Limiters für OTLP-Token-Minting."""
+
+    def allow(self, key: str) -> int | None:
+        """Liefert ``None`` bei Erlaubnis, sonst Retry-After-Sekunden."""
+        ...
+
+
+class MintRateLimiter:
+    """Begrenzt Token-Minting pro Schlüssel in einem festen Zeitfenster."""
+
+    def __init__(
+        self,
+        max_requests: int = 30,
+        window_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Speichert Limit, Fensterlänge und die injizierbare Uhr.
+
+        Args:
+            max_requests: Erlaubte Anfragen pro Schlüssel und Fenster.
+            window_seconds: Länge des festen Fensters in Sekunden.
+            clock: Zeitquelle in Sekunden; Tests injizieren eine Fake-Uhr.
+        """
+        self._max_requests = max_requests
+        self._window_seconds = window_seconds
+        self._clock = clock
+        self._windows: dict[str, tuple[float, int]] = {}
+
+    def allow(self, key: str) -> int | None:
+        """Prüft eine Anfrage und liefert Retry-After oder ``None``.
+
+        Args:
+            key: Schlüssel des Budgets, hier die Nutzer-ID als String.
+
+        Returns:
+            ``None``, wenn die Anfrage erlaubt ist; sonst die verbleibenden
+            Sekunden bis zum Fensterende (mindestens eins).
+        """
+        now = self._clock()
+        window_start, count = self._windows.get(key, (now, 0))
+        if now - window_start >= self._window_seconds:
+            window_start, count = now, 0
+        if count >= self._max_requests:
+            self._windows[key] = (window_start, count)
+            return max(1, math.ceil(window_start + self._window_seconds - now))
+        self._windows[key] = (window_start, count + 1)
+        return None
+
+
+class LoginRateLimiterProtocol(Protocol):
+    """Minimaler Vertrag des Limiters für Login-Versuche."""
+
+    def allow(self, key: str) -> int | None:
+        """Liefert ``None`` bei Erlaubnis, sonst Retry-After-Sekunden."""
+        ...
+
+    def reset(self, key: str) -> None:
+        """Löscht das Budget eines Schlüssels."""
+        ...
+
+
+class LoginRateLimiter:
+    """Begrenzt Login-Versuche pro Schlüssel in einem festen Zeitfenster."""
+
+    def __init__(
+        self,
+        max_attempts: int = 5,
+        window_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Speichert Limit, Fensterlänge und die injizierbare Uhr.
+
+        Args:
+            max_attempts: Erlaubte Versuche pro Schlüssel und Fenster.
+            window_seconds: Länge des festen Fensters in Sekunden.
+            clock: Zeitquelle in Sekunden; Tests injizieren eine Fake-Uhr.
+        """
+        self._max_attempts = max_attempts
+        self._window_seconds = window_seconds
+        self._clock = clock
+        self._windows: dict[str, tuple[float, int]] = {}
+
+    def allow(self, key: str) -> int | None:
+        """Prüft einen Login-Versuch und liefert Retry-After oder ``None``.
+
+        Args:
+            key: Schlüssel des Budgets, hier Client-Adresse und Nutzername.
+
+        Returns:
+            ``None``, wenn der Versuch erlaubt ist und zählt; sonst die
+            verbleibenden Sekunden bis zum Fensterende (mindestens eins).
+        """
+        now = self._clock()
+        window_start, count = self._windows.get(key, (now, 0))
+        if now - window_start >= self._window_seconds:
+            window_start, count = now, 0
+        if count >= self._max_attempts:
+            self._windows[key] = (window_start, count)
+            return max(1, math.ceil(window_start + self._window_seconds - now))
+        self._windows[key] = (window_start, count + 1)
+        return None
+
+    def reset(self, key: str) -> None:
+        """Löscht den Zähler eines Schlüssels nach erfolgreichem Login."""
+        self._windows.pop(key, None)
+
+
+class AccessTokenIssuer(Protocol):
+    """Minimaler Vertrag des lokalen RS256-Token-Ausstellers."""
+
+    def issue(
+        self,
+        *,
+        subject: str,
+        name: str,
+        role: str,
+        audience: str,
+        scope: str | None = None,
+    ) -> str:
+        """Stellt ein audience-gebundenes Access-Token aus."""
+        ...
+
+    def jwks(self) -> dict[str, Any]:
+        """Liefert die öffentliche JWKS des Ausstellers."""
+        ...
+
+
+class SessionInvalidatorProtocol(Protocol):
+    """Minimaler Vertrag zum Löschen aller Sessions eines Nutzers."""
+
+    async def delete_for_user(self, user_id: int) -> None:
+        """Löscht alle Sessions des Nutzers."""
+        ...
 
 
 @dataclass(slots=True)
@@ -151,6 +403,11 @@ class FrontendServices:
     mq_reader: ResultStreamReaderProtocol | None = None
     recent_reader: RecentCalculationsReaderProtocol | None = None
     otel_gateway: OtelGatewayProtocol | None = None
+    user_repository: UserRepositoryProtocol | None = None
+    session_store: SessionStoreProtocol | None = None
+    token_issuer: AccessTokenIssuer | None = None
+    otlp_rate_limiter: OtlpRateLimiterProtocol | None = None
+    login_rate_limiter: LoginRateLimiterProtocol | None = None
 
 
 def _require[T](value: T | None, label: str) -> T:
@@ -257,15 +514,27 @@ async def _start_runtime(
         )
         closers.append(redis_client.aclose)
 
-    if services.recent_reader is None:
+    if (
+        services.recent_reader is None
+        or services.user_repository is None
+        or services.session_store is None
+    ):
         db_pool = await asyncpg.create_pool(  # pyright: ignore[reportUnknownMemberType]
             dsn=settings.database_dsn(),
             min_size=settings.database_pool_min_size,
             max_size=settings.database_pool_max_size,
             reset=reset_stateless_pg_connection,
         )
-        services.recent_reader = RecentCalculationsReader(cast(DatabasePool, db_pool))
         closers.append(db_pool.close)
+        if services.recent_reader is None:
+            services.recent_reader = RecentCalculationsReader(cast(DatabasePool, db_pool))
+        if services.user_repository is None:
+            services.user_repository = UserRepository(cast(UserPool, db_pool))
+        if services.session_store is None:
+            services.session_store = SessionStore(
+                cast(SessionPool, db_pool),
+                _SESSION_POLICY,
+            )
 
     if services.otel_gateway is None:
         otel_http = httpx.AsyncClient(timeout=settings.otel_request_timeout)
@@ -278,6 +547,17 @@ async def _start_runtime(
             logs_export_url=settings.otel_logs_export_url,
         )
         closers.append(otel_http.aclose)
+
+    if services.token_issuer is None:
+        from services.frontend.auth.tokens import TokenIssuer
+
+        services.token_issuer = TokenIssuer()
+
+    if services.otlp_rate_limiter is None:
+        services.otlp_rate_limiter = MintRateLimiter()
+
+    if services.login_rate_limiter is None:
+        services.login_rate_limiter = LoginRateLimiter()
 
     if not settings.enable_grpc_relay:
         return None
@@ -297,6 +577,11 @@ def create_frontend_app(
     mq_reader: ResultStreamReaderProtocol | None = None,
     recent_reader: RecentCalculationsReaderProtocol | None = None,
     otel_gateway: OtelGatewayProtocol | None = None,
+    user_repository: UserRepositoryProtocol | None = None,
+    session_store: SessionStoreProtocol | None = None,
+    token_issuer: AccessTokenIssuer | None = None,
+    otlp_rate_limiter: OtlpRateLimiterProtocol | None = None,
+    login_rate_limiter: LoginRateLimiterProtocol | None = None,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
@@ -309,6 +594,14 @@ def create_frontend_app(
         mq_reader: Optionaler Redis-Stream-Reader (Test-Injektion).
         recent_reader: Optionaler Historien-Reader (Test-Injektion).
         otel_gateway: Optionales OTel-Gateway (Test-Injektion).
+        user_repository: Optionales Nutzer-Repository (Test-Injektion).
+        session_store: Optionaler Session-Store (Test-Injektion).
+        token_issuer: Optionaler Token-Aussteller (Test-Injektion); sonst wird
+            er beim Start der Laufzeit erzeugt.
+        otlp_rate_limiter: Optionaler Minting-Limiter (Test-Injektion); sonst
+            wird er beim Start der Laufzeit erzeugt.
+        login_rate_limiter: Optionaler Login-Limiter (Test-Injektion); sonst
+            wird er beim Start der Laufzeit erzeugt.
         tracer_provider: Optionaler TracerProvider; sonst wird einer erzeugt.
         meter_provider: Optionaler MeterProvider; sonst wird einer erzeugt.
         logger_provider: Optionaler LoggerProvider; sonst wird einer erzeugt.
@@ -357,9 +650,25 @@ def create_frontend_app(
         mq_reader=mq_reader,
         recent_reader=recent_reader,
         otel_gateway=otel_gateway,
+        user_repository=user_repository,
+        session_store=session_store,
+        token_issuer=token_issuer,
+        otlp_rate_limiter=otlp_rate_limiter,
+        login_rate_limiter=login_rate_limiter,
     )
     owns_runtime = all(
-        dependency is None for dependency in (soap_client, mq_reader, recent_reader, otel_gateway)
+        dependency is None
+        for dependency in (
+            soap_client,
+            mq_reader,
+            recent_reader,
+            otel_gateway,
+            user_repository,
+            session_store,
+            token_issuer,
+            otlp_rate_limiter,
+            login_rate_limiter,
+        )
     )
 
     @asynccontextmanager
@@ -368,6 +677,18 @@ def create_frontend_app(
         relay: AsyncTcpRelay | None = None
         try:
             relay = await _start_runtime(services, effective_settings, provider, closers)
+            repository = services.user_repository
+            if repository is not None:
+                try:
+                    await seed_users(
+                        cast(UserCreatorProtocol, repository),
+                        effective_settings.seed_accounts(),
+                        logger,
+                    )
+                except Exception:
+                    # Ein fehlgeschlagener Seed darf den Start nicht verhindern;
+                    # Passwörter und Hashes werden nicht geloggt.
+                    logger.exception("Startnutzer konnten nicht angelegt werden.")
             yield
         finally:
             if relay is not None:
@@ -400,11 +721,149 @@ def create_frontend_app(
         """Leichtgewichtiger Prozess-Liveness-Check ohne Abhängigkeiten."""
         return {"status": "ok"}
 
+    @app.get("/auth/jwks")
+    async def auth_jwks() -> dict[str, Any]:
+        """Veröffentlicht die öffentlichen Signaturschlüssel des Token-Ausstellers.
+
+        Raises:
+            HTTPException: ``503``, solange kein Aussteller gebunden ist.
+        """
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        return issuer.jwks()
+
+    async def require_session(request: Request) -> SessionIdentity:
+        """Lädt die Session aus dem Cookie oder antwortet mit ``401``.
+
+        Args:
+            request: Eingehender Browser-Request mit ``calc_session``-Cookie.
+
+        Returns:
+            Die geprüfte Session-Identität.
+
+        Raises:
+            HTTPException: ``503`` ohne gebundenen Store, ``401`` bei
+                fehlendem oder ungültigem Cookie.
+        """
+        store = _require(services.session_store, "Session-Store")
+        raw_id = request.cookies.get(_SESSION_COOKIE)
+        if not raw_id:
+            raise _unauthorized()
+        identity = await store.get(raw_id)
+        if identity is None:
+            raise _unauthorized()
+        return identity
+
+    async def require_csrf(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> None:
+        """Prüft den ``X-CSRF-Token``-Header gegen das Session-Secret.
+
+        Args:
+            request: Eingehender Browser-Request.
+            session: Bereits geprüfte Session-Identität.
+
+        Raises:
+            HTTPException: ``403`` bei fehlendem oder falschem Token.
+        """
+        store = _require(services.session_store, "Session-Store")
+        if not store.validate_csrf(request.headers.get("X-CSRF-Token"), session):
+            raise HTTPException(status_code=403, detail="Das CSRF-Token ist ungültig.")
+
+    async def require_admin(
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> SessionIdentity:
+        """Erzwingt eine gültige Session mit Admin-Rolle.
+
+        Args:
+            session: Bereits geprüfte Session-Identität.
+
+        Returns:
+            Die Session-Identität der Administration.
+
+        Raises:
+            HTTPException: ``403``, wenn die Rolle nicht ``admin`` ist.
+        """
+        if session.role != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Admin-Rechte erforderlich.",
+            )
+        return session
+
+    async def _invalidate_user_sessions(user_id: int) -> None:
+        """Löscht alle Sessions eines Zielnutzers."""
+        store = _require(services.session_store, "Session-Store")
+        await cast(SessionInvalidatorProtocol, store).delete_for_user(user_id)
+
+    async def _otlp_bearer_token(session: SessionIdentity) -> str:
+        """Prüft Nutzer und Minting-Limit und stellt ein Collector-Token aus.
+
+        Args:
+            session: Bereits geprüfte Session-Identität.
+
+        Returns:
+            Kurzlebiges Token für den OTLP-Collector.
+
+        Raises:
+            HTTPException: ``401`` bei unbekanntem oder deaktiviertem Nutzer,
+                ``429`` bei erschöpftem Budget, ``503`` ohne gebundenen Dienst.
+        """
+        repository = _require(services.user_repository, "Nutzer-Repository")
+        user = await repository.get_by_id(session.user_id)
+        if user is None or user.disabled:
+            raise _unauthorized()
+        limiter = _require(services.otlp_rate_limiter, "OTLP-Rate-Limiter")
+        retry_after = limiter.allow(str(session.user_id))
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail="Zu viele OTLP-Anfragen.",
+                headers={"Retry-After": str(max(1, retry_after))},
+            )
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        return issuer.issue(
+            subject=str(session.user_id),
+            name=user.username,
+            role=user.role,
+            audience="otlp-collector",
+        )
+
+    async def _proxy_otlp(
+        signal: _OtlpSignal,
+        request: Request,
+        session: SessionIdentity,
+    ) -> Response:
+        """Validiert den Payload und leitet ihn mit gemintetem Token weiter."""
+        gateway = _require(services.otel_gateway, "OTel-Gateway")
+        return await _forward_otlp(
+            gateway,
+            signal,
+            request,
+            effective_settings.max_otel_payload_bytes,
+            partial(_otlp_bearer_token, session),
+        )
+
     @app.post("/api/calculate", response_model=CalculationRecord)
-    async def calculate(payload: CalculateApiRequest) -> CalculationRecord:
+    async def calculate(
+        payload: CalculateApiRequest,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> CalculationRecord:
         """Führt eine Berechnung über SOAP und den Redis-Stream aus."""
         soap = _require(services.soap_client, "SOAP-Client")
         mq = _require(services.mq_reader, "Redis-Stream-Reader")
+        repository = _require(services.user_repository, "Nutzer-Repository")
+        user = await repository.get_by_id(session.user_id)
+        if user is None or user.disabled:
+            raise _unauthorized()
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        bearer_token = issuer.issue(
+            subject=str(session.user_id),
+            name=user.username,
+            role=user.role,
+            audience="backend",
+        )
         calculation_id = uuid4()
         command = SubmitCalculationCommand(
             calculation_id=calculation_id,
@@ -420,7 +879,7 @@ def create_frontend_app(
         outcome = "error"
         try:
             try:
-                await soap.submit_calculation(command)
+                await soap.submit_calculation(command, bearer_token)
             except SoapClientFaultError as exc:
                 outcome = "rejected"
                 logger.warning(
@@ -500,44 +959,64 @@ def create_frontend_app(
             )
 
     @app.get("/api/history")
-    async def get_recent_records() -> dict[str, list[CalculationRecord]]:
-        """Liefert die letzten zehn Berechnungen aus PostgreSQL."""
+    async def get_recent_records(
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> dict[str, list[CalculationRecord]]:
+        """Liefert die für die Session sichtbare Historie aus PostgreSQL."""
         reader = _require(services.recent_reader, "Historien-Reader")
-        records = await reader.fetch_latest_ten()
-        return {"items": records[:10]}
+        records = await reader.fetch_history(
+            role=session.role,
+            owner_sub=str(session.user_id),
+        )
+        return {"items": records}
+
+    @app.get("/api/results/{result_id}", response_model=CalculationRecord)
+    async def get_result(
+        result_id: UUID,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> CalculationRecord:
+        """Liefert einen einzelnen sichtbaren Eintrag oder eine einheitliche ``404``.
+
+        Raises:
+            HTTPException: ``404``, wenn der Eintrag unbekannt oder nicht
+                sichtbar ist; die Fälle sind bewusst nicht unterscheidbar.
+        """
+        reader = _require(services.recent_reader, "Historien-Reader")
+        record = await reader.fetch_by_id(
+            result_id,
+            session.role,
+            str(session.user_id),
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Der Eintrag wurde nicht gefunden.",
+            )
+        return record
 
     @app.post("/otel/v1/traces")
-    async def proxy_otlp_traces(request: Request) -> Response:
+    async def proxy_otlp_traces(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> Response:
         """Leitet einen begrenzten OTLP-Trace-Payload an den Collector weiter."""
-        gateway = _require(services.otel_gateway, "OTel-Gateway")
-        return await _forward_otlp(
-            gateway,
-            "traces",
-            request,
-            effective_settings.max_otel_payload_bytes,
-        )
+        return await _proxy_otlp("traces", request, session)
 
     @app.post("/otel/v1/metrics")
-    async def proxy_otlp_metrics(request: Request) -> Response:
+    async def proxy_otlp_metrics(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> Response:
         """Leitet einen begrenzten OTLP-Metrik-Payload an den Collector weiter."""
-        gateway = _require(services.otel_gateway, "OTel-Gateway")
-        return await _forward_otlp(
-            gateway,
-            "metrics",
-            request,
-            effective_settings.max_otel_payload_bytes,
-        )
+        return await _proxy_otlp("metrics", request, session)
 
     @app.post("/otel/v1/logs")
-    async def proxy_otlp_logs(request: Request) -> Response:
+    async def proxy_otlp_logs(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> Response:
         """Leitet einen begrenzten OTLP-Log-Payload an den Collector weiter."""
-        gateway = _require(services.otel_gateway, "OTel-Gateway")
-        return await _forward_otlp(
-            gateway,
-            "logs",
-            request,
-            effective_settings.max_otel_payload_bytes,
-        )
+        return await _proxy_otlp("logs", request, session)
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
@@ -581,5 +1060,190 @@ def create_frontend_app(
             status_code=200 if db_ok and mq_ok else 503,
             content=payload,
         )
+
+    @app.post("/api/login")
+    async def login(
+        payload: LoginRequest,
+        request: Request,
+        response: Response,
+    ) -> dict[str, dict[str, str]]:
+        """Prüft die Credentials und setzt Session- sowie CSRF-Cookie.
+
+        Raises:
+            HTTPException: ``429`` bei erschöpftem Versuchsbudget (vor der
+                Credential-Prüfung), ``401`` bei ungültigen Credentials.
+        """
+        repository = _require(services.user_repository, "Nutzer-Repository")
+        store = _require(services.session_store, "Session-Store")
+        limiter = _require(services.login_rate_limiter, "Login-Rate-Limiter")
+        client_host = request.client.host if request.client is not None else "unknown"
+        limiter_key = f"{client_host}|{payload.username.strip().casefold()}"
+        retry_after = limiter.allow(limiter_key)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail=_LOGIN_FAILED,
+                headers={"Retry-After": str(max(1, retry_after))},
+            )
+        record = await repository.get_by_username(payload.username)
+        if (
+            record is None
+            or record.disabled
+            or not verify_password(payload.password, record.password_hash)
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail=_LOGIN_FAILED,
+                headers=dict(_AUTH_CHALLENGE),
+            )
+        raw_id, csrf_secret = await store.create(record.user_id, record.role)
+        secure = request.url.scheme == "https"
+        response.set_cookie(
+            _SESSION_COOKIE,
+            raw_id,
+            httponly=True,
+            samesite="lax",
+            path="/",
+            secure=secure,
+        )
+        response.set_cookie(
+            _CSRF_COOKIE,
+            csrf_secret,
+            httponly=False,
+            samesite="lax",
+            path="/",
+            secure=secure,
+        )
+        limiter.reset(limiter_key)
+        return {"user": {"name": record.username, "role": record.role}}
+
+    @app.get("/api/session")
+    async def read_session(
+        request: Request,
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> dict[str, dict[str, str]]:
+        """Liefert Name und Rolle der angemeldeten Person."""
+        repository = _require(services.user_repository, "Nutzer-Repository")
+        store = _require(services.session_store, "Session-Store")
+        record = await repository.get_by_id(session.user_id)
+        if record is None or record.disabled:
+            raw_id = request.cookies.get(_SESSION_COOKIE)
+            if raw_id:
+                await store.delete(raw_id)
+            raise _unauthorized()
+        return {"user": {"name": record.username, "role": record.role}}
+
+    @app.post("/api/logout", status_code=204)
+    async def logout(
+        request: Request,
+        response: Response,
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> None:
+        """Beendet die Session und löscht beide Cookies."""
+        store = _require(services.session_store, "Session-Store")
+        raw_id = request.cookies.get(_SESSION_COOKIE)
+        if raw_id:
+            await store.delete(raw_id)
+        response.delete_cookie(_SESSION_COOKIE, path="/")
+        response.delete_cookie(_CSRF_COOKIE, path="/")
+
+    @app.get("/api/admin/users", response_model=AdminUserListResponse)
+    async def list_users(
+        _admin: Annotated[SessionIdentity, Depends(require_admin)],
+    ) -> AdminUserListResponse:
+        """Listet alle Nutzer ohne Passwort-Hashes."""
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        records = await repository.list_all()
+        return AdminUserListResponse(items=[_public_user(record) for record in records])
+
+    @app.post(
+        "/api/admin/users",
+        status_code=201,
+        response_model=AdminUserResponse,
+    )
+    async def create_user(
+        payload: AdminUserCreateRequest,
+        _admin: Annotated[SessionIdentity, Depends(require_admin)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> AdminUserResponse:
+        """Legt einen Nutzer mit gehashtem Passwort an."""
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        record = await repository.create(
+            payload.username,
+            password_tools.hash_password(payload.password),
+            payload.role,
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Der Nutzername ist bereits vergeben.",
+            )
+        return _public_user(record)
+
+    @app.patch("/api/admin/users/{user_id}", response_model=AdminUserResponse)
+    async def update_user(
+        user_id: int,
+        payload: AdminUserUpdateRequest,
+        admin: Annotated[SessionIdentity, Depends(require_admin)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> AdminUserResponse:
+        """Ändert Rolle, Status oder Passwort eines Nutzers."""
+        if user_id == admin.user_id and (
+            (payload.role is not None and payload.role != "admin") or payload.disabled is True
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Das eigene Konto kann nicht gesperrt werden.",
+            )
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        new_hash = (
+            password_tools.hash_password(payload.password) if payload.password is not None else None
+        )
+        record = await repository.update(
+            user_id,
+            role=payload.role,
+            disabled=payload.disabled,
+            password_hash=new_hash,
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Der Nutzer wurde nicht gefunden.",
+            )
+        if payload.role is not None or payload.disabled is not None or payload.password is not None:
+            await _invalidate_user_sessions(user_id)
+        return _public_user(record)
+
+    @app.delete("/api/admin/users/{user_id}", status_code=204)
+    async def delete_user(
+        user_id: int,
+        admin: Annotated[SessionIdentity, Depends(require_admin)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> None:
+        """Löscht einen Nutzer samt seiner Sessions."""
+        if user_id == admin.user_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Das eigene Konto kann nicht gelöscht werden.",
+            )
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        if not await repository.delete(user_id):
+            raise HTTPException(
+                status_code=404,
+                detail="Der Nutzer wurde nicht gefunden.",
+            )
+        await _invalidate_user_sessions(user_id)
 
     return app

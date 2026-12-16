@@ -13,12 +13,14 @@ import asyncio
 import logging
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import cache
 from typing import Any, ClassVar, cast
 from uuid import UUID
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
 import pytest
+from jwt.algorithms import RSAAlgorithm
 from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
@@ -33,6 +35,13 @@ from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisher
 from services.backend.repository import CalculationRepository
 from services.backend.worker import CalculationWorker
+from services.frontend.auth.tokens import TokenIssuer
+from services.shared.bearer_auth import (
+    BearerTokenValidator,
+    InsufficientScopeError,
+    StaticKeyResolver,
+    TokenIdentity,
+)
 from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.models import CalculationRecord, Operator, SubmitCalculationCommand
 from services.shared.otel import OtelStdlibLoggingHandler
@@ -42,6 +51,71 @@ from services.shared.soap_protocol import (
 )
 
 _CALCULATION_ID = UUID("550e8400-e29b-41d4-a716-446655440000")
+_ISSUER = "http://frontend:8000"
+
+
+@cache
+def _auth() -> tuple[TokenIssuer, BearerTokenValidator]:
+    """Erzeugt einmalig einen Test-Aussteller und den passenden Validator."""
+    issuer = TokenIssuer(issuer=_ISSUER, ttl_seconds=60)
+    return issuer, _validator_for(issuer)
+
+
+def _validator_for(issuer: TokenIssuer) -> BearerTokenValidator:
+    """Baut einen Validator, der nur den Schlüssel dieses Ausstellers kennt."""
+    keys = cast(list[dict[str, Any]], issuer.jwks()["keys"])
+    public_key = RSAAlgorithm.from_jwk(keys[0])
+    resolver = StaticKeyResolver({issuer.kid: public_key})
+    return BearerTokenValidator(resolver, issuer=_ISSUER)
+
+
+def _token(
+    *,
+    subject: str = "7",
+    name: str = "ada",
+    role: str = "user",
+    audience: str = "backend",
+    scope: str | None = None,
+) -> str:
+    """Stellt ein gültiges Test-Token aus."""
+    issuer, _ = _auth()
+    return issuer.issue(
+        subject=subject,
+        name=name,
+        role=role,
+        audience=audience,
+        scope=scope,
+    )
+
+
+def _client(app: Any, *, authenticated: bool = True, token: str | None = None) -> httpx.AsyncClient:
+    """Erzeugt einen ASGI-Client, der standardmäßig ein gültiges Token sendet."""
+    headers = {"Authorization": f"Bearer {token or _token()}"} if authenticated else {}
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+        headers=headers,
+    )
+
+
+class _RaisingValidator:
+    """Validator-Ersatz, der einen festen Fehler auslöst und Aufrufe protokolliert."""
+
+    def __init__(self, error: Exception) -> None:
+        """Speichert den Fehler, den ``validate`` auslösen soll."""
+        self.error = error
+        self.calls: list[tuple[str | None, str, str | None]] = []
+
+    def validate(
+        self,
+        authorization: str | None,
+        *,
+        audience: str,
+        required_scope: str | None = None,
+    ) -> TokenIdentity:
+        """Protokolliert die Argumente und löst den konfigurierten Fehler aus."""
+        self.calls.append((authorization, audience, required_scope))
+        raise self.error
 
 
 class FakeRepository:
@@ -134,12 +208,16 @@ def _make_app(
     repository: FakeRepository,
     publisher: FakePublisher,
     settings: BackendSettings | None = None,
+    *,
+    token_validator: Any = None,
 ) -> Any:
     """Erzeugt die Backend-App mit Fakes und einem isolierten TracerProvider."""
+    _, validator = _auth()
     return create_backend_app(
         settings=settings or BackendSettings(),
         repository=repository,
         publisher=publisher,
+        token_validator=token_validator if token_validator is not None else validator,
         tracer_provider=TracerProvider(),
     )
 
@@ -213,8 +291,7 @@ def _raw_submit_request(operator: str, operand_b: str) -> bytes:
 async def test_healthz_reports_ok() -> None:
     """``GET /healthz`` liefert den Liveness-Status als JSON."""
     app = _make_app(FakeRepository([]), FakePublisher([]))
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with _client(app) as client:
         response = await client.get("/healthz")
 
     assert response.status_code == 200
@@ -224,8 +301,7 @@ async def test_healthz_reports_ok() -> None:
 async def test_wsdl_endpoint_serves_submit_calculation_definition() -> None:
     """``GET /ws/calculator.wsdl`` liefert eine gültige WSDL-1.1-Beschreibung."""
     app = _make_app(FakeRepository([]), FakePublisher([]))
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with _client(app) as client:
         response = await client.get("/ws/calculator.wsdl")
 
     assert response.status_code == 200
@@ -249,8 +325,7 @@ async def test_submit_accepts_and_persists_before_publishing() -> None:
         operator="*",
         operand_b="4",
     )
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with _client(app) as client:
         response = await client.post(
             "/ws/calculator",
             content=build_submit_request_xml(command),
@@ -281,8 +356,7 @@ async def test_division_by_zero_returns_soap_fault_without_side_effects() -> Non
     repository = FakeRepository(events)
     publisher = FakePublisher(events)
     app = _make_app(repository, publisher)
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with _client(app) as client:
         response = await client.post(
             "/ws/calculator",
             content=_raw_submit_request("/", "0"),
@@ -318,8 +392,7 @@ async def test_db_failure_after_202_publishes_error_stream() -> None:
     previous_handler = loop.get_exception_handler()
     loop.set_exception_handler(lambda _loop, context: handled.append(context))
     try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with _client(app) as client:
             response = await client.post(
                 "/ws/calculator",
                 content=build_submit_request_xml(command),
@@ -362,8 +435,7 @@ async def test_calc_client_failure_publishes_error_without_persistence() -> None
     previous_handler = loop.get_exception_handler()
     loop.set_exception_handler(lambda _loop, context: handled.append(context))
     try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with _client(app) as client:
             response = await client.post(
                 "/ws/calculator",
                 content=build_submit_request_xml(command),
@@ -544,6 +616,8 @@ async def test_repository_inserts_and_returns_database_timestamp() -> None:
         operand_a="12.5",
         operator="*",
         operand_b="4",
+        owner_sub="7",
+        owner_name="ada",
     )
 
     returned = await repository.insert_calculation(command, Decimal("50"))
@@ -553,13 +627,16 @@ async def test_repository_inserts_and_returns_database_timestamp() -> None:
     sql, parameters = stub.fetchval_calls[0]
     assert "INSERT INTO calculations" in sql
     assert "RETURNING created_at" in sql
-    assert parameters == (
-        _CALCULATION_ID,
-        Decimal("12.5"),
-        "*",
-        Decimal("4"),
-        Decimal("50"),
-    )
+    assert "owner_sub" in sql
+    assert "owner_name" in sql
+    assert len(parameters) == 7
+    assert _CALCULATION_ID in parameters
+    assert Decimal("12.5") in parameters
+    assert "*" in parameters
+    assert Decimal("4") in parameters
+    assert Decimal("50") in parameters
+    assert "7" in parameters
+    assert "ada" in parameters
 
 
 async def test_repository_rejects_unexpected_database_timestamp() -> None:
@@ -583,8 +660,7 @@ async def test_oversized_soap_body_returns_fault() -> None:
     publisher = FakePublisher(events)
     app = _make_app(repository, publisher)
     oversized_body = b"<soapenv:Envelope>" + b"A" * (64 * 1024)
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with _client(app) as client:
         response = await client.post(
             "/ws/calculator",
             content=oversized_body,
@@ -616,8 +692,7 @@ async def test_worker_limits_concurrent_database_writes() -> None:
         )
         for index in range(5)
     ]
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with _client(app) as client:
         for command in commands:
             response = await client.post(
                 "/ws/calculator",
@@ -650,8 +725,7 @@ async def test_submit_returns_server_fault_when_pending_queue_is_full() -> None:
         operand_b="2",
     )
 
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with _client(app) as client:
         first = await client.post(
             "/ws/calculator",
             content=build_submit_request_xml(command),
@@ -781,6 +855,7 @@ async def test_backend_records_metrics_and_trace_correlated_logs() -> None:
         settings=BackendSettings(),
         repository=repository,
         publisher=publisher,
+        token_validator=_auth()[1],
         tracer_provider=tracer_provider,
         meter_provider=meter_provider,
         logger_provider=logger_provider,
@@ -793,8 +868,7 @@ async def test_backend_records_metrics_and_trace_correlated_logs() -> None:
         operand_b="4",
     )
     try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with _client(app) as client:
             response = await client.post(
                 "/ws/calculator",
                 content=build_submit_request_xml(command),
@@ -839,13 +913,13 @@ async def test_backend_records_rejected_metric_on_soap_fault() -> None:
         settings=BackendSettings(),
         repository=FakeRepository([]),
         publisher=FakePublisher([]),
+        token_validator=_auth()[1],
         tracer_provider=TracerProvider(),
         meter_provider=meter_provider,
         logger_provider=LoggerProvider(),
     )
     try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with _client(app) as client:
             response = await client.post(
                 "/ws/calculator",
                 content=_raw_submit_request("/", "0"),
@@ -911,6 +985,174 @@ async def test_repository_prepends_sqlcommenter_inside_active_span() -> None:
     assert "*/ " in sql
     assert "INSERT INTO calculations" in sql
     assert "RETURNING created_at" in sql
+
+
+# ---------------------------------------------------------------------------
+# Bearer-Authentifizierung des SOAP-Endpunkts
+# ---------------------------------------------------------------------------
+
+
+def _submit_request() -> tuple[bytes, dict[str, str]]:
+    """Baut einen gültigen SOAP-Request mit passenden Headern."""
+    command = SubmitCalculationCommand(
+        calculation_id=_CALCULATION_ID,
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+    return build_submit_request_xml(command), {"Content-Type": "text/xml; charset=utf-8"}
+
+
+async def test_submit_without_token_returns_401_with_challenge() -> None:
+    """Ohne Authorization-Header antwortet der SOAP-Endpunkt mit 401 und Challenge."""
+    events: list[str] = []
+    repository = FakeRepository(events)
+    publisher = FakePublisher(events)
+    app = _make_app(repository, publisher)
+    content, headers = _submit_request()
+
+    async with _client(app, authenticated=False) as client:
+        response = await client.post("/ws/calculator", content=content, headers=headers)
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == (
+        'Bearer realm="verteilter-taschenrechner", error="invalid_token"'
+    )
+    assert response.headers["content-type"].startswith("text/xml")
+    assert "Fault" in response.text
+    assert "soapenv:Client" in response.text
+    assert repository.calls == []
+    assert publisher.success == []
+    assert publisher.errors == []
+
+
+async def test_submit_with_expired_token_returns_401() -> None:
+    """Ein abgelaufenes Token wird wie ein fehlendes behandelt."""
+    expired_issuer = TokenIssuer(issuer=_ISSUER, ttl_seconds=-60)
+    app = _make_app(
+        FakeRepository([]),
+        FakePublisher([]),
+        token_validator=_validator_for(expired_issuer),
+    )
+    content, headers = _submit_request()
+    token = expired_issuer.issue(
+        subject="7",
+        name="ada",
+        role="user",
+        audience="backend",
+    )
+
+    async with _client(app, token=token) as client:
+        response = await client.post("/ws/calculator", content=content, headers=headers)
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"].startswith("Bearer ")
+
+
+async def test_submit_with_wrong_audience_returns_401() -> None:
+    """Ein Token für einen anderen Empfänger wird abgewiesen."""
+    app = _make_app(FakeRepository([]), FakePublisher([]))
+    content, headers = _submit_request()
+
+    async with _client(app, token=_token(audience="calcops")) as client:
+        response = await client.post("/ws/calculator", content=content, headers=headers)
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"].startswith("Bearer ")
+
+
+async def test_submit_with_guest_role_returns_403() -> None:
+    """Eine gültige Identität ohne erlaubte Rolle erhält 403 statt 401."""
+    events: list[str] = []
+    repository = FakeRepository(events)
+    publisher = FakePublisher(events)
+    app = _make_app(repository, publisher)
+    content, headers = _submit_request()
+
+    async with _client(app, token=_token(role="guest")) as client:
+        response = await client.post("/ws/calculator", content=content, headers=headers)
+
+    assert response.status_code == 403
+    assert "Fault" in response.text
+    assert "soapenv:Client" in response.text
+    assert repository.calls == []
+    assert publisher.success == []
+
+
+async def test_submit_maps_insufficient_scope_to_403() -> None:
+    """Ein ``InsufficientScopeError`` des Validators wird zu 403."""
+    validator = _RaisingValidator(InsufficientScopeError("Scope fehlt."))
+    app = _make_app(FakeRepository([]), FakePublisher([]), token_validator=validator)
+    content, headers = _submit_request()
+
+    async with _client(app) as client:
+        response = await client.post("/ws/calculator", content=content, headers=headers)
+
+    assert response.status_code == 403
+    assert "soapenv:Client" in response.text
+    assert validator.calls
+    assert validator.calls[0][1] == "backend"
+
+
+async def test_token_is_checked_before_body_size_limit() -> None:
+    """Die Autorisierung greift vor Größenlimit und XML-Validierung."""
+    app = _make_app(FakeRepository([]), FakePublisher([]))
+    oversized = b"<soapenv:Envelope>" + b"A" * (64 * 1024)
+
+    async with _client(app, authenticated=False) as client:
+        response = await client.post(
+            "/ws/calculator",
+            content=oversized,
+            headers={"Content-Type": "text/xml; charset=utf-8"},
+        )
+
+    assert response.status_code == 401
+    assert "Größenlimit" not in response.text
+
+
+@pytest.mark.parametrize("role", ["admin", "user"])
+async def test_valid_token_identity_reaches_persisted_command(role: str) -> None:
+    """``sub``/``name`` des Tokens landen als Eigentümer im gespeicherten Auftrag."""
+    events: list[str] = []
+    repository = FakeRepository(events)
+    publisher = FakePublisher(events)
+    app = _make_app(repository, publisher)
+    _install_calc_client(app, FakeCalculationClient(events))
+    content, headers = _submit_request()
+
+    token = _token(subject="42", name="Ada Lovelace", role=role)
+    async with _client(app, token=token) as client:
+        response = await client.post("/ws/calculator", content=content, headers=headers)
+
+    assert response.status_code == 202
+    await _await_event(publisher.success_event)
+    stored, _result = repository.calls[0]
+    assert stored.owner_sub == "42"
+    assert stored.owner_name == "Ada Lovelace"
+
+
+async def test_missing_token_is_rejected_without_injected_validator() -> None:
+    """Ohne Injektion baut die App fail-closed einen prüfenden Validator."""
+    app = create_backend_app(
+        settings=BackendSettings(),
+        repository=FakeRepository([]),
+        publisher=FakePublisher([]),
+        tracer_provider=TracerProvider(),
+    )
+    content, headers = _submit_request()
+
+    async with _client(app, authenticated=False) as client:
+        response = await client.post("/ws/calculator", content=content, headers=headers)
+
+    assert response.status_code == 401
+
+
+def test_backend_settings_default_auth_endpoints() -> None:
+    """Die Auth-Endpunkte haben die dokumentierten internen Standardwerte."""
+    settings = BackendSettings()
+
+    assert settings.auth_jwks_url == "http://frontend:8000/auth/jwks"
+    assert settings.auth_issuer == "http://frontend:8000"
 
 
 if __name__ == "__main__":

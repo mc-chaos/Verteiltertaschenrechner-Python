@@ -1,9 +1,10 @@
 ---
 id: TASK-27.7
 title: 'Backend: Bearer-Validierung im SOAP-Endpunkt'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:09'
+updated_date: '2026-12-15 21:07'
 labels: []
 dependencies: []
 parent_task_id: TASK-27

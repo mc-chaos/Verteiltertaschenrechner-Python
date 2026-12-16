@@ -12,6 +12,8 @@ import os
 from dataclasses import dataclass
 from urllib.parse import quote_plus
 
+from services.frontend.auth.seed import SeedAccount
+
 _DEFAULT_SOAP_URL = "http://backend:8001/ws/calculator"
 _DEFAULT_OTLP_ENDPOINT = "http://otel-collector:4317"
 _DEFAULT_TRACES_URL = "http://otel-collector:4318/v1/traces"
@@ -107,6 +109,10 @@ class FrontendSettings:
     collector_grpc_host: str = "otel-collector"
     collector_grpc_port: int = 4317
 
+    seed_admin_password: str | None = None
+    seed_user1_password: str | None = None
+    seed_user2_password: str | None = None
+
     @classmethod
     def from_env(cls) -> "FrontendSettings":
         """Erzeugt Einstellungen aus den Container-Umgebungsvariablen."""
@@ -151,6 +157,9 @@ class FrontendSettings:
             relay_listen_port=_env_int("OTEL_RELAY_LISTEN_PORT", 4317),
             collector_grpc_host=_env("OTEL_COLLECTOR_HOST", "otel-collector"),
             collector_grpc_port=_env_int("OTEL_COLLECTOR_GRPC_PORT", 4317),
+            seed_admin_password=os.environ.get("SEED_ADMIN_PASSWORD") or None,
+            seed_user1_password=os.environ.get("SEED_USER1_PASSWORD") or None,
+            seed_user2_password=os.environ.get("SEED_USER2_PASSWORD") or None,
         )
 
     def redis_url(self) -> str:
@@ -161,6 +170,39 @@ class FrontendSettings:
         if self.redis_password:
             credentials = f":{quote_plus(self.redis_password)}@"
         return f"redis://{credentials}{self.redis_host}:{self.redis_port}/{self.redis_db}"
+
+    def seed_accounts(self) -> list[SeedAccount]:
+        """Liefert die konfigurierten Startkonten in fester Reihenfolge.
+
+        Die Reihenfolge ist ``admin``, ``user1``, ``user2``; nicht konfigurierte
+        Konten fehlen. Leere Passwörter gelten als nicht konfiguriert.
+        """
+        accounts: list[SeedAccount] = []
+        if self.seed_admin_password:
+            accounts.append(
+                SeedAccount(
+                    username="admin",
+                    password=self.seed_admin_password,
+                    role="admin",
+                )
+            )
+        if self.seed_user1_password:
+            accounts.append(
+                SeedAccount(
+                    username="user1",
+                    password=self.seed_user1_password,
+                    role="user",
+                )
+            )
+        if self.seed_user2_password:
+            accounts.append(
+                SeedAccount(
+                    username="user2",
+                    password=self.seed_user2_password,
+                    role="user",
+                )
+            )
+        return accounts
 
     def database_dsn(self) -> str:
         """Liefert den PostgreSQL-DSN, vorzugsweise aus ``POSTGRES_DSN``."""

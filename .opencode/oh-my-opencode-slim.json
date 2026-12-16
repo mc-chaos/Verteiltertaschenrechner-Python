@@ -838,18 +838,21 @@
         "edit": {
           "*": "deny",
           "AGENTS.md": "allow",
+          "worktrees/**/AGENTS.md": "allow",
           "**/AGENTS.md": "allow",
           ".bus/**": "allow"
         },
         "write": {
           "*": "deny",
           "AGENTS.md": "allow",
+          "worktrees/**/AGENTS.md": "allow",
           "**/AGENTS.md": "allow",
           ".bus/**": "allow"
         },
         "apply_patch": {
           "*": "deny",
           "AGENTS.md": "allow",
+          "worktrees/**/AGENTS.md": "allow",
           ".bus/**": "allow"
         },
         "bash": {
@@ -1102,7 +1105,8 @@
           ".opencode/**": "allow",
           "opencode.jsonc": "allow",
           "skills-lock.json": "allow",
-          ".github/workflows/**": "allow",
+          ".github/**": "allow",
+          "worktrees/**/.github/**": "allow",
           "worktrees/**/podman-compose.yml": "allow",
           "worktrees/**/config/**": "allow",
           "worktrees/**/services/db/**": "allow",
@@ -1118,8 +1122,7 @@
           "worktrees/**/*.example": "allow",
           "worktrees/**/.tools/**": "allow",
           "worktrees/**/opencode.jsonc": "allow",
-          "worktrees/**/skills-lock.json": "allow",
-          "worktrees/**/.github/workflows/**": "allow"
+          "worktrees/**/skills-lock.json": "allow"
         },
         "write": {
           "*": "deny",
@@ -1140,7 +1143,8 @@
           ".opencode/**": "allow",
           "opencode.jsonc": "allow",
           "skills-lock.json": "allow",
-          ".github/workflows/**": "allow",
+          ".github/**": "allow",
+          "worktrees/**/.github/**": "allow",
           "worktrees/**/podman-compose.yml": "allow",
           "worktrees/**/config/**": "allow",
           "worktrees/**/services/db/**": "allow",
@@ -1156,10 +1160,13 @@
           "worktrees/**/*.example": "allow",
           "worktrees/**/.tools/**": "allow",
           "worktrees/**/opencode.jsonc": "allow",
-          "worktrees/**/skills-lock.json": "allow",
-          "worktrees/**/.github/workflows/**": "allow"
+          "worktrees/**/skills-lock.json": "allow"
         },
-        "apply_patch": "deny",
+        "apply_patch": {
+          "*": "deny",
+          ".github/**": "allow",
+          "worktrees/**/.github/**": "allow"
+        },
         "bash": {
           "*": "allow",
           "sed -i*": "deny",

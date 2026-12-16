@@ -11,19 +11,23 @@ einen lokalen Loopback-Sink, weil ``MockTransport`` die Instrumentierung umgeht.
 """
 
 import asyncio
+import hmac
 import socket
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import cache
 from typing import Any, cast
 from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
+import jwt
 import pytest
 import redis.asyncio as redis_asyncio
 from fastapi import FastAPI
+from jwt.algorithms import RSAAlgorithm
 from opentelemetry.instrumentation.asyncpg import (  # pyright: ignore[reportMissingTypeStubs]
     AsyncPGInstrumentor,
 )
@@ -44,6 +48,9 @@ from services.frontend.app import (
     _start_runtime,  # pyright: ignore[reportPrivateUsage]
     create_frontend_app,
 )
+from services.frontend.auth.sessions import SessionIdentity
+from services.frontend.auth.tokens import TokenIssuer
+from services.frontend.auth.users import UserRecord
 from services.frontend.config import FrontendSettings
 from services.frontend.mq_reader import (
     BackendComputationError,
@@ -70,6 +77,11 @@ from services.shared.soap_protocol import (
 
 _MAX_OTEL_BYTES = 262_144
 _TEST_TIMEOUT_MS = 1234
+_SESSION_COOKIE = "calc_session"
+_CSRF_TOKEN = "csrf-secret"
+_FRONTEND_ISSUER = "http://frontend:8000"
+_DEFAULT_USER_ID = 7
+_BEARER_VALUE = "test-bearer-token"
 
 
 def _record(
@@ -96,10 +108,16 @@ class FakeSoapClient:
         """Speichert den optionalen Fehler, den der Aufruf auslösen soll."""
         self.error = error
         self.commands: list[SubmitCalculationCommand] = []
+        self.bearer_tokens: list[str] = []
 
-    async def submit_calculation(self, cmd: SubmitCalculationCommand) -> None:
-        """Zeichnet den Auftrag auf und löst optional den konfigurierten Fehler aus."""
+    async def submit_calculation(
+        self,
+        cmd: SubmitCalculationCommand,
+        bearer_token: str,
+    ) -> None:
+        """Zeichnet Auftrag und Bearer-Token auf und löst optional den Fehler aus."""
         self.commands.append(cmd)
+        self.bearer_tokens.append(bearer_token)
         if self.error is not None:
             raise self.error
 
@@ -151,12 +169,29 @@ class FakeRecentReader:
         self.records = records or []
         self.ping_ok = ping_ok
         self.fetch_count = 0
+        self.history_calls: list[tuple[str, str]] = []
+        self.by_id_calls: list[tuple[UUID | str, str, str]] = []
         self.ping_count = 0
 
     async def fetch_latest_ten(self) -> list[CalculationRecord]:
         """Liefert die vorbereitete Historie."""
         self.fetch_count += 1
         return self.records
+
+    async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
+        """Zeichnet Rolle und Owner auf und liefert die vorbereitete Historie."""
+        self.history_calls.append((role, owner_sub))
+        return self.records
+
+    async def fetch_by_id(
+        self,
+        calculation_id: UUID | str,
+        role: str,
+        owner_sub: str,
+    ) -> CalculationRecord | None:
+        """Zeichnet den Einzelabruf auf und liefert keinen Datensatz."""
+        self.by_id_calls.append((calculation_id, role, owner_sub))
+        return None
 
     async def ping(self) -> bool:
         """Liefert den konfigurierten DB-Status."""
@@ -184,6 +219,7 @@ class FakeOtelGateway:
         self.forward_error = forward_error
         self.forward_calls: list[tuple[bytes, str]] = []
         self.forward_signals: list[tuple[str, bytes, str]] = []
+        self.bearer_tokens: list[str] = []
         self.status_calls = 0
 
     async def forward_signal(
@@ -191,18 +227,25 @@ class FakeOtelGateway:
         signal: str,
         body: bytes,
         content_type: str,
+        bearer_token: str,
     ) -> int:
-        """Zeichnet Signal, Payload und Content-Type auf und liefert den Status."""
+        """Zeichnet Signal, Payload, Content-Type und Bearer-Token auf."""
         self.forward_signals.append((signal, body, content_type))
+        self.bearer_tokens.append(bearer_token)
         if signal == "traces":
             self.forward_calls.append((body, content_type))
         if self.forward_error is not None:
             raise self.forward_error
         return self.forward_status
 
-    async def forward_traces(self, body: bytes, content_type: str) -> int:
+    async def forward_traces(
+        self,
+        body: bytes,
+        content_type: str,
+        bearer_token: str,
+    ) -> int:
         """Leitet einen Trace-Payload über :meth:`forward_signal` weiter."""
-        return await self.forward_signal("traces", body, content_type)
+        return await self.forward_signal("traces", body, content_type, bearer_token)
 
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert den vorbereiteten Collector-Status."""
@@ -219,27 +262,159 @@ def _settings() -> FrontendSettings:
     )
 
 
+class FakeUserRepository:
+    """Ersatz für ``UserRepository`` mit aufgezeichneten Zugriffen."""
+
+    def __init__(self, records: Sequence[UserRecord] | None = None) -> None:
+        """Indiziert die Nutzer nach ID."""
+        self._by_id = {record.user_id: record for record in records or []}
+        self.id_calls: list[int] = []
+        self.created: list[tuple[str, str, str]] = []
+
+    async def get_by_id(self, user_id: int) -> UserRecord | None:
+        """Zeichnet die ID auf und liefert den Nutzer oder ``None``."""
+        self.id_calls.append(user_id)
+        return self._by_id.get(user_id)
+
+    async def get_by_username(self, username: str) -> UserRecord | None:
+        """Sucht den Nutzer nach Name (für die Protokoll-Konformität)."""
+        return next(
+            (record for record in self._by_id.values() if record.username == username),
+            None,
+        )
+
+    async def create(
+        self,
+        username: str,
+        password_hash: str,
+        role: str,
+    ) -> UserRecord | None:
+        """Legt neue Nutzer an und liefert bei Namenskonflikt ``None``."""
+        self.created.append((username, password_hash, role))
+        if any(record.username == username for record in self._by_id.values()):
+            return None
+        record = UserRecord(
+            user_id=max(self._by_id, default=0) + 1,
+            username=username,
+            role=role,
+            password_hash=password_hash,
+            disabled=False,
+        )
+        self._by_id[record.user_id] = record
+        return record
+
+
+class FakeSessionStore:
+    """Ersatz für ``SessionStore`` für die Session-Abhängigkeit."""
+
+    def __init__(self, identity: SessionIdentity | None = None) -> None:
+        """Speichert die Identität, die ``get`` zurückliefert."""
+        self.identity = identity
+        self.get_calls: list[str] = []
+
+    async def get(self, raw_id: str) -> SessionIdentity | None:
+        """Zeichnet den Cookie-Wert auf und liefert die vorbereitete Identität."""
+        self.get_calls.append(raw_id)
+        return self.identity
+
+    async def create(self, user_id: int, role: str) -> tuple[str, str]:
+        """Liefert feste Cookie-Werte (in diesen Tests nicht benötigt)."""
+        del user_id, role
+        return "raw-session", "csrf-value"
+
+    async def delete(self, raw_id: str) -> None:
+        """Löscht nichts (in diesen Tests nicht benötigt)."""
+        del raw_id
+
+    def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
+        """Vergleicht den CSRF-Header mit dem Wert der Session."""
+        expected = session.csrf_secret
+        return header_value is not None and hmac.compare_digest(header_value, expected)
+
+
+class FakeRateLimiter:
+    """Ersatz für den Minting-Limiter mit konfigurierbarer Entscheidung."""
+
+    def __init__(self, retry_after: int | None = None) -> None:
+        """Speichert die Limiter-Antwort und initialisiert das Schlüsselprotokoll."""
+        self.retry_after = retry_after
+        self.keys: list[str] = []
+
+    def allow(self, key: str) -> int | None:
+        """Zeichnet den Schlüssel auf und liefert ``None`` oder Retry-After."""
+        self.keys.append(key)
+        return self.retry_after
+
+
+@cache
+def _token_issuer() -> TokenIssuer:
+    """Erzeugt einmalig den echten Test-Aussteller des Frontends."""
+    return TokenIssuer(issuer=_FRONTEND_ISSUER, ttl_seconds=60)
+
+
+@cache
+def _default_user() -> UserRecord:
+    """Liefert den Standardnutzer für nicht explizit gesetzte Fakes."""
+    return UserRecord(
+        user_id=_DEFAULT_USER_ID,
+        username="ada",
+        role="admin",
+        password_hash="",
+        disabled=False,
+    )
+
+
+@cache
+def _default_identity() -> SessionIdentity:
+    """Liefert die Standard-Session für nicht explizit gesetzte Fakes."""
+    return SessionIdentity(user_id=_DEFAULT_USER_ID, role="admin", csrf_secret="csrf-secret")
+
+
 def _make_app(
     *,
     soap: FakeSoapClient | None = None,
     mq: FakeMqReader | None = None,
     recent: FakeRecentReader | None = None,
     otel: FakeOtelGateway | None = None,
+    user_repository: FakeUserRepository | None = None,
+    session_store: FakeSessionStore | None = None,
+    token_issuer: TokenIssuer | None = None,
+    otlp_rate_limiter: FakeRateLimiter | None = None,
 ) -> FastAPI:
     """Baut eine App mit ausschließlich injizierten Fakes."""
+    extra: dict[str, Any] = {}
+    if otlp_rate_limiter is not None:
+        extra["otlp_rate_limiter"] = otlp_rate_limiter
     return create_frontend_app(
         settings=_settings(),
         soap_client=soap if soap is not None else FakeSoapClient(),
         mq_reader=mq if mq is not None else FakeMqReader(),
         recent_reader=recent if recent is not None else FakeRecentReader(),
         otel_gateway=otel if otel is not None else FakeOtelGateway(),
+        user_repository=(
+            user_repository
+            if user_repository is not None
+            else FakeUserRepository([_default_user()])
+        ),
+        session_store=(
+            session_store if session_store is not None else FakeSessionStore(_default_identity())
+        ),
+        token_issuer=token_issuer if token_issuer is not None else _token_issuer(),
+        **extra,
     )
 
 
-def _client(app: FastAPI) -> httpx.AsyncClient:
-    """Erzeugt einen ASGI-Client ohne echten Netzwerk-Socket."""
+def _client(app: FastAPI, *, authenticated: bool = True) -> httpx.AsyncClient:
+    """Erzeugt einen ASGI-Client, der standardmäßig Session und CSRF-Token sendet."""
     transport = httpx.ASGITransport(app=app)
-    return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+    cookies = {_SESSION_COOKIE: "raw-session"} if authenticated else None
+    headers = {"X-CSRF-Token": _CSRF_TOKEN} if authenticated else None
+    return httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+        cookies=cookies,
+        headers=headers,
+    )
 
 
 async def _oversized_chunks() -> AsyncIterator[bytes]:
@@ -480,6 +655,140 @@ async def test_calculate_maps_result_timeout_to_504() -> None:
     assert response.status_code == 504
 
 
+def _decode_backend_token(token: str) -> dict[str, Any]:
+    """Dekodiert ein vom Frontend ausgestelltes Backend-Token."""
+    keys = cast(list[dict[str, Any]], _token_issuer().jwks()["keys"])
+    public_key: Any = RSAAlgorithm.from_jwk(keys[0])
+    return jwt.decode(
+        token,
+        public_key,
+        algorithms=["RS256"],
+        audience="backend",
+        issuer=_FRONTEND_ISSUER,
+    )
+
+
+async def test_calculate_without_session_is_unauthorized() -> None:
+    """Ohne Session-Cookie wird ``/api/calculate`` mit 401 abgewiesen."""
+    soap = FakeSoapClient()
+    app = _make_app(soap=soap)
+
+    async with _client(app, authenticated=False) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 401
+    assert response.headers.get("www-authenticate")
+    assert soap.commands == []
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [],
+        [
+            UserRecord(
+                user_id=_DEFAULT_USER_ID,
+                username="ada",
+                role="admin",
+                password_hash="",
+                disabled=True,
+            )
+        ],
+    ],
+    ids=["unknown", "disabled"],
+)
+async def test_calculate_rejects_missing_or_disabled_user(
+    records: list[UserRecord],
+) -> None:
+    """Ein unbekannter oder deaktivierter Nutzer beendet die Session mit 401."""
+    soap = FakeSoapClient()
+    app = _make_app(soap=soap, user_repository=FakeUserRepository(records))
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 401
+    assert soap.commands == []
+
+
+async def test_calculate_sends_minted_backend_token_to_soap_client() -> None:
+    """Der SOAP-Client erhält ein RS256-Token mit Identität aus Session und Nutzer."""
+    soap = FakeSoapClient()
+    user = UserRecord(
+        user_id=9,
+        username="grace",
+        role="user",
+        password_hash="",
+        disabled=False,
+    )
+    app = _make_app(
+        soap=soap,
+        user_repository=FakeUserRepository([user]),
+        session_store=FakeSessionStore(
+            SessionIdentity(user_id=9, role="user", csrf_secret="csrf-secret")
+        ),
+    )
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 200
+    assert len(soap.bearer_tokens) == 1
+    payload = _decode_backend_token(soap.bearer_tokens[0])
+    assert payload["sub"] == "9"
+    assert payload["name"] == "grace"
+    assert payload["role"] == "user"
+    assert payload["typ"] == "at+jwt"
+
+
+# ---------------------------------------------------------------------------
+# GET /auth/jwks
+# ---------------------------------------------------------------------------
+
+
+async def test_jwks_endpoint_serves_public_keys_without_auth() -> None:
+    """Die JWKS ist ohne Session erreichbar und enthält nur öffentliche Parameter."""
+    app = _make_app()
+
+    async with _client(app, authenticated=False) as client:
+        response = await client.get("/auth/jwks")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    body = cast(dict[str, Any], response.json())
+    assert body == _token_issuer().jwks()
+    for key in cast(list[dict[str, Any]], body["keys"]):
+        assert set(key) == {"kty", "use", "alg", "kid", "n", "e"}
+
+
+async def test_jwks_without_bound_issuer_is_unavailable() -> None:
+    """Ohne gebundenen Aussteller antwortet der Endpunkt fail-closed mit 503."""
+    app = create_frontend_app(
+        settings=_settings(),
+        soap_client=FakeSoapClient(),
+        mq_reader=FakeMqReader(),
+        recent_reader=FakeRecentReader(),
+        otel_gateway=FakeOtelGateway(),
+        user_repository=FakeUserRepository(),
+        session_store=FakeSessionStore(),
+        token_issuer=None,
+    )
+
+    async with _client(app, authenticated=False) as client:
+        response = await client.get("/auth/jwks")
+
+    assert response.status_code == 503
+
+
 # ---------------------------------------------------------------------------
 # GET /api/history
 # ---------------------------------------------------------------------------
@@ -502,7 +811,9 @@ async def test_get_recent_records_returns_at_most_ten_items() -> None:
     assert list(body) == ["items"]
     assert body["items"] == [record.model_dump(mode="json") for record in records]
     assert len(body["items"]) == 10
-    assert recent.fetch_count == 1
+    # Seit dem Rollen-Vertrag liest der Endpunkt über fetch_history; der Owner
+    # kommt aus der Session (Standard-Identität: admin, user_id 7).
+    assert recent.history_calls == [("admin", str(_DEFAULT_USER_ID))]
 
 
 async def test_recent_reader_orders_limits_and_formats_database_rows() -> None:
@@ -581,7 +892,7 @@ async def test_otel_proxy_rejects_oversized_chunked_payload() -> None:
 async def test_otel_proxy_forwards_valid_payload() -> None:
     """Ein gültiger OTLP-Payload wird mit Content-Type weitergereicht."""
     otel = FakeOtelGateway(forward_status=202)
-    app = _make_app(otel=otel)
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
     payload = b'{"resourceSpans":[]}'
 
     async with _client(app) as client:
@@ -614,7 +925,7 @@ async def test_otel_proxy_rejects_unsupported_content_type() -> None:
 async def test_otel_proxy_maps_unreachable_collector_to_502() -> None:
     """Ist der Collector nicht erreichbar, antwortet das Gateway mit 502."""
     otel = FakeOtelGateway(forward_error=OtelGatewayUnavailableError("Collector nicht erreichbar"))
-    app = _make_app(otel=otel)
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
 
     async with _client(app) as client:
         response = await client.post(
@@ -639,7 +950,7 @@ async def test_otel_proxy_rejects_non_post_methods() -> None:
 async def test_otel_metrics_proxy_forwards_valid_payload() -> None:
     """``/otel/v1/metrics`` reicht den Payload als Metrik-Signal weiter."""
     otel = FakeOtelGateway(forward_status=200)
-    app = _make_app(otel=otel)
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
 
     async with _client(app) as client:
         response = await client.post(
@@ -655,7 +966,7 @@ async def test_otel_metrics_proxy_forwards_valid_payload() -> None:
 async def test_otel_logs_proxy_forwards_valid_payload() -> None:
     """``/otel/v1/logs`` reicht den Payload als Log-Signal weiter."""
     otel = FakeOtelGateway(forward_status=202)
-    app = _make_app(otel=otel)
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
 
     async with _client(app) as client:
         response = await client.post(
@@ -741,6 +1052,9 @@ async def test_frontend_records_custom_metrics_and_structured_logs() -> None:
         mq_reader=FakeMqReader(),
         recent_reader=FakeRecentReader(),
         otel_gateway=FakeOtelGateway(),
+        user_repository=FakeUserRepository([_default_user()]),
+        session_store=FakeSessionStore(_default_identity()),
+        token_issuer=_token_issuer(),
         meter_provider=meter_provider,
         logger_provider=logger_provider,
     )
@@ -778,6 +1092,9 @@ async def test_frontend_records_timeout_outcome_metric() -> None:
         mq_reader=FakeMqReader(error=ResultTimeoutError("kein Ergebnis")),
         recent_reader=FakeRecentReader(),
         otel_gateway=FakeOtelGateway(),
+        user_repository=FakeUserRepository([_default_user()]),
+        session_store=FakeSessionStore(_default_identity()),
+        token_issuer=_token_issuer(),
         meter_provider=meter_provider,
         logger_provider=LoggerProvider(),
     )
@@ -935,12 +1252,13 @@ async def test_soap_client_sends_envelope_and_accepts_202() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
-        await client.submit_calculation(command)
+        await client.submit_calculation(command, _BEARER_VALUE)
 
     assert len(captured) == 1
     request = captured[0]
     assert request.method == "POST"
     assert str(request.url) == "http://backend:8001/ws/calculator"
+    assert request.headers["authorization"] == f"Bearer {_BEARER_VALUE}"
     assert request.headers["soapaction"] == f'"{SOAP_ACTION_SUBMIT}"'
     assert "text/xml" in request.headers["content-type"]
     assert str(calculation_id).encode() in request.content
@@ -966,7 +1284,7 @@ async def test_soap_client_maps_fault_response_to_client_fault() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapClientFaultError):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 async def test_soap_client_maps_server_fault_to_envelope_error() -> None:
@@ -988,7 +1306,7 @@ async def test_soap_client_maps_server_fault_to_envelope_error() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapEnvelopeError, match="Server-Fehler"):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 async def test_soap_client_maps_connection_error_to_transport_error() -> None:
@@ -1006,7 +1324,7 @@ async def test_soap_client_maps_connection_error_to_transport_error() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapTransportError):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 async def test_soap_client_rejects_malformed_response_envelope() -> None:
@@ -1024,7 +1342,7 @@ async def test_soap_client_rejects_malformed_response_envelope() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapEnvelopeError):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 async def test_soap_client_rejects_unexpected_status() -> None:
@@ -1043,7 +1361,7 @@ async def test_soap_client_rejects_unexpected_status() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
         with pytest.raises(SoapEnvelopeError):
-            await client.submit_calculation(command)
+            await client.submit_calculation(command, _BEARER_VALUE)
 
 
 # ---------------------------------------------------------------------------
@@ -1185,13 +1503,44 @@ async def test_otel_gateway_forwards_payload_and_status() -> None:
             health_url="http://otel-collector:13133/",
             metrics_url="http://otel-collector:8888/metrics",
         )
-        status = await gateway.forward_traces(b"otlp-bytes", "application/x-protobuf")
+        status = await gateway.forward_traces(
+            b"otlp-bytes",
+            "application/x-protobuf",
+            "collector-token",
+        )
 
     assert status == 202
     assert len(captured) == 1
     assert str(captured[0].url) == "http://otel-collector:4318/v1/traces"
     assert captured[0].headers["content-type"] == "application/x-protobuf"
+    assert captured[0].headers["authorization"] == "Bearer collector-token"
     assert captured[0].content == b"otlp-bytes"
+
+
+async def test_otel_gateway_forward_signal_sends_bearer_per_signal() -> None:
+    """Metrik- und Log-Weiterleitung tragen jeweils ihren Bearer-Token."""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        await gateway.forward_signal("metrics", b"m", "application/json", "metric-token")
+        await gateway.forward_signal("logs", b"l", "application/x-protobuf", "log-token")
+
+    assert [request.headers["authorization"] for request in captured] == [
+        "Bearer metric-token",
+        "Bearer log-token",
+    ]
+    assert str(captured[0].url) == "http://otel-collector:4318/v1/metrics"
+    assert str(captured[1].url) == "http://otel-collector:4318/v1/logs"
 
 
 async def test_otel_gateway_maps_transport_error() -> None:
@@ -1208,7 +1557,7 @@ async def test_otel_gateway_maps_transport_error() -> None:
             metrics_url="http://otel-collector:8888/metrics",
         )
         with pytest.raises(OtelGatewayUnavailableError):
-            await gateway.forward_traces(b"{}", "application/json")
+            await gateway.forward_traces(b"{}", "application/json", "collector-token")
 
 
 async def test_otel_gateway_parses_health_and_span_metrics() -> None:
@@ -1437,6 +1786,7 @@ async def test_forward_traces_suppresses_httpx_client_spans() -> None:
             status = await gateway.forward_traces(
                 b'{"resourceSpans":[]}',
                 "application/json",
+                "collector-token",
             )
         forwarding_spans = _client_spans(exporter)
     finally:
@@ -1449,3 +1799,32 @@ async def test_forward_traces_suppresses_httpx_client_spans() -> None:
     assert probe_spans == ["GET"]
     assert status == 202
     assert forwarding_spans == []
+
+
+async def test_lifespan_seeds_configured_users_once() -> None:
+    """Der Lifespan legt konfigurierte Startnutzer einmalig über das Repository an."""
+    repository = FakeUserRepository()
+    settings = FrontendSettings(
+        enable_grpc_relay=False,
+        enable_trace_export=False,
+        enable_instrumentation=False,
+        seed_admin_password="admin-geheim",
+        seed_user1_password="user1-geheim",
+    )
+    app = create_frontend_app(
+        settings=settings,
+        soap_client=FakeSoapClient(),
+        mq_reader=FakeMqReader(),
+        recent_reader=FakeRecentReader(),
+        otel_gateway=FakeOtelGateway(),
+        user_repository=repository,
+        session_store=FakeSessionStore(_default_identity()),
+        token_issuer=_token_issuer(),
+    )
+
+    async with app.router.lifespan_context(app):
+        pass
+
+    assert [call[0] for call in repository.created] == ["admin", "user1"]
+    assert [call[2] for call in repository.created] == ["admin", "user"]
+    assert all(call[1] != "admin-geheim" for call in repository.created)

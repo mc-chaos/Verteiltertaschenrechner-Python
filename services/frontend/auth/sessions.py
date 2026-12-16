@@ -74,6 +74,26 @@ class SessionIdentity:
     csrf_secret: str
 
 
+class SessionStoreProtocol(Protocol):
+    """Session-Operationen, die die Browser-API der Frontend-Anwendung benötigt."""
+
+    async def create(self, user_id: int, role: str) -> tuple[str, str]:
+        """Erzeugt eine Session und liefert rohe ID sowie CSRF-Secret."""
+        ...
+
+    async def get(self, raw_id: str) -> SessionIdentity | None:
+        """Liefert die Identität einer gültigen Session oder ``None``."""
+        ...
+
+    async def delete(self, raw_id: str) -> None:
+        """Löscht eine Session anhand ihrer rohen ID."""
+        ...
+
+    def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
+        """Prüft den CSRF-Header gegen das Session-Secret."""
+        ...
+
+
 class SessionPool(Protocol):
     """Minimaler asyncpg-Pool für den Session-Store."""
 

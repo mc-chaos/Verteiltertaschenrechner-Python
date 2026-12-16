@@ -32,6 +32,8 @@ class BackendSettings(BaseModel):
     redis_password: str = ""
     worker_max_concurrency: int = 16
     worker_max_pending: int = 128
+    auth_jwks_url: str = "http://frontend:8000/auth/jwks"
+    auth_issuer: str = "http://frontend:8000"
     otlp_grpc_endpoint: str | None = None
     soap_service_url: str = "http://backend:8001/ws/calculator"
     calc_service_add_url: str = "http://calc-add:8002/compute"
@@ -76,6 +78,11 @@ class BackendSettings(BaseModel):
             redis_password=os.environ.get("REDIS_PASSWORD", ""),
             worker_max_concurrency=int(os.environ.get("WORKER_MAX_CONCURRENCY", "16")),
             worker_max_pending=int(os.environ.get("WORKER_MAX_PENDING", "128")),
+            auth_jwks_url=os.environ.get(
+                "AUTH_JWKS_URL",
+                "http://frontend:8000/auth/jwks",
+            ),
+            auth_issuer=os.environ.get("AUTH_ISSUER", "http://frontend:8000"),
             otlp_grpc_endpoint=otlp_endpoint or None,
             soap_service_url=os.environ.get(
                 "BACKEND_SOAP_SERVICE_URL",
