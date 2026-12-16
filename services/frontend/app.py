@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
-from typing import Annotated, Any, Literal, Protocol, cast
+from typing import Annotated, Any, Literal, Protocol, Self, cast
 from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
@@ -37,8 +37,9 @@ from opentelemetry.metrics import Counter, Histogram
 from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from services.frontend.auth import passwords as password_tools
 from services.frontend.auth.passwords import verify_password
 from services.frontend.auth.seed import seed_users
 from services.frontend.auth.sessions import (
@@ -49,8 +50,10 @@ from services.frontend.auth.sessions import (
     SessionStoreProtocol,
 )
 from services.frontend.auth.users import (
+    AdminUserRepositoryProtocol,
     UserCreatorProtocol,
     UserPool,
+    UserRecord,
     UserRepository,
     UserRepositoryProtocol,
 )
@@ -118,6 +121,69 @@ class LoginRequest(BaseModel):
 
     username: str = Field(min_length=1)
     password: str = Field(min_length=1)
+
+
+class AdminUserCreateRequest(BaseModel):
+    """Anlage-Payload der Admin-Nutzerverwaltung."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+    role: Literal["admin", "user"]
+
+
+class AdminUserUpdateRequest(BaseModel):
+    """Änderungs-Payload; mindestens ein Feld muss gesetzt sein."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["admin", "user"] | None = None
+    disabled: bool | None = None
+    password: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _require_change(self) -> Self:
+        """Weist ein leeres Änderungsobjekt zurück.
+
+        Raises:
+            ValueError: Wenn kein Feld gesetzt ist; FastAPI antwortet mit 422.
+        """
+        if self.role is None and self.disabled is None and self.password is None:
+            raise ValueError("Mindestens ein Feld muss gesetzt sein.")
+        return self
+
+
+class AdminUserResponse(BaseModel):
+    """Öffentliche Sicht auf einen Nutzer ohne Passwort-Hash."""
+
+    id: int
+    username: str
+    role: str
+    disabled: bool
+
+
+class AdminUserListResponse(BaseModel):
+    """Liste öffentlicher Nutzer-Datensätze."""
+
+    items: list[AdminUserResponse]
+
+
+def _public_user(record: UserRecord) -> AdminUserResponse:
+    """Bildet einen Datensatz auf die öffentliche Antwort ab.
+
+    Args:
+        record: Nutzer-Datensatz aus dem Repository.
+
+    Returns:
+        Antwort ohne Passwort-Hash.
+    """
+    return AdminUserResponse(
+        id=record.user_id,
+        username=record.username,
+        role=record.role,
+        disabled=record.disabled,
+    )
 
 
 def _unauthorized() -> HTTPException:
@@ -318,6 +384,14 @@ class AccessTokenIssuer(Protocol):
 
     def jwks(self) -> dict[str, Any]:
         """Liefert die öffentliche JWKS des Ausstellers."""
+        ...
+
+
+class SessionInvalidatorProtocol(Protocol):
+    """Minimaler Vertrag zum Löschen aller Sessions eines Nutzers."""
+
+    async def delete_for_user(self, user_id: int) -> None:
+        """Löscht alle Sessions des Nutzers."""
         ...
 
 
@@ -696,6 +770,32 @@ def create_frontend_app(
         if not store.validate_csrf(request.headers.get("X-CSRF-Token"), session):
             raise HTTPException(status_code=403, detail="Das CSRF-Token ist ungültig.")
 
+    async def require_admin(
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> SessionIdentity:
+        """Erzwingt eine gültige Session mit Admin-Rolle.
+
+        Args:
+            session: Bereits geprüfte Session-Identität.
+
+        Returns:
+            Die Session-Identität der Administration.
+
+        Raises:
+            HTTPException: ``403``, wenn die Rolle nicht ``admin`` ist.
+        """
+        if session.role != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Admin-Rechte erforderlich.",
+            )
+        return session
+
+    async def _invalidate_user_sessions(user_id: int) -> None:
+        """Löscht alle Sessions eines Zielnutzers."""
+        store = _require(services.session_store, "Session-Store")
+        await cast(SessionInvalidatorProtocol, store).delete_for_user(user_id)
+
     async def _otlp_bearer_token(session: SessionIdentity) -> str:
         """Prüft Nutzer und Minting-Limit und stellt ein Collector-Token aus.
 
@@ -1046,5 +1146,104 @@ def create_frontend_app(
             await store.delete(raw_id)
         response.delete_cookie(_SESSION_COOKIE, path="/")
         response.delete_cookie(_CSRF_COOKIE, path="/")
+
+    @app.get("/api/admin/users", response_model=AdminUserListResponse)
+    async def list_users(
+        _admin: Annotated[SessionIdentity, Depends(require_admin)],
+    ) -> AdminUserListResponse:
+        """Listet alle Nutzer ohne Passwort-Hashes."""
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        records = await repository.list_all()
+        return AdminUserListResponse(items=[_public_user(record) for record in records])
+
+    @app.post(
+        "/api/admin/users",
+        status_code=201,
+        response_model=AdminUserResponse,
+    )
+    async def create_user(
+        payload: AdminUserCreateRequest,
+        _admin: Annotated[SessionIdentity, Depends(require_admin)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> AdminUserResponse:
+        """Legt einen Nutzer mit gehashtem Passwort an."""
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        record = await repository.create(
+            payload.username,
+            password_tools.hash_password(payload.password),
+            payload.role,
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Der Nutzername ist bereits vergeben.",
+            )
+        return _public_user(record)
+
+    @app.patch("/api/admin/users/{user_id}", response_model=AdminUserResponse)
+    async def update_user(
+        user_id: int,
+        payload: AdminUserUpdateRequest,
+        admin: Annotated[SessionIdentity, Depends(require_admin)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> AdminUserResponse:
+        """Ändert Rolle, Status oder Passwort eines Nutzers."""
+        if user_id == admin.user_id and (
+            (payload.role is not None and payload.role != "admin") or payload.disabled is True
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Das eigene Konto kann nicht gesperrt werden.",
+            )
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        new_hash = (
+            password_tools.hash_password(payload.password) if payload.password is not None else None
+        )
+        record = await repository.update(
+            user_id,
+            role=payload.role,
+            disabled=payload.disabled,
+            password_hash=new_hash,
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Der Nutzer wurde nicht gefunden.",
+            )
+        if payload.role is not None or payload.disabled is not None or payload.password is not None:
+            await _invalidate_user_sessions(user_id)
+        return _public_user(record)
+
+    @app.delete("/api/admin/users/{user_id}", status_code=204)
+    async def delete_user(
+        user_id: int,
+        admin: Annotated[SessionIdentity, Depends(require_admin)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> None:
+        """Löscht einen Nutzer samt seiner Sessions."""
+        if user_id == admin.user_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Das eigene Konto kann nicht gelöscht werden.",
+            )
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        if not await repository.delete(user_id):
+            raise HTTPException(
+                status_code=404,
+                detail="Der Nutzer wurde nicht gefunden.",
+            )
+        await _invalidate_user_sessions(user_id)
 
     return app
