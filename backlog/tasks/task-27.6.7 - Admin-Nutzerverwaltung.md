@@ -1,10 +1,10 @@
 ---
 id: TASK-27.6.7
 title: Admin-Nutzerverwaltung
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 22:12'
-updated_date: '2026-12-16 00:18'
+updated_date: '2026-12-16 00:39'
 labels: []
 dependencies: []
 parent_task_id: TASK-27.6
