@@ -1,0 +1,53 @@
+Datum: 2026-12-16T02:20:32+01:00
+Git-HEAD: 97bc9ad
+Befehl: .venv/bin/pytest tests/unit -q
+
+--- AUSGABE ---
+........................................................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 61%]
+........................................................................ [ 76%]
+........................................................................ [ 91%]
+......................................                                   [100%]
+=============================== warnings summary ===============================
+tests/unit/test_admin_users_api.py::test_admin_endpoints_forbid_non_admin[GET-/api/admin/users-None]
+tests/unit/test_admin_users_api.py::test_admin_endpoints_forbid_non_admin[POST-/api/admin/users-payload1]
+tests/unit/test_admin_users_api.py::test_admin_endpoints_forbid_non_admin[PATCH-/api/admin/users/8-payload2]
+tests/unit/test_admin_users_api.py::test_admin_endpoints_forbid_non_admin[DELETE-/api/admin/users/8-None]
+  /home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python/worktrees/task-27.11-nachweise/tests/unit/test_admin_users_api.py:318: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    response = await client.request(
+
+tests/unit/test_admin_users_api.py::test_list_users_returns_public_fields_only
+tests/unit/test_admin_users_api.py::test_list_users_returns_empty_items_without_users
+tests/unit/test_frontend_auth_api.py::test_session_returns_current_identity
+tests/unit/test_frontend_auth_api.py::test_session_with_expired_cookie_is_unauthorized
+tests/unit/test_frontend_auth_api.py::test_session_of_disabled_user_is_rejected_and_deleted
+tests/unit/test_frontend_auth_api.py::test_session_of_deleted_user_is_rejected_and_deleted
+tests/unit/test_frontend_auth_api.py::test_session_cookie_replay_after_logout_is_rejected
+tests/unit/test_frontend_auth_api.py::test_session_cookie_replay_after_logout_is_rejected
+  /home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python/.venv/lib/python3.12/site-packages/httpx/_client.py:1768: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+tests/unit/test_admin_users_api.py: 13 warnings
+tests/unit/test_frontend_auth_api.py: 7 warnings
+  /home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python/.venv/lib/python3.12/site-packages/httpx/_client.py:1859: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+tests/unit/test_admin_users_api.py: 14 warnings
+  /home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python/.venv/lib/python3.12/site-packages/httpx/_client.py:1933: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+tests/unit/test_admin_users_api.py::test_delete_user_returns_204_and_invalidates_sessions
+tests/unit/test_admin_users_api.py::test_delete_unknown_user_is_not_found
+tests/unit/test_admin_users_api.py::test_delete_own_account_is_rejected
+tests/unit/test_admin_users_api.py::test_delete_requires_csrf[None]
+tests/unit/test_admin_users_api.py::test_delete_requires_csrf[]
+tests/unit/test_admin_users_api.py::test_delete_requires_csrf[falsch]
+  /home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python/.venv/lib/python3.12/site-packages/httpx/_client.py:1966: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return await self.request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+470 passed, 52 warnings in 12.03s
+--- ENDE AUSGABE ---
+Exit-Code: 0
