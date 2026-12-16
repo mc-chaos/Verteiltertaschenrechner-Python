@@ -27,6 +27,13 @@ FROM users
 WHERE id = $1
 """
 
+_INSERT_USER = """
+INSERT INTO users (username, password_hash, role)
+VALUES ($1, $2, $3)
+ON CONFLICT (username) DO NOTHING
+RETURNING id AS user_id, username, role, password_hash, disabled
+"""
+
 
 class UserPool(Protocol):
     """Minimaler asyncpg-Pool für das Nutzer-Repository."""
@@ -56,6 +63,19 @@ class UserRepositoryProtocol(Protocol):
 
     async def get_by_id(self, user_id: int) -> UserRecord | None:
         """Liefert den Nutzer zur ID oder ``None``."""
+        ...
+
+
+class UserCreatorProtocol(Protocol):
+    """Schreibender Zugriff für den idempotenten Startnutzer-Seed."""
+
+    async def create(
+        self,
+        username: str,
+        password_hash: str,
+        role: str,
+    ) -> UserRecord | None:
+        """Legt einen Nutzer an oder liefert ``None`` bei vorhandenem Namen."""
         ...
 
 
@@ -126,4 +146,33 @@ class UserRepository:
             Der Datensatz oder ``None``, wenn die ID unbekannt ist.
         """
         row = await self._pool.fetchrow(_SELECT_BY_ID, user_id)
+        return _to_record(row)
+
+    async def create(
+        self,
+        username: str,
+        password_hash: str,
+        role: str,
+    ) -> UserRecord | None:
+        """Legt einen Nutzer an, ohne vorhandene Konten zu überschreiben.
+
+        Der Nutzername wird von Leerzeichen befreit, aber nicht in der
+        Schreibweise verändert; die Suche vergleicht bereits case-insensitiv.
+        Ein bereits vergebener Name führt dank ``ON CONFLICT DO NOTHING`` zu
+        ``None`` statt zu einer Ausnahme oder einem Update.
+
+        Args:
+            username: Login-Name des neuen Kontos.
+            password_hash: Bereits gehashter Argon2id-String.
+            role: Rolle des Kontos, etwa ``admin`` oder ``user``.
+
+        Returns:
+            Der angelegte Datensatz oder ``None``, wenn der Name existiert.
+        """
+        row = await self._pool.fetchrow(
+            _INSERT_USER,
+            username.strip(),
+            password_hash,
+            role,
+        )
         return _to_record(row)

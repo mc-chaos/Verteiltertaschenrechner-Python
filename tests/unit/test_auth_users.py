@@ -56,9 +56,30 @@ class FakeUserPool:
             return None
         return self.rows.get(str(args[0]))
 
+    def _insert(self, args: tuple[object, ...]) -> Mapping[str, object] | None:
+        """Simuliert ``ON CONFLICT (username) DO NOTHING`` für ``INSERT``-Abfragen."""
+        if len(args) < 3:
+            return None
+        username, password_hash, role = str(args[0]), str(args[1]), str(args[2])
+        if username in self.rows:
+            return None
+        user_id = 100 + len(self.rows)
+        row: dict[str, object] = {
+            "id": user_id,
+            "user_id": user_id,
+            "username": username,
+            "role": role,
+            "password_hash": password_hash,
+            "disabled": False,
+        }
+        self.rows[username] = row
+        return row
+
     async def fetchrow(self, query: str, *args: object) -> Mapping[str, object] | None:
         """Zeichnet die Abfrage auf und liefert höchstens eine Zeile."""
         self.queries.append((query, args))
+        if "INSERT" in query.upper():
+            return self._insert(args)
         return self._lookup(args)
 
     async def fetch(
@@ -145,3 +166,52 @@ async def test_get_by_id_returns_none_for_unknown_id() -> None:
     repository = users.UserRepository(FakeUserPool())
 
     assert await repository.get_by_id(999) is None
+
+
+async def test_create_inserts_user_and_returns_mapped_record() -> None:
+    """``create`` legt einen Nutzer an und bildet die RETURNING-Zeile ab."""
+    users = _users()
+    pool = FakeUserPool()
+    repository = users.UserRepository(pool)
+
+    record = await repository.create("bob", "argon2id-hash", "user")
+
+    assert record == users.UserRecord(
+        user_id=100,
+        username="bob",
+        role="user",
+        password_hash="argon2id-hash",
+        disabled=False,
+    )
+    query, args = pool.queries[0]
+    assert "INSERT" in query.upper()
+    # Der Konfliktschutz verhindert das Überschreiben eines vorhandenen Kontos.
+    assert "ON CONFLICT" in query.upper()
+    assert "DO NOTHING" in query.upper()
+    assert "RETURNING" in query.upper()
+    assert args == ("bob", "argon2id-hash", "user")
+
+
+async def test_create_returns_none_for_existing_username_without_overwriting() -> None:
+    """Ein doppelter Name ergibt ``None``; der gespeicherte Hash bleibt unverändert."""
+    users = _users()
+    pool = FakeUserPool({"bob": _row(username="bob", password_hash="alter-hash")})
+    repository = users.UserRepository(pool)
+
+    record = await repository.create("bob", "neuer-hash", "admin")
+
+    assert record is None
+    stored = pool.rows["bob"]
+    assert stored["password_hash"] == "alter-hash"
+    assert stored["role"] == "admin"
+
+
+async def test_create_trims_username() -> None:
+    """Der Nutzername wird vor dem Insert von Leerzeichen befreit."""
+    users = _users()
+    pool = FakeUserPool()
+    repository = users.UserRepository(pool)
+
+    await repository.create("  bob  ", "argon2id-hash", "user")
+
+    assert pool.queries[0][1][0] == "bob"
