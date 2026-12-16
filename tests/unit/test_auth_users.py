@@ -123,6 +123,20 @@ async def test_get_by_username_normalizes_case_and_whitespace(raw_username: str)
     assert pool.queries[0][1] == ("alice",)
 
 
+@pytest.mark.parametrize("injected", ["admin' OR '1'='1", "'; DROP TABLE users; --"])
+async def test_get_by_username_passes_injection_as_parameter(injected: str) -> None:
+    """SQL-Injection-artige Namen gehen als Parameter, nie als Abfragetext an die DB."""
+    users = _users()
+    pool = FakeUserPool()
+    repository = users.UserRepository(pool)
+
+    assert await repository.get_by_username(injected) is None
+
+    query, args = pool.queries[0]
+    assert injected not in query
+    assert args == (injected.strip().lower(),)
+
+
 async def test_get_by_username_returns_none_for_unknown_user() -> None:
     """Ein nicht vorhandener Nutzername ergibt ``None`` statt einer Ausnahme."""
     users = _users()
