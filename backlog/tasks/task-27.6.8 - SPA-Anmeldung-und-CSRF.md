@@ -1,10 +1,10 @@
 ---
 id: TASK-27.6.8
 title: SPA-Anmeldung und CSRF
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-16 00:55'
-updated_date: '2026-12-16 00:55'
+updated_date: '2026-12-16 01:08'
 labels: []
 dependencies: []
 parent_task_id: TASK-27.6
