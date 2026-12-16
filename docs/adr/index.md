@@ -17,6 +17,7 @@ Entscheidungen mit Kontext und Konsequenzen.
 | [ADR-008](ADR-008-github-security-automation-und-pr-veroeffentlichung.md) | GitHub-Security-Automatisierung und PR-Veröffentlichung | Akzeptiert | 2026-12-15 |
 | [ADR-009](ADR-009-lokale-session-auth-und-token-aussteller.md) | Lokale Session-Auth im BFF plus lokaler RS256-Token-Aussteller | Akzeptiert | 2026-12-15 |
 | [ADR-010](ADR-010-session-store-postgresql.md) | Session-Store in PostgreSQL | Akzeptiert | 2026-12-15 |
+| [ADR-011](ADR-011-eigene-users-tabelle-und-admin-verwaltung.md) | Eigene `users`-Tabelle und Admin-Verwaltung | Akzeptiert | 2026-12-16 |
 
 ## Format
 
