@@ -40,6 +40,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from pydantic import BaseModel, ConfigDict, Field
 
 from services.frontend.auth.passwords import verify_password
+from services.frontend.auth.seed import seed_users
 from services.frontend.auth.sessions import (
     SessionIdentity,
     SessionPolicy,
@@ -48,6 +49,7 @@ from services.frontend.auth.sessions import (
     SessionStoreProtocol,
 )
 from services.frontend.auth.users import (
+    UserCreatorProtocol,
     UserPool,
     UserRepository,
     UserRepositoryProtocol,
@@ -601,6 +603,18 @@ def create_frontend_app(
         relay: AsyncTcpRelay | None = None
         try:
             relay = await _start_runtime(services, effective_settings, provider, closers)
+            repository = services.user_repository
+            if repository is not None:
+                try:
+                    await seed_users(
+                        cast(UserCreatorProtocol, repository),
+                        effective_settings.seed_accounts(),
+                        logger,
+                    )
+                except Exception:
+                    # Ein fehlgeschlagener Seed darf den Start nicht verhindern;
+                    # Passwörter und Hashes werden nicht geloggt.
+                    logger.exception("Startnutzer konnten nicht angelegt werden.")
             yield
         finally:
             if relay is not None:
