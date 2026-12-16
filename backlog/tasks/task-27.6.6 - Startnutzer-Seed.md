@@ -1,10 +1,10 @@
 ---
 id: TASK-27.6.6
 title: Startnutzer-Seed
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 22:12'
-updated_date: '2026-12-15 22:12'
+updated_date: '2026-12-16 00:17'
 labels: []
 dependencies: []
 parent_task_id: TASK-27.6
