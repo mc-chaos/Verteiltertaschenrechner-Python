@@ -5,8 +5,9 @@ Frontend (BFF), Rollen `admin`/`user`, getrennte Historie je Nutzer und
 kurzlebige Bearer-Tokens für die internen Dienstaufrufe. Es fasst die
 [Design-Spezifikation](superpowers/specs/2026-12-15-auth-multiuser-design.md),
 [PDR-001](pdr/PDR-001-auth-rollen-und-per-user-historie.md),
-[ADR-009](adr/ADR-009-lokale-session-auth-und-token-aussteller.md) und
-[ADR-010](adr/ADR-010-session-store-postgresql.md) zusammen und trennt
+[ADR-009](adr/ADR-009-lokale-session-auth-und-token-aussteller.md),
+[ADR-010](adr/ADR-010-session-store-postgresql.md) und
+[ADR-011](adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md) zusammen und trennt
 ausdrücklich zwischen bereits umgesetztem Verhalten und geplanten Schritten
 (siehe [Umsetzungsstand](#umsetzungsstand)). Die allgemeinen
 Sicherheitsregeln des Stacks stehen in [`security.md`](security.md).
@@ -95,17 +96,20 @@ Aufrufe. Er hält nur eine opake, zufällige Session-ID als Cookie
   serverseitig geprüft; abgelaufene Sessions werden gelöscht. Ein noch
   vorhandenes Cookie ohne gültige Datenbankzeile ist ungültig.
 - Der Logout beendet die aktuelle Session und löscht beide Cookies.
-  Rollenwechsel und Deaktivierung zerstören dagegen alle Sessions des
-  betroffenen Nutzers, sodass eine Neuanmeldung nötig ist; die dafür
-  vorgesehene Store-Methode (`delete_for_user`) existiert, die
-  Admin-Verwaltung selbst ist noch offen (siehe Umsetzungsstand).
+  Rollenwechsel, Deaktivierung und Passwortänderung über die
+  Admin-Endpunkte zerstören dagegen alle Sessions des Zielnutzers
+  (`delete_for_user`), sodass eine Neuanmeldung nötig ist; ebenso werden
+  die Sessions eines gelöschten Nutzers invalidiert (siehe
+  [Admin-Endpunkte](#admin-endpunkte-und-startnutzer-seed) und
+  Umsetzungsstand).
 
 ### CSRF-Schutz (Double-Submit)
 
 Zusätzlich zur Session setzt das Frontend ein zweites Cookie (`calc_csrf`,
 nicht `HttpOnly`, `SameSite=Lax`, ebenfalls `Path=/`), das die SPA lesen
 kann. Zustandsändernde Browser-Requests (`POST /api/calculate`,
-`POST /api/logout`) müssen denselben Wert im Header `X-CSRF-Token` senden;
+`POST /api/logout` sowie `POST`/`PATCH`/`DELETE` auf `/api/admin/users`)
+müssen denselben Wert im Header `X-CSRF-Token` senden;
 der Server vergleicht ihn in konstanter Zeit mit dem in der Session
 gespeicherten `csrf_secret`. Beide Werte werden bei jedem Login neu erzeugt.
 Fehlt die Session, antwortet der Schutz mit `401`; bei gültiger Session und
@@ -174,9 +178,36 @@ proxied) und antworten JSON. Zustandsändernde Requests erfordern
 | `POST /api/calculate` | Session + CSRF | Berechnung wie bisher; Eigentümer aus der Session |
 | `GET /api/history` | Session | Letzte Einträge gemäß Rollen-Leseregel |
 | `GET /api/results/{id}` | Session | Einzelabruf; `404` bei nicht vorhanden, fremd oder verborgen |
+| `GET /api/admin/users` | Session + Admin | Liste aller Nutzer (ohne Passwort-Hashes) |
+| `POST /api/admin/users` | Session + Admin + CSRF | Nutzer anlegen (`201`); `409` bei doppeltem Namen, `422` bei ungültigem Body |
+| `PATCH /api/admin/users/{id}` | Session + Admin + CSRF | Rolle, Status (`disabled`) und/oder Passwort ändern; `400` gegen Selbst-Aussperrung, `404` bei unbekannter ID, `422` bei ungültigem Body |
+| `DELETE /api/admin/users/{id}` | Session + Admin + CSRF | Nutzer löschen (`204`); `400` für das eigene Konto, `404` bei unbekannter ID |
 | `GET /api/otlp/token` | Session | *Spezifikation:* kurzlebigen OTLP-Token für direkt sendendes Browser-OTLP — im Code nicht vorhanden, stattdessen proxyt das Frontend (siehe Umsetzungsstand) |
 | `GET /api/health` | keine | Readiness/Liveness wie bisher |
 | `GET /auth/jwks` | keine (nur öffentliche Schlüssel) | JWKS des lokalen Ausstellers |
+
+### Admin-Endpunkte und Startnutzer-Seed
+
+In Phase 1 ist die eigene `users`-Tabelle die Source of Truth für Konten
+und Rollen ([ADR-011](adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md));
+die Admin-Verwaltung liegt daher in der App selbst statt in einem
+externen IdP. Alle `/api/admin/users`-Endpunkte erfordern eine Session
+mit Rolle `admin` (`401` ohne Session, `403` für Nicht-Admin); die
+zustandsändernden Requests verlangen zusätzlich das CSRF-Token. POST
+antwortet mit `409` bei doppeltem Nutzernamen und mit `422` bei
+ungültigem Body, PATCH/DELETE mit `404` bei unbekannter ID;
+Selbst-Aussperrung (eigenes Konto per PATCH auf Nicht-Admin setzen,
+deaktivieren oder per DELETE löschen) wird mit `400` abgewiesen. Wird
+per PATCH Rolle, Status oder Passwort geändert, löscht das Frontend alle
+Sessions des Zielnutzers; beim Löschen eines Kontos greift zusätzlich
+`ON DELETE CASCADE` von `sessions` auf `users`.
+
+Die Startnutzer (`admin`, `user1`, `user2`) werden beim Start des
+Frontend-Service idempotent aus der nicht versionierten lokalen
+Konfiguration (`config/local-secrets.conf`, im Frontend als
+`SEED_ADMIN_PASSWORD`, `SEED_USER1_PASSWORD` und `SEED_USER2_PASSWORD`)
+geseedet: Fehlende Konten werden mit Argon2id-Hash angelegt, vorhandene
+Namen bleiben unverändert (`ON CONFLICT DO NOTHING`).
 
 ### Dienst-interne Endpunkte (Spezifikation 5.2)
 
@@ -198,9 +229,9 @@ Die Tabellen entstehen über die Migrationen in
 - **`users`** (Migration 002): `id` (BIGSERIAL), `username` (eindeutig),
   `password_hash` (Argon2id, kein Klartext), `role` (`admin` oder `user`,
   per CHECK), `created_at`, `disabled`. Deaktivierte Nutzer können sich
-  nicht anmelden. Die Spezifikation und PDR-001 sehen Startnutzer
-  (`admin`, `user1`, `user2`) über einen Seed-Mechanismus vor; ein solcher
-  Seed ist im Code nicht vorhanden (siehe Umsetzungsstand).
+  nicht anmelden. Die Startnutzer (`admin`, `user1`, `user2`) legt ein
+  idempotenter Seed beim Frontend-Start aus der lokalen Konfiguration an
+  (siehe [Admin-Endpunkte und Startnutzer-Seed](#admin-endpunkte-und-startnutzer-seed)).
 - **`sessions`** (Migration 002): `id_hash` (Primärschlüssel, nur der Hash
   der Session-ID), `user_id` (Fremdschlüssel auf `users` mit
   `ON DELETE CASCADE`), `created_at`, `expires_at` (absolute Grenze),
@@ -222,9 +253,12 @@ Die Tabellen entstehen über die Migrationen in
   (im SOAP-Fault des Backends). Der Körper ist ein einheitliches
   deutschsprachiges Fehlerobjekt ohne interne Details.
 - **403 Forbidden:** nur bei **gültiger** Identität ohne Berechtigung, etwa
-  falsches CSRF-Token bei gültiger Session oder eine Rolle, die der Dienst
-  nicht zulässt. Für fremde Einzelabrufe wird bewusst **nicht** 403,
-  sondern 404 geliefert.
+  falsches CSRF-Token bei gültiger Session, eine Rolle, die der Dienst
+  nicht zulässt, oder ein Nicht-Admin auf `/api/admin/users`. Für
+  fremde Einzelabrufe wird bewusst **nicht** 403, sondern 404 geliefert.
+- **400/409/422 (Admin-Endpunkte):** `400` gegen Selbst-Aussperrung
+  (eigenes Konto sperren, degradieren oder löschen), `409` bei doppeltem
+  Nutzernamen beim Anlegen und `422` bei ungültigem Body.
 - **404 Not Found:** Ressource existiert nicht **oder** darf nicht
   offengelegt werden (fremde bzw. verborgene Einträge). Text und Struktur
   sind in beiden Fällen identisch.
@@ -262,7 +296,7 @@ Die Tabellen entstehen über die Migrationen in
 |---|---|
 | XSS im Browser liest Tokens aus | Session-Cookie ist `HttpOnly`; Access-Tokens erscheinen nicht in JavaScript, `localStorage`/`sessionStorage` oder URLs. Skript aus fremdem Kontext kommt an die Session-ID nicht heran. |
 | CSRF: angesteuerte zustandsändernde Requests mit fremdem Cookie | `SameSite=Lax` auf beiden Cookies plus Double-Submit: `X-CSRF-Token`-Header wird mit dem serverseitigen Session-Secret verglichen; beide Werte entstehen bei jedem Login neu. |
-| Session-Diebstahl / DB-Leak von Sessions | In der DB steht nur der SHA-256-Hash der Session-ID; absolute Lebensdauer (12 h) und Inaktivitätsgrenze (30 min) werden serverseitig erzwungen; Logout und (geplant) Rollenwechsel/Deaktivierung invalidieren serverseitig. |
+| Session-Diebstahl / DB-Leak von Sessions | In der DB steht nur der SHA-256-Hash der Session-ID; absolute Lebensdauer (12 h) und Inaktivitätsgrenze (30 min) werden serverseitig erzwungen; Logout sowie Rollenwechsel, Deaktivierung und Passwortänderung über die Admin-Endpunkte invalidieren serverseitig. |
 | Missbrauch gestohlener oder fremder Dienst-Tokens | RS256-Signatur über JWKS, Prüfung von `iss`, `exp`, `aud`, `typ=at+jwt` durch jeden Empfänger selbst, kurze TTL (60 s), genau eine Audience je Token; calcops wird zusätzlich `scope=invoke` verlangen. Kein Token für einen Empfänger gilt bei einem anderen. |
 | Passwort-Diebstahl (DB-Leak) | Argon2id-Hash mit OWASP-Richtwert (`time_cost=3`, `memory_cost=65536` KiB, `parallelism=4`), zufälliges Salt je Passwort; Klartext verlässt die Hashfunktion nie. |
 | Leaks über Logs und Fehlermeldungen | Logs enthalten keine Passwörter, Session-IDs, Bearer-Tokens, CSRF-Secrets oder Signierschlüssel; erlaubt sind pseudonyme Felder (`user_id`/`owner_sub`, Rolle, Request-ID, Ergebniscode). Fehlermeldungen sind deutsch, knapp und einheitlich (`401` beim Login, `404` beim Einzelabruf). Das OTLP-Minting ist pro Nutzer rate-limitiert (30 Anfragen je 60-s-Fenster, `429` mit `Retry-After`); für `/api/` greift zusätzlich das allgemeine Gateway-Limit aus [`security.md`](security.md). |
@@ -322,6 +356,14 @@ Die Tabellen entstehen über die Migrationen in
   rollenbasierte Historie (user: 10 eigene; admin: Union, max. 30).
   `GET /api/results/{id}` liefert nur sichtbare Einträge und sonst
   einheitlich `404`.
+- **Admin-Verwaltung und Startnutzer-Seed:** `GET`/`POST`/`PATCH`/`DELETE`
+  auf `/api/admin/users` (nur Admin-Session, zustandsändernd mit CSRF)
+  legen Nutzer an, ändern Rolle, Status und Passwort und löschen Konten;
+  Rollenwechsel, Deaktivierung und Passwortänderung löschen alle Sessions
+  des Zielnutzers. Die Startnutzer (`admin`, `user1`, `user2`) werden beim
+  Frontend-Start idempotent aus der lokalen Konfiguration geseedet;
+  vorhandene Konten bleiben unverändert (siehe
+  [Admin-Endpunkte und Startnutzer-Seed](#admin-endpunkte-und-startnutzer-seed)).
 - **OTLP-Browser-Pfad:** `POST /otel/v1/traces`, `/metrics` und `/logs`
   erfordern eine gültige Session; das Frontend mintet je Weiterleitung ein
   `aud=otlp-collector`-Token und begrenzt das Minting pro Nutzer
@@ -340,11 +382,6 @@ Die Tabellen entstehen über die Migrationen in
   `aud=otlp-collector`-Token selbst verifiziert (und im OIDC-Ausbau gegen
   den externen Issuer), ist die spätere Stufe; heute prüft nur das
   Frontend die Session und mintet das Token.
-- **Admin-Nutzerverwaltung:** Anlegen/Deaktivieren von Nutzern und
-  Rollenwechsel über die API sind offen. Die Store-Methode zum Löschen
-  aller Sessions eines Nutzers ist vorhanden, hat aber noch keinen
-  aufrufenden Endpunkt. Ebenso ist der in Spezifikation/PDR vorgesehene
-  Seed der Startnutzer im Code noch nicht vorhanden.
 - **Integration- und E2E-Tests:** Die Unit-Tests der Auth-Module
   (Passwörter, Sessions, Token, Backend-Prüfung, Historien-Leseregeln,
   OTLP-Pfad) sind vorhanden; die in der Spezifikation (Abschnitt 9)
@@ -357,4 +394,5 @@ Die Tabellen entstehen über die Migrationen in
 - [PDR-001: Authentifizierung, Rollen und per-User-Historie](pdr/PDR-001-auth-rollen-und-per-user-historie.md)
 - [ADR-009: Lokale Session-Auth im BFF plus lokaler RS256-Token-Aussteller](adr/ADR-009-lokale-session-auth-und-token-aussteller.md)
 - [ADR-010: Session-Store in PostgreSQL](adr/ADR-010-session-store-postgresql.md)
+- [ADR-011: Eigene `users`-Tabelle und Admin-Verwaltung](adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md)
 - [`security.md`](security.md) — allgemeine Sicherheitsregeln des Stacks

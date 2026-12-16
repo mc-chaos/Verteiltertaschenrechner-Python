@@ -108,6 +108,19 @@ Alle Browser-Endpunkte liegen unter `/api/` (durch `webui` an `frontend` proxied
 
 Health-Endpunkte (`/api/health`, `/healthz` der Dienste) bleiben ohne Authentifizierung und liefern keine sensitiven Daten.
 
+### 5.4 Admin-Endpunkte (Browser, Session + CSRF)
+
+Die Nutzerverwaltung liegt in Phase 1 in der App selbst (eigene `users`-Tabelle als Source of Truth, [ADR-011](../../adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md)): Alle vier Endpunkte erfordern eine gültige Session mit Rolle `admin`; zustandsändernde Requests (`POST`/`PATCH`/`DELETE`) erfordern zusätzlich ein gültiges CSRF-Token. Antworten enthalten nur öffentliche Nutzerfelder (`id`, `username`, `role`, `disabled`), nie Passwort-Hashes.
+
+| Methode/Pfad | Auth | Zweck | Erfolg | Fehler |
+|---|---|---|---|---|
+| `GET /api/admin/users` | Session + Admin | Liste aller Nutzer | `200` | `401`, `403` |
+| `POST /api/admin/users` | Session + Admin + CSRF | Nutzer mit `{"username":"…","password":"…","role":"admin\|user"}` anlegen (Passwort nur als Argon2id-Hash) | `201` | `401`, `403` (keine Admin-Rolle oder CSRF ungültig), `409` doppelter Nutzername, `422` ungültiger Body |
+| `PATCH /api/admin/users/{id}` | Session + Admin + CSRF | `role`, `disabled` (Status) und/oder `password` ändern; mindestens ein Feld muss gesetzt sein | `200` | `401`, `403`, `400` Selbst-Aussperrung (eigenes Konto auf Nicht-Admin setzen oder deaktivieren), `404` unbekannte ID, `422` ungültiger Body |
+| `DELETE /api/admin/users/{id}` | Session + Admin + CSRF | Nutzer löschen | `204` | `401`, `403`, `400` eigenes Konto löschen, `404` unbekannte ID |
+
+Wird per `PATCH` die Rolle, der Status oder das Passwort eines Nutzers geändert, löscht das Frontend alle Sessions des Zielnutzers, sodass eine Neuanmeldung nötig ist (bei `DELETE` greift zusätzlich die Invalidierung über `ON DELETE CASCADE`). Die Startnutzer (`admin`, `user1`, `user2`) werden gemäß Abschnitt 6.1 beim Start des Frontend-Service idempotent aus `config/local-secrets.conf` geseedet; vorhandene Konten werden dabei nicht überschrieben.
+
 ## 6. Datenmodell
 
 ### 6.1 Tabelle `users`
