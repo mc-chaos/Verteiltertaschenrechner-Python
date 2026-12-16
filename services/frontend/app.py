@@ -13,6 +13,7 @@ sowie den OTLP/gRPC-Relay. Tests injizieren Fakes und laufen ohne I/O.
 import asyncio
 import logging
 import math
+import secrets
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -20,10 +21,12 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
 from typing import Annotated, Any, Literal, Protocol, Self, cast
+from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
+import jwt
 import redis.asyncio as redis_asyncio
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -107,6 +110,12 @@ _SESSION_COOKIE = "calc_session"
 _CSRF_COOKIE = "calc_csrf"
 _LOGIN_FAILED = "Anmeldung fehlgeschlagen."
 _AUTH_CHALLENGE = {"WWW-Authenticate": "Session"}
+_WORKLOAD_TOKEN_GRANT_TYPE = "client_credentials"
+_WORKLOAD_TOKEN_AUDIENCE = "otlp-collector"
+_WORKLOAD_TOKEN_SCOPE = "otlp.export"
+_WORKLOAD_TOKEN_FAILED = "Client-Anmeldung fehlgeschlagen."
+_WORKLOAD_TOKEN_CHALLENGE = {"WWW-Authenticate": "Bearer"}
+_WORKLOAD_TOKEN_FALLBACK_TTL_SECONDS = 60
 _SESSION_POLICY = SessionPolicy(
     absolute_lifetime=timedelta(hours=12),
     inactivity_timeout=timedelta(minutes=30),
@@ -470,6 +479,37 @@ async def _read_limited_body(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
+async def _urlencoded_form(request: Request) -> dict[str, str]:
+    """Liest einen URL-kodierten Form-Body ohne ``python-multipart``.
+
+    Args:
+        request: Eingehender Request mit ``application/x-www-form-urlencoded``.
+
+    Returns:
+        Feldnamen auf ihren letzten Wert abgebildet; leere Werte bleiben erhalten.
+    """
+    body = await request.body()
+    parsed = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+    return {key: values[-1] for key, values in parsed.items() if values}
+
+
+def _token_lifetime_seconds(token: str) -> int:
+    """Liest die Lebensdauer aus den Claims eines selbst ausgestellten Tokens.
+
+    Args:
+        token: Kompaktes JWT des lokalen Ausstellers.
+
+    Returns:
+        Differenz aus ``exp`` und ``iat``; bei unlesbaren Claims ein Fallback.
+    """
+    try:
+        claims = jwt.decode(token, options={"verify_signature": False})
+        lifetime = int(claims["exp"]) - int(claims["iat"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        return _WORKLOAD_TOKEN_FALLBACK_TTL_SECONDS
+    return lifetime if lifetime > 0 else _WORKLOAD_TOKEN_FALLBACK_TTL_SECONDS
+
+
 async def _start_runtime(
     services: FrontendServices,
     settings: FrontendSettings,
@@ -730,6 +770,51 @@ def create_frontend_app(
         """
         issuer = _require(services.token_issuer, "Token-Aussteller")
         return issuer.jwks()
+
+    @app.post("/auth/workload-token")
+    async def workload_token(request: Request) -> dict[str, object]:
+        """Stellt OTLP-Sendern per Client-Credentials ein Collector-Token aus.
+
+        Raises:
+            HTTPException: ``503`` ohne konfigurierte Client-Daten, ``400`` bei
+                falschem Grant-Typ, ``401`` bei ungültigen Credentials.
+        """
+        client_id = effective_settings.otlp_client_id
+        client_secret = effective_settings.otlp_client_secret
+        if not client_id or not client_secret:
+            raise HTTPException(
+                status_code=503,
+                detail="Die OTLP-Client-Anmeldung ist nicht konfiguriert.",
+            )
+        fields = await _urlencoded_form(request)
+        if fields.get("grant_type") != _WORKLOAD_TOKEN_GRANT_TYPE:
+            raise HTTPException(
+                status_code=400,
+                detail="Nur der Grant-Typ client_credentials wird unterstützt.",
+            )
+        provided_id = fields.get("client_id", "")
+        provided_secret = fields.get("client_secret", "")
+        id_matches = secrets.compare_digest(provided_id.encode(), client_id.encode())
+        secret_matches = secrets.compare_digest(provided_secret.encode(), client_secret.encode())
+        if not (id_matches and secret_matches):
+            raise HTTPException(
+                status_code=401,
+                detail=_WORKLOAD_TOKEN_FAILED,
+                headers=dict(_WORKLOAD_TOKEN_CHALLENGE),
+            )
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        token = issuer.issue(
+            subject=client_id,
+            name=client_id,
+            role="service",
+            audience=_WORKLOAD_TOKEN_AUDIENCE,
+            scope=_WORKLOAD_TOKEN_SCOPE,
+        )
+        return {
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": _token_lifetime_seconds(token),
+        }
 
     async def require_session(request: Request) -> SessionIdentity:
         """Lädt die Session aus dem Cookie oder antwortet mit ``401``.
