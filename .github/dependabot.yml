@@ -1,0 +1,39 @@
+# Dependabot: woechentliche Updates fuer Python- und Actions-Abhaengigkeiten.
+version: 2
+updates:
+  # Python-Abhaengigkeiten (pyproject.toml + uv.lock), verwaltet mit uv.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      opentelemetry:
+        patterns:
+          - "opentelemetry-*"
+      dev-dependencies:
+        dependency-type: "development"
+
+  # GitHub-Actions-Workflows unter .github/workflows.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  # Bewusst auskommentiert: Dependabot erkennt im docker-Oekosystem nur
+  # Dockerfile-artige Dateien. Unsere Images heissen Containerfile
+  # (z. B. services/backend/Containerfile, services/db/Containerfile) und
+  # werden daher nicht gefunden - ein Eintrag waere wirkungslos.
+  # - package-ecosystem: "docker"
+  #   directory: "/services/backend"
+  #   schedule:
+  #     interval: "weekly"
+  #     day: "monday"
+  #   open-pull-requests-limit: 5
