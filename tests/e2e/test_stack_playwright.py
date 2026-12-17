@@ -467,7 +467,12 @@ def test_login_with_seed_user_starts_session() -> None:
 
         assert page.is_hidden("#login-view")
         assert page.is_visible("#app-view")
-        assert page.inner_text("#current-user").startswith(f"{username} · ")
+        # ``.session-user`` wird per CSS in Großbuchstaben gerendert; inner_text
+        # liefert die Darstellung, geprüft werden Nutzername und Rolle.
+        current_user = page.inner_text("#current-user").lower()
+        user_name, _, role = current_user.partition(" · ")
+        assert user_name == username.lower()
+        assert role in {"admin", "user"}
 
         cookies = {
             name: cookie
