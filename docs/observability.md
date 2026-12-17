@@ -51,6 +51,27 @@ Die PostgreSQL-Monitoring-Rolle `otel_monitor` hat ausschließlich `pg_monitor`.
 Das Redis-Passwort wird über die Umgebung bereitgestellt und nicht im
 Collector-Konfigurationsfile hinterlegt.
 
+## OTLP-Authentifizierung
+
+- **Sender:** `frontend`, `backend` und `calcops` authentifizieren sich am
+  Collector mit kurzlebigen Workload-Tokens (`aud=otlp-collector`). Gemintet
+  werden sie im Frontend über `POST /auth/workload-token`
+  (Client-Credentials). Die Sender lesen die Konfiguration über
+  `credentials_from_env` (`OTLP_TOKEN_URL`, `OTLP_CLIENT_ID`,
+  `OTLP_CLIENT_SECRET`); ohne Konfiguration bleibt der Export
+  unauthentifiziert (lokale Entwicklung).
+- **Collector:** Der Collector prüft die OTLP-Eingänge (gRPC 4317,
+  HTTP 4318) per OIDC-Authenticator. Issuer ist das Frontend
+  (`http://frontend:8000`), die Audience lautet `otlp-collector`; die JWKS
+  werden über den Discovery-Endpunkt `GET /.well-known/openid-configuration`
+  gefunden.
+- **PostgreSQL-`pg_otel`:** `pg_otel` sendet OTLP/HTTP. Belegt ist die GUC
+  `otel.otlp_headers` (nur Superuser) — statische Header sind damit möglich,
+  aber es gibt kein Token-Refresh/OIDC-Client-Flow. Die DB-Telemetrie bleibt
+  daher eine offene Ausnahme; die Collector-Prüfung wird dafür nicht global
+  abgeschaltet.
+- **Status:** Die Stack-Verifikation (Auth end-to-end) läuft noch.
+
 ## Signale und Instrumentierung
 
 - **Traces:** Browser-, Nginx-, Frontend-, Backend- und calcops-Spans sowie
