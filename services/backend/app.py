@@ -39,7 +39,7 @@ from services.backend.repository import (
     CalculationRepository,
     CalculationRepositoryProtocol,
 )
-from services.backend.token_exchange import TokenExchangerProtocol
+from services.backend.token_exchange import TokenExchangeClient, TokenExchangerProtocol
 from services.backend.worker import CalculationWorker, WorkerOverloadedError
 from services.shared.bearer_auth import (
     BearerTokenValidator,
@@ -214,7 +214,7 @@ def create_backend_app(
             max_pending=resolved_settings.worker_max_pending,
             meter_provider=resolved_meter_provider,
             logger=logger,
-            token_exchanger=token_exchanger,
+            token_exchanger=token_exchanger or TokenExchangeClient.from_settings(resolved_settings),
         )
         if repository is not None and publisher is not None
         else None
@@ -291,7 +291,11 @@ def create_backend_app(
                 meter_provider=resolved_meter_provider,
                 logger=cast(logging.Logger, application.state.logger),
                 calc_client=calc_client,
-                token_exchanger=token_exchanger,
+                token_exchanger=(
+                    token_exchanger
+                    if token_exchanger is not None
+                    else TokenExchangeClient.from_settings(current_settings, client=http_client)
+                ),
             )
             application.state.worker = active_worker
 

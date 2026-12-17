@@ -16,6 +16,8 @@ from typing import Protocol, cast
 
 import httpx
 
+from services.backend.config import BackendSettings
+
 _GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"
 _SUBJECT_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 _DEFAULT_AUDIENCE = "calcops"
@@ -57,6 +59,23 @@ class TokenExchangeClient:
         """
         self._token_url = token_url
         self._client = client
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: BackendSettings,
+        client: httpx.AsyncClient | None = None,
+    ) -> TokenExchangeClient:
+        """Erzeugt einen Client mit Exchange-URL aus dem Auth-Issuer.
+
+        Args:
+            settings: Backend-Konfiguration mit ``auth_issuer``.
+            client: Optionaler wiederverwendbarer ``httpx.AsyncClient``.
+
+        Returns:
+            Ein ``TokenExchangeClient`` für ``{auth_issuer}/auth/token-exchange``.
+        """
+        return cls(f"{settings.auth_issuer}/auth/token-exchange", client=client)
 
     async def exchange(
         self,

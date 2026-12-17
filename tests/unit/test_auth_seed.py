@@ -13,13 +13,16 @@ Secrets in Logs.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from types import TracebackType
 from typing import Any
 
 import pytest
 
 from services.frontend.auth.passwords import hash_password, verify_password
 from services.frontend.auth.users import UserRecord
+from services.shared.migrations import MigrationConnection
 
 
 def _seed() -> Any:
@@ -32,10 +35,18 @@ def _seed() -> Any:
 class FakeUserRepository:
     """In-Memory-Ersatz für ``UserRepository`` mit aufgezeichneten Aufrufen."""
 
-    def __init__(self, existing: Sequence[UserRecord] | None = None) -> None:
-        """Indiziert vorhandene Nutzer nach Name."""
+    def __init__(
+        self,
+        existing: Sequence[UserRecord] | None = None,
+        *,
+        events: list[str] | None = None,
+        raise_for: Sequence[str] = (),
+    ) -> None:
+        """Indiziert vorhandene Nutzer nach Name und merkt sich Fehlerfälle."""
         self.by_name: dict[str, UserRecord] = {record.username: record for record in existing or []}
         self.create_calls: list[tuple[str, str, str]] = []
+        self.events = events if events is not None else []
+        self.raise_for = set(raise_for)
 
     async def create(
         self,
@@ -45,6 +56,9 @@ class FakeUserRepository:
     ) -> UserRecord | None:
         """Legt neue Nutzer an und liefert bei Namenskonflikt ``None``."""
         self.create_calls.append((username, password_hash, role))
+        self.events.append(f"create:{username}")
+        if username in self.raise_for:
+            raise RuntimeError(f"Konto {username} konnte nicht angelegt werden")
         if username in self.by_name:
             return None
         record = UserRecord(
@@ -67,6 +81,47 @@ class FakeUserRepository:
             (record for record in self.by_name.values() if record.user_id == user_id),
             None,
         )
+
+
+class _RecordingTransaction:
+    """Transaktions-Kontextmanager, der nur Öffnen und Schließen aufzeichnet."""
+
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
+
+    async def __aenter__(self) -> object:
+        self._events.append("begin")
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> bool:
+        self._events.append("commit")
+        return False
+
+
+class RecordingMigrationConnection:
+    """Fake-Verbindung: zeichnet Migrationsbefehle auf und kann gezielt scheitern."""
+
+    def __init__(self, events: list[str] | None = None, *, fail: bool = False) -> None:
+        self.events = events if events is not None else []
+        self.fail = fail
+
+    async def execute(self, query: str, *args: object) -> object:
+        self.events.append("execute")
+        if self.fail:
+            raise RuntimeError("Migration fehlgeschlagen")
+        return "OK"
+
+    async def fetch(self, query: str, *args: object) -> Sequence[Mapping[str, object]]:
+        self.events.append("fetch")
+        return []
+
+    def transaction(self) -> AbstractAsyncContextManager[object]:
+        return _RecordingTransaction(self.events)
 
 
 async def test_seed_users_creates_configured_accounts_with_hashed_passwords() -> None:
@@ -235,3 +290,96 @@ def test_seed_accounts_is_empty_without_configuration() -> None:
     from services.frontend.config import FrontendSettings
 
     assert FrontendSettings().seed_accounts() == []
+
+
+async def test_ensure_schema_and_seed_migrates_before_creating_accounts() -> None:
+    """Die Migration läuft vollständig, bevor das erste Konto angelegt wird."""
+    seed = _seed()
+    events: list[str] = []
+    connection: MigrationConnection = RecordingMigrationConnection(events)
+    repository = FakeUserRepository(events=events)
+    accounts = [
+        seed.SeedAccount(username="admin", password="admin-geheim", role="admin"),
+        seed.SeedAccount(username="user1", password="user1-geheim", role="user"),
+    ]
+
+    await seed.ensure_schema_and_seed(connection, repository, accounts)
+
+    schema_events = [
+        index
+        for index, event in enumerate(events)
+        if event in {"execute", "fetch", "begin", "commit"}
+    ]
+    create_events = [index for index, event in enumerate(events) if event.startswith("create:")]
+    assert schema_events, "ensure_schema hat die Verbindung nie benutzt"
+    assert create_events, "es wurde kein Konto angelegt"
+    assert max(schema_events) < min(create_events)
+
+
+async def test_ensure_schema_and_seed_returns_created_names() -> None:
+    """Ein erfolgreicher Lauf liefert die Namen der angelegten Konten."""
+    seed = _seed()
+    events: list[str] = []
+    connection: MigrationConnection = RecordingMigrationConnection(events)
+    repository = FakeUserRepository(events=events)
+    accounts = [
+        seed.SeedAccount(username="admin", password="admin-geheim", role="admin"),
+        seed.SeedAccount(username="user1", password="user1-geheim", role="user"),
+    ]
+
+    created = await seed.ensure_schema_and_seed(connection, repository, accounts)
+
+    assert created == ["admin", "user1"]
+    assert [call[0] for call in repository.create_calls] == ["admin", "user1"]
+    assert set(repository.by_name) == {"admin", "user1"}
+
+
+async def test_ensure_schema_and_seed_propagates_migration_failure_without_seeding() -> None:
+    """Scheitert ensure_schema, wird kein Konto angelegt und der Fehler propagiert."""
+    seed = _seed()
+    events: list[str] = []
+    connection: MigrationConnection = RecordingMigrationConnection(events, fail=True)
+    repository = FakeUserRepository(events=events)
+
+    with pytest.raises(RuntimeError, match="Migration fehlgeschlagen"):
+        await seed.ensure_schema_and_seed(
+            connection,
+            repository,
+            [seed.SeedAccount(username="admin", password="admin-geheim", role="admin")],
+        )
+
+    assert repository.create_calls == []
+    assert not any(event.startswith("create:") for event in events)
+
+
+async def test_ensure_schema_and_seed_without_accounts_still_migrates() -> None:
+    """Auch ohne Konten wird das Schema sichergestellt; angelegt wird nichts."""
+    seed = _seed()
+    events: list[str] = []
+    connection: MigrationConnection = RecordingMigrationConnection(events)
+    repository = FakeUserRepository(events=events)
+
+    created = await seed.ensure_schema_and_seed(connection, repository, [])
+
+    assert created == []
+    assert repository.create_calls == []
+    assert "execute" in events
+
+
+async def test_ensure_schema_and_seed_continues_after_single_account_error() -> None:
+    """Ein Fehler bei einem Konto beendet den Lauf nicht; die übrigen werden angelegt."""
+    seed = _seed()
+    events: list[str] = []
+    connection: MigrationConnection = RecordingMigrationConnection(events)
+    repository = FakeUserRepository(events=events, raise_for=["user1"])
+    accounts = [
+        seed.SeedAccount(username="admin", password="admin-geheim", role="admin"),
+        seed.SeedAccount(username="user1", password="user1-geheim", role="user"),
+        seed.SeedAccount(username="user2", password="user2-geheim", role="user"),
+    ]
+
+    created = await seed.ensure_schema_and_seed(connection, repository, accounts)
+
+    assert created == ["admin", "user2"]
+    assert [call[0] for call in repository.create_calls] == ["admin", "user1", "user2"]
+    assert set(repository.by_name) == {"admin", "user2"}
