@@ -1,9 +1,10 @@
 ---
 id: TASK-27.11
 title: Dokumentation und Nachweise der Authentifizierung
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:09'
+updated_date: '2026-12-16 01:22'
 labels: []
 dependencies: []
 parent_task_id: TASK-27

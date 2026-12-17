@@ -10,8 +10,11 @@ Validator mit fremdem Erwartungswert oder durch Tokens eines anderen
 Ausstellers.
 """
 
+import base64
+import json
 from typing import Any, cast
 
+import jwt
 import pytest
 from jwt.algorithms import RSAAlgorithm
 
@@ -108,6 +111,24 @@ def test_token_with_wrong_signature_for_known_kid_is_rejected() -> None:
 
     with pytest.raises(InvalidTokenError):
         validator.validate(_bearer(_token(signing)), audience=_BACKEND)
+
+
+def test_tampered_payload_with_unchanged_signature_is_rejected() -> None:
+    """Eine nachträglich geänderte Payload bei alter Signatur wird abgewiesen."""
+    issuer = _issuer()
+    header, payload, signature = _token(issuer, role="user").split(".")
+
+    padded = payload + "=" * (-len(payload) % 4)
+    claims = json.loads(base64.urlsafe_b64decode(padded))
+    claims["role"] = "admin"
+    forged = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    tampered = f"{header}.{forged}.{signature}"
+
+    # Die Manipulation ist wirksam: nur die Signatur passt nicht mehr zur Payload.
+    assert jwt.decode(tampered, options={"verify_signature": False})["role"] == "admin"
+
+    with pytest.raises(InvalidTokenError):
+        _validator(issuer).validate(_bearer(tampered), audience=_BACKEND)
 
 
 def test_token_with_wrong_issuer_is_rejected() -> None:

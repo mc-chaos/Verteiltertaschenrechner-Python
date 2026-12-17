@@ -1,0 +1,8 @@
+Datum: 2026-12-16T02:20:32+01:00
+Git-HEAD: 97bc9ad
+Befehl: .venv/bin/pyright
+
+--- AUSGABE ---
+0 errors, 0 warnings, 0 informations
+--- ENDE AUSGABE ---
+Exit-Code: 0

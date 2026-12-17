@@ -19,6 +19,14 @@ const currentResult = document.getElementById("current-result");
 const errorBanner = document.getElementById("error-banner");
 const recordsBody = document.getElementById("records-body");
 const recordsEmpty = document.getElementById("records-empty");
+const loginView = document.getElementById("login-view");
+const appView = document.getElementById("app-view");
+const loginForm = document.getElementById("login-form");
+const loginUsername = document.getElementById("login-username");
+const loginPassword = document.getElementById("login-password");
+const loginError = document.getElementById("login-error");
+const currentUser = document.getElementById("current-user");
+const logoutButton = document.getElementById("logout-btn");
 
 let isLoading = false;
 
@@ -34,6 +42,74 @@ function showError(message) {
 function clearError() {
   errorBanner.textContent = "";
   errorBanner.hidden = true;
+}
+
+function readCookie(name) {
+  const prefix = `${name}=`;
+  for (const entry of document.cookie.split(";")) {
+    const cookie = entry.trim();
+    if (cookie.startsWith(prefix)) {
+      return decodeURIComponent(cookie.slice(prefix.length));
+    }
+  }
+  return "";
+}
+
+function csrfHeaders() {
+  const token = readCookie("calc_csrf");
+  return token ? { "X-CSRF-Token": token } : {};
+}
+
+function showLoginError(message) {
+  loginError.textContent = message;
+  loginError.hidden = false;
+}
+
+function showLoginView() {
+  loginView.hidden = false;
+  appView.hidden = true;
+  loginPassword.value = "";
+  loginError.textContent = "";
+  loginError.hidden = true;
+}
+
+function showAppView(user) {
+  currentUser.textContent = `${user.name} · ${user.role}`;
+  loginView.hidden = true;
+  appView.hidden = false;
+  void loadRecentRecords(readInitialPageTraceContext());
+}
+
+async function initializeSession() {
+  try {
+    const response = await tracedFetch(
+      "/api/session",
+      { method: "GET" },
+      "session.load",
+      readInitialPageTraceContext(),
+    );
+
+    if (response.status === 401) {
+      showLoginView();
+      return;
+    }
+
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok || !data || !data.user) {
+      showLoginView();
+      return;
+    }
+
+    showAppView(data.user);
+  } catch {
+    showLoginView();
+  }
 }
 
 function isZeroDivision() {
@@ -145,6 +221,12 @@ async function loadRecentRecords(parentContext = null) {
         "records.load",
         parentContext,
     );
+
+    if (response.status === 401) {
+      showLoginView();
+      return;
+    }
+
     let data = null;
     try {
       data = await response.json();
@@ -199,7 +281,7 @@ calculatorForm.addEventListener("submit", async (event) => {
     await withInteractionSpan("ui.calculate", async (calcCtx) => {
       const response = await tracedFetch("/api/calculate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...csrfHeaders() },
         body: JSON.stringify({
           operand_a: normalizedA,
           operator: operator.value,
@@ -212,6 +294,11 @@ calculatorForm.addEventListener("submit", async (event) => {
         data = await response.json();
       } catch {
         data = null;
+      }
+
+      if (response.status === 401) {
+        showLoginView();
+        return;
       }
 
       if (!response.ok) {
@@ -252,7 +339,74 @@ operandA.addEventListener("input", () => {
 operandB.addEventListener("input", updateZeroDivisionGuard);
 operator.addEventListener("change", updateZeroDivisionGuard);
 
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  loginError.textContent = "";
+  loginError.hidden = true;
+
+  const username = loginUsername.value.trim();
+  const password = loginPassword.value;
+  if (username === "" || password === "") {
+    showLoginError("Bitte Benutzername und Passwort eingeben.");
+    return;
+  }
+
+  try {
+    const response = await tracedFetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    }, "session.login", readInitialPageTraceContext());
+
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (response.status === 401) {
+      showLoginError("Anmeldung fehlgeschlagen. Bitte Benutzername und Passwort prüfen.");
+      return;
+    }
+    if (response.status === 429) {
+      const retryAfter = response.headers.get("Retry-After");
+      showLoginError(
+        retryAfter
+          ? `Zu viele Anmeldeversuche. Bitte in ${retryAfter} Sekunden erneut versuchen.`
+          : "Zu viele Anmeldeversuche. Bitte später erneut versuchen.",
+      );
+      return;
+    }
+    if (!response.ok || !data || !data.user) {
+      showLoginError(apiErrorMessage(data, "Die Anmeldung ist fehlgeschlagen."));
+      return;
+    }
+
+    loginPassword.value = "";
+    showAppView(data.user);
+  } catch {
+    showLoginError("Der Anmeldedienst ist momentan nicht erreichbar.");
+  }
+});
+
+logoutButton.addEventListener("click", async () => {
+  logoutButton.disabled = true;
+  try {
+    await tracedFetch("/api/logout", {
+      method: "POST",
+      headers: csrfHeaders(),
+    }, "session.logout", readInitialPageTraceContext());
+  } catch {
+    // Ohne Serverbestätigung bleibt nur die lokale Rückkehr zur Anmeldung.
+  } finally {
+    logoutButton.disabled = false;
+    currentUser.textContent = "";
+    showLoginView();
+  }
+});
+
 document.addEventListener("DOMContentLoaded", () => {
   updateZeroDivisionGuard();
-  void loadRecentRecords(readInitialPageTraceContext());
+  void initializeSession();
 });

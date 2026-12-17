@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
-from typing import Annotated, Any, Literal, Protocol, cast
+from typing import Annotated, Any, Literal, Protocol, Self, cast
 from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
@@ -39,9 +39,11 @@ from opentelemetry.metrics import Counter, Histogram
 from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from services.frontend.auth import passwords as password_tools
 from services.frontend.auth.passwords import verify_password
+from services.frontend.auth.seed import seed_users
 from services.frontend.auth.sessions import (
     SessionIdentity,
     SessionPolicy,
@@ -51,7 +53,10 @@ from services.frontend.auth.sessions import (
 )
 from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.auth.users import (
+    AdminUserRepositoryProtocol,
+    UserCreatorProtocol,
     UserPool,
+    UserRecord,
     UserRepository,
     UserRepositoryProtocol,
 )
@@ -123,6 +128,69 @@ class LoginRequest(BaseModel):
 
     username: str = Field(min_length=1)
     password: str = Field(min_length=1)
+
+
+class AdminUserCreateRequest(BaseModel):
+    """Anlage-Payload der Admin-Nutzerverwaltung."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+    role: Literal["admin", "user"]
+
+
+class AdminUserUpdateRequest(BaseModel):
+    """Änderungs-Payload; mindestens ein Feld muss gesetzt sein."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["admin", "user"] | None = None
+    disabled: bool | None = None
+    password: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _require_change(self) -> Self:
+        """Weist ein leeres Änderungsobjekt zurück.
+
+        Raises:
+            ValueError: Wenn kein Feld gesetzt ist; FastAPI antwortet mit 422.
+        """
+        if self.role is None and self.disabled is None and self.password is None:
+            raise ValueError("Mindestens ein Feld muss gesetzt sein.")
+        return self
+
+
+class AdminUserResponse(BaseModel):
+    """Öffentliche Sicht auf einen Nutzer ohne Passwort-Hash."""
+
+    id: int
+    username: str
+    role: str
+    disabled: bool
+
+
+class AdminUserListResponse(BaseModel):
+    """Liste öffentlicher Nutzer-Datensätze."""
+
+    items: list[AdminUserResponse]
+
+
+def _public_user(record: UserRecord) -> AdminUserResponse:
+    """Bildet einen Datensatz auf die öffentliche Antwort ab.
+
+    Args:
+        record: Nutzer-Datensatz aus dem Repository.
+
+    Returns:
+        Antwort ohne Passwort-Hash.
+    """
+    return AdminUserResponse(
+        id=record.user_id,
+        username=record.username,
+        role=record.role,
+        disabled=record.disabled,
+    )
 
 
 def _unauthorized() -> HTTPException:
@@ -263,6 +331,64 @@ class MintRateLimiter:
         return None
 
 
+class LoginRateLimiterProtocol(Protocol):
+    """Minimaler Vertrag des Limiters für Login-Versuche."""
+
+    def allow(self, key: str) -> int | None:
+        """Liefert ``None`` bei Erlaubnis, sonst Retry-After-Sekunden."""
+        ...
+
+    def reset(self, key: str) -> None:
+        """Löscht das Budget eines Schlüssels."""
+        ...
+
+
+class LoginRateLimiter:
+    """Begrenzt Login-Versuche pro Schlüssel in einem festen Zeitfenster."""
+
+    def __init__(
+        self,
+        max_attempts: int = 5,
+        window_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Speichert Limit, Fensterlänge und die injizierbare Uhr.
+
+        Args:
+            max_attempts: Erlaubte Versuche pro Schlüssel und Fenster.
+            window_seconds: Länge des festen Fensters in Sekunden.
+            clock: Zeitquelle in Sekunden; Tests injizieren eine Fake-Uhr.
+        """
+        self._max_attempts = max_attempts
+        self._window_seconds = window_seconds
+        self._clock = clock
+        self._windows: dict[str, tuple[float, int]] = {}
+
+    def allow(self, key: str) -> int | None:
+        """Prüft einen Login-Versuch und liefert Retry-After oder ``None``.
+
+        Args:
+            key: Schlüssel des Budgets, hier Client-Adresse und Nutzername.
+
+        Returns:
+            ``None``, wenn der Versuch erlaubt ist und zählt; sonst die
+            verbleibenden Sekunden bis zum Fensterende (mindestens eins).
+        """
+        now = self._clock()
+        window_start, count = self._windows.get(key, (now, 0))
+        if now - window_start >= self._window_seconds:
+            window_start, count = now, 0
+        if count >= self._max_attempts:
+            self._windows[key] = (window_start, count)
+            return max(1, math.ceil(window_start + self._window_seconds - now))
+        self._windows[key] = (window_start, count + 1)
+        return None
+
+    def reset(self, key: str) -> None:
+        """Löscht den Zähler eines Schlüssels nach erfolgreichem Login."""
+        self._windows.pop(key, None)
+
+
 class AccessTokenIssuer(Protocol):
     """Minimaler Vertrag des lokalen RS256-Token-Ausstellers."""
 
@@ -283,6 +409,14 @@ class AccessTokenIssuer(Protocol):
         ...
 
 
+class SessionInvalidatorProtocol(Protocol):
+    """Minimaler Vertrag zum Löschen aller Sessions eines Nutzers."""
+
+    async def delete_for_user(self, user_id: int) -> None:
+        """Löscht alle Sessions des Nutzers."""
+        ...
+
+
 @dataclass(slots=True)
 class FrontendServices:
     """Veränderlicher Container für die zur Laufzeit gebundenen Randdienste."""
@@ -295,6 +429,7 @@ class FrontendServices:
     session_store: SessionStoreProtocol | None = None
     token_issuer: AccessTokenIssuer | None = None
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None
+    login_rate_limiter: LoginRateLimiterProtocol | None = None
 
 
 def _require[T](value: T | None, label: str) -> T:
@@ -441,6 +576,9 @@ async def _start_runtime(
     if services.otlp_rate_limiter is None:
         services.otlp_rate_limiter = MintRateLimiter()
 
+    if services.login_rate_limiter is None:
+        services.login_rate_limiter = LoginRateLimiter()
+
     if not settings.enable_grpc_relay:
         return None
     relay = AsyncTcpRelay()
@@ -463,6 +601,7 @@ def create_frontend_app(
     session_store: SessionStoreProtocol | None = None,
     token_issuer: AccessTokenIssuer | None = None,
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None,
+    login_rate_limiter: LoginRateLimiterProtocol | None = None,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
@@ -480,6 +619,8 @@ def create_frontend_app(
         token_issuer: Optionaler Token-Aussteller (Test-Injektion); sonst wird
             er beim Start der Laufzeit erzeugt.
         otlp_rate_limiter: Optionaler Minting-Limiter (Test-Injektion); sonst
+            wird er beim Start der Laufzeit erzeugt.
+        login_rate_limiter: Optionaler Login-Limiter (Test-Injektion); sonst
             wird er beim Start der Laufzeit erzeugt.
         tracer_provider: Optionaler TracerProvider; sonst wird einer erzeugt.
         meter_provider: Optionaler MeterProvider; sonst wird einer erzeugt.
@@ -533,6 +674,7 @@ def create_frontend_app(
         session_store=session_store,
         token_issuer=token_issuer,
         otlp_rate_limiter=otlp_rate_limiter,
+        login_rate_limiter=login_rate_limiter,
     )
     owns_runtime = all(
         dependency is None
@@ -545,6 +687,7 @@ def create_frontend_app(
             session_store,
             token_issuer,
             otlp_rate_limiter,
+            login_rate_limiter,
         )
     )
 
@@ -554,6 +697,18 @@ def create_frontend_app(
         relay: AsyncTcpRelay | None = None
         try:
             relay = await _start_runtime(services, effective_settings, provider, closers)
+            repository = services.user_repository
+            if repository is not None:
+                try:
+                    await seed_users(
+                        cast(UserCreatorProtocol, repository),
+                        effective_settings.seed_accounts(),
+                        logger,
+                    )
+                except Exception:
+                    # Ein fehlgeschlagener Seed darf den Start nicht verhindern;
+                    # Passwörter und Hashes werden nicht geloggt.
+                    logger.exception("Startnutzer konnten nicht angelegt werden.")
             yield
         finally:
             if relay is not None:
@@ -698,6 +853,32 @@ def create_frontend_app(
         store = _require(services.session_store, "Session-Store")
         if not store.validate_csrf(request.headers.get("X-CSRF-Token"), session):
             raise HTTPException(status_code=403, detail="Das CSRF-Token ist ungültig.")
+
+    async def require_admin(
+        session: Annotated[SessionIdentity, Depends(require_session)],
+    ) -> SessionIdentity:
+        """Erzwingt eine gültige Session mit Admin-Rolle.
+
+        Args:
+            session: Bereits geprüfte Session-Identität.
+
+        Returns:
+            Die Session-Identität der Administration.
+
+        Raises:
+            HTTPException: ``403``, wenn die Rolle nicht ``admin`` ist.
+        """
+        if session.role != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Admin-Rechte erforderlich.",
+            )
+        return session
+
+    async def _invalidate_user_sessions(user_id: int) -> None:
+        """Löscht alle Sessions eines Zielnutzers."""
+        store = _require(services.session_store, "Session-Store")
+        await cast(SessionInvalidatorProtocol, store).delete_for_user(user_id)
 
     async def _otlp_bearer_token(session: SessionIdentity) -> str:
         """Prüft Nutzer und Minting-Limit und stellt ein Collector-Token aus.
@@ -970,9 +1151,24 @@ def create_frontend_app(
         request: Request,
         response: Response,
     ) -> dict[str, dict[str, str]]:
-        """Prüft die Credentials und setzt Session- sowie CSRF-Cookie."""
+        """Prüft die Credentials und setzt Session- sowie CSRF-Cookie.
+
+        Raises:
+            HTTPException: ``429`` bei erschöpftem Versuchsbudget (vor der
+                Credential-Prüfung), ``401`` bei ungültigen Credentials.
+        """
         repository = _require(services.user_repository, "Nutzer-Repository")
         store = _require(services.session_store, "Session-Store")
+        limiter = _require(services.login_rate_limiter, "Login-Rate-Limiter")
+        client_host = request.client.host if request.client is not None else "unknown"
+        limiter_key = f"{client_host}|{payload.username.strip().casefold()}"
+        retry_after = limiter.allow(limiter_key)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail=_LOGIN_FAILED,
+                headers={"Retry-After": str(max(1, retry_after))},
+            )
         record = await repository.get_by_username(payload.username)
         if (
             record is None
@@ -1002,6 +1198,7 @@ def create_frontend_app(
             path="/",
             secure=secure,
         )
+        limiter.reset(limiter_key)
         return {"user": {"name": record.username, "role": record.role}}
 
     @app.get("/api/session")
@@ -1033,5 +1230,104 @@ def create_frontend_app(
             await store.delete(raw_id)
         response.delete_cookie(_SESSION_COOKIE, path="/")
         response.delete_cookie(_CSRF_COOKIE, path="/")
+
+    @app.get("/api/admin/users", response_model=AdminUserListResponse)
+    async def list_users(
+        _admin: Annotated[SessionIdentity, Depends(require_admin)],
+    ) -> AdminUserListResponse:
+        """Listet alle Nutzer ohne Passwort-Hashes."""
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        records = await repository.list_all()
+        return AdminUserListResponse(items=[_public_user(record) for record in records])
+
+    @app.post(
+        "/api/admin/users",
+        status_code=201,
+        response_model=AdminUserResponse,
+    )
+    async def create_user(
+        payload: AdminUserCreateRequest,
+        _admin: Annotated[SessionIdentity, Depends(require_admin)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> AdminUserResponse:
+        """Legt einen Nutzer mit gehashtem Passwort an."""
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        record = await repository.create(
+            payload.username,
+            password_tools.hash_password(payload.password),
+            payload.role,
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Der Nutzername ist bereits vergeben.",
+            )
+        return _public_user(record)
+
+    @app.patch("/api/admin/users/{user_id}", response_model=AdminUserResponse)
+    async def update_user(
+        user_id: int,
+        payload: AdminUserUpdateRequest,
+        admin: Annotated[SessionIdentity, Depends(require_admin)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> AdminUserResponse:
+        """Ändert Rolle, Status oder Passwort eines Nutzers."""
+        if user_id == admin.user_id and (
+            (payload.role is not None and payload.role != "admin") or payload.disabled is True
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Das eigene Konto kann nicht gesperrt werden.",
+            )
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        new_hash = (
+            password_tools.hash_password(payload.password) if payload.password is not None else None
+        )
+        record = await repository.update(
+            user_id,
+            role=payload.role,
+            disabled=payload.disabled,
+            password_hash=new_hash,
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Der Nutzer wurde nicht gefunden.",
+            )
+        if payload.role is not None or payload.disabled is not None or payload.password is not None:
+            await _invalidate_user_sessions(user_id)
+        return _public_user(record)
+
+    @app.delete("/api/admin/users/{user_id}", status_code=204)
+    async def delete_user(
+        user_id: int,
+        admin: Annotated[SessionIdentity, Depends(require_admin)],
+        _csrf: Annotated[None, Depends(require_csrf)],
+    ) -> None:
+        """Löscht einen Nutzer samt seiner Sessions."""
+        if user_id == admin.user_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Das eigene Konto kann nicht gelöscht werden.",
+            )
+        repository = cast(
+            AdminUserRepositoryProtocol,
+            _require(services.user_repository, "Nutzer-Repository"),
+        )
+        if not await repository.delete(user_id):
+            raise HTTPException(
+                status_code=404,
+                detail="Der Nutzer wurde nicht gefunden.",
+            )
+        await _invalidate_user_sessions(user_id)
 
     return app

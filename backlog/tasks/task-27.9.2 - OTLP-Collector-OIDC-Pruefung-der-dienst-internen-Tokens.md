@@ -1,9 +1,10 @@
 ---
 id: TASK-27.9.2
 title: 'OTLP-Collector: OIDC-Pruefung der dienst-internen Tokens'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-15 21:21'
+updated_date: '2026-12-16 05:35'
 labels: []
 dependencies: []
 parent_task_id: TASK-27.9

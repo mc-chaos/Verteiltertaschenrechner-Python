@@ -26,6 +26,7 @@ from services.frontend.config import FrontendSettings
 _SESSION_COOKIE = "calc_session"
 _CSRF_COOKIE = "calc_csrf"
 _LOGIN_FAILED = "Anmeldung fehlgeschlagen."
+_CLIENT_HOST = "client-a"
 
 
 def _settings() -> FrontendSettings:
@@ -40,18 +41,27 @@ def _settings() -> FrontendSettings:
 def _make_app(
     user_repository: FakeUserRepository,
     session_store: FakeSessionStore,
+    login_rate_limiter: FakeLoginRateLimiter | None = None,
 ) -> FastAPI:
-    """Baut eine App mit injizierten Auth-Fakes."""
+    """Baut eine App mit injizierten Auth-Fakes.
+
+    Ein Login-Limiter wird nur übergeben, wenn der Test ihn kontrolliert; sonst
+    bindet die Laufzeit ihn lazy.
+    """
+    extra: dict[str, Any] = {}
+    if login_rate_limiter is not None:
+        extra["login_rate_limiter"] = login_rate_limiter
     return create_frontend_app(
         settings=_settings(),
         user_repository=user_repository,
         session_store=session_store,
+        **extra,
     )
 
 
-def _client(app: FastAPI) -> httpx.AsyncClient:
+def _client(app: FastAPI, *, host: str = _CLIENT_HOST) -> httpx.AsyncClient:
     """Erzeugt einen ASGI-Client ohne echten Netzwerk-Socket."""
-    transport = httpx.ASGITransport(app=app)
+    transport = httpx.ASGITransport(app=app, client=(host, 12345))
     return httpx.AsyncClient(transport=transport, base_url="http://testserver")
 
 
@@ -155,8 +165,14 @@ class FakeSessionStore:
         return self.create_result
 
     async def get(self, raw_id: str) -> SessionIdentity | None:
-        """Zeichnet den Cookie-Wert auf und liefert die vorbereitete Identität."""
+        """Zeichnet den Cookie-Wert auf und liefert die vorbereitete Identität.
+
+        Eine bereits gelöschte Session gilt als ungültig; so wird ein Replay des
+        alten Cookies nach dem Logout realistisch abgewiesen.
+        """
         self.get_calls.append(raw_id)
+        if raw_id in self.deleted:
+            return None
         return self.identity
 
     async def delete(self, raw_id: str) -> None:
@@ -175,6 +191,57 @@ class FakeSessionStore:
         return hmac.compare_digest(header_value, session.csrf_secret)
 
 
+class FakeLoginRateLimiter:
+    """Ersatz für den Login-Limiter mit aufgezeichneten Aufrufen."""
+
+    def __init__(self, retry_after: int | None = None) -> None:
+        """Speichert die Limiter-Antwort und initialisiert das Aufrufprotokoll."""
+        self.retry_after = retry_after
+        self.allow_calls: list[str] = []
+        self.reset_calls: list[str] = []
+
+    def allow(self, key: str) -> int | None:
+        """Zeichnet den Schlüssel auf und liefert ``None`` oder Retry-After."""
+        self.allow_calls.append(key)
+        return self.retry_after
+
+    def reset(self, key: str) -> None:
+        """Zeichnet das Zurücksetzen eines Schlüssels auf."""
+        self.reset_calls.append(key)
+
+
+class FakeClock:
+    """Steuerbare Uhr in Sekunden für deterministische Fenstertests."""
+
+    def __init__(self, now: float = 1000.0) -> None:
+        """Startet die Uhr bei einem festen Zeitpunkt."""
+        self.now = now
+
+    def __call__(self) -> float:
+        """Liefert die aktuelle Fake-Zeit."""
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        """Verschiebt die Uhr um die angegebenen Sekunden."""
+        self.now += seconds
+
+
+def _login_rate_limiter(
+    *,
+    max_attempts: int = 5,
+    window_seconds: float = 60.0,
+    clock: FakeClock,
+) -> Any:
+    """Erzeugt den realen Login-Limiter über das noch zu implementierende Modul."""
+    from services.frontend.app import LoginRateLimiter
+
+    return LoginRateLimiter(
+        max_attempts=max_attempts,
+        window_seconds=window_seconds,
+        clock=clock,
+    )
+
+
 # ---------------------------------------------------------------------------
 # POST /api/login
 # ---------------------------------------------------------------------------
@@ -187,7 +254,7 @@ async def test_login_sets_session_and_csrf_cookies_for_valid_credentials() -> No
     )
     repository = FakeUserRepository([user])
     store = FakeSessionStore(create_result=("raw-session", "csrf-secret"))
-    app = _make_app(repository, store)
+    app = _make_app(repository, store, FakeLoginRateLimiter())
 
     async with _client(app) as client:
         response = await client.post(
@@ -226,7 +293,7 @@ async def test_login_rejects_unknown_wrong_and_disabled_uniformly() -> None:
         ]
     )
     store = FakeSessionStore()
-    app = _make_app(repository, store)
+    app = _make_app(repository, store, FakeLoginRateLimiter())
 
     async with _client(app) as client:
         unknown = await client.post(
@@ -256,6 +323,41 @@ async def test_login_rejects_unknown_wrong_and_disabled_uniformly() -> None:
 
 
 @pytest.mark.parametrize(
+    ("username", "password"),
+    [
+        ("admin' OR '1'='1", "x' OR '1'='1"),
+        ("ada'; DROP TABLE users; --", "geheim123"),
+    ],
+)
+async def test_login_rejects_sql_injection_like_credentials_uniformly(
+    username: str,
+    password: str,
+) -> None:
+    """SQL-Injection-artige Eingaben antworten wie unbekannte Zugangsdaten: 401 ohne Hinweis."""
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    repository = FakeUserRepository([user])
+    store = FakeSessionStore()
+    app = _make_app(repository, store, FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        injected = await client.post(
+            "/api/login",
+            json={"username": username, "password": password},
+        )
+        unknown = await client.post(
+            "/api/login",
+            json={"username": "zoe", "password": "geheim123"},
+        )
+
+    assert injected.status_code == 401
+    assert _set_cookie_headers(injected) == []
+    assert injected.json() == unknown.json()
+    assert _LOGIN_FAILED in str(injected.json())
+    assert store.created == []
+    assert repository.username_calls == [username, "zoe"]
+
+
+@pytest.mark.parametrize(
     "payload",
     [
         {},
@@ -268,7 +370,8 @@ async def test_login_rejects_invalid_body_with_422(payload: dict[str, object]) -
     """Fehlende Felder und unbekannte Felder werden mit 422 abgewiesen."""
     repository = FakeUserRepository([_user_record(password_hash=_hash_password("geheim123"))])
     store = FakeSessionStore()
-    app = _make_app(repository, store)
+    limiter = FakeLoginRateLimiter(retry_after=99)
+    app = _make_app(repository, store, limiter)
 
     async with _client(app) as client:
         response = await client.post("/api/login", json=payload)
@@ -276,6 +379,260 @@ async def test_login_rejects_invalid_body_with_422(payload: dict[str, object]) -
     assert response.status_code == 422
     assert _set_cookie_headers(response) == []
     assert store.created == []
+    assert limiter.allow_calls == []
+
+
+async def test_login_returns_429_with_retry_after_when_limiter_denies() -> None:
+    """Ein verweigernder Limiter blockiert den Login vor der Credential-Prüfung."""
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    repository = FakeUserRepository([user])
+    store = FakeSessionStore()
+    limiter = FakeLoginRateLimiter(retry_after=7)
+    app = _make_app(repository, store, limiter)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/login",
+            json={"username": " Ada ", "password": "geheim123"},
+        )
+
+    assert response.status_code == 429
+    retry_after = response.headers.get("retry-after")
+    assert retry_after is not None
+    assert int(retry_after) == 7
+    assert _set_cookie_headers(response) == []
+    assert store.created == []
+    assert repository.username_calls == []
+    assert limiter.allow_calls == [f"{_CLIENT_HOST}|ada"]
+    assert limiter.reset_calls == []
+
+
+async def test_login_429_does_not_reveal_whether_user_exists() -> None:
+    """Geblockte Logins antworten für bekannte und unbekannte Nutzer identisch."""
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    repository = FakeUserRepository([user])
+    limiter = FakeLoginRateLimiter(retry_after=3)
+    app = _make_app(repository, FakeSessionStore(), limiter)
+
+    async with _client(app) as client:
+        known = await client.post("/api/login", json={"username": "ada", "password": "geheim123"})
+        unknown = await client.post("/api/login", json={"username": "zoe", "password": "geheim123"})
+
+    assert known.status_code == 429
+    assert unknown.status_code == 429
+    assert known.json() == unknown.json()
+    assert repository.username_calls == []
+
+
+async def test_login_success_resets_limiter() -> None:
+    """Ein erfolgreicher Login setzt den Zähler des Schlüssels zurück."""
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    limiter = FakeLoginRateLimiter()
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), limiter)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/login",
+            json={"username": "ada", "password": "geheim123"},
+        )
+
+    assert response.status_code == 200
+    assert limiter.allow_calls == [f"{_CLIENT_HOST}|ada"]
+    assert limiter.reset_calls == [f"{_CLIENT_HOST}|ada"]
+
+
+@pytest.mark.parametrize(
+    ("sent", "normalized"),
+    [
+        (" Ada ", "ada"),
+        ("BOB", "bob"),
+    ],
+)
+async def test_login_limiter_key_uses_normalized_username(
+    sent: str,
+    normalized: str,
+) -> None:
+    """Der Limiter-Schlüssel verbindet Client-Adresse und normalisierten Namen."""
+    limiter = FakeLoginRateLimiter()
+    app = _make_app(FakeUserRepository(), FakeSessionStore(), limiter)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/login",
+            json={"username": sent, "password": "egal"},
+        )
+
+    assert response.status_code == 401
+    assert limiter.allow_calls == [f"{_CLIENT_HOST}|{normalized}"]
+
+
+async def test_login_failed_attempts_exhaust_limit() -> None:
+    """Fehlgeschlagene Logins zählen; danach antwortet der Login mit 429."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=2, clock=clock)
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), limiter)
+
+    async with _client(app) as client:
+        first = await client.post("/api/login", json={"username": "ada", "password": "falsch"})
+        second = await client.post("/api/login", json={"username": "ada", "password": "falsch"})
+        blocked = await client.post("/api/login", json={"username": "ada", "password": "falsch"})
+
+    assert first.status_code == 401
+    assert second.status_code == 401
+    assert blocked.status_code == 429
+    retry_after = blocked.headers.get("retry-after")
+    assert retry_after is not None
+    assert int(retry_after) >= 1
+
+
+async def test_login_allowed_again_after_window_expires() -> None:
+    """Nach Ablauf des festen Fensters ist ein neuer Versuch möglich."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    app = _make_app(FakeUserRepository(), FakeSessionStore(), limiter)
+
+    async with _client(app) as client:
+        first = await client.post("/api/login", json={"username": "ada", "password": "egal"})
+        blocked = await client.post("/api/login", json={"username": "ada", "password": "egal"})
+        clock.advance(61.0)
+        after = await client.post("/api/login", json={"username": "ada", "password": "egal"})
+
+    assert first.status_code == 401
+    assert blocked.status_code == 429
+    assert after.status_code == 401
+
+
+async def test_login_success_resets_real_limiter() -> None:
+    """Nach erfolgreichem Login beginnt das Budget des Schlüssels von vorn."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=3, clock=clock)
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), limiter)
+
+    async with _client(app) as client:
+        await client.post("/api/login", json={"username": "ada", "password": "falsch"})
+        await client.post("/api/login", json={"username": "ada", "password": "falsch"})
+        success = await client.post("/api/login", json={"username": "ada", "password": "geheim123"})
+        after = await client.post("/api/login", json={"username": "ada", "password": "falsch"})
+
+    assert success.status_code == 200
+    assert after.status_code == 401
+
+
+async def test_login_limit_is_per_username() -> None:
+    """Ein anderer Nutzername hat sein eigenes Budget."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    repository = FakeUserRepository(
+        [
+            _user_record(user_id=1, username="ada", password_hash=_hash_password("geheim123")),
+            _user_record(user_id=2, username="bob", password_hash=_hash_password("geheim123")),
+        ]
+    )
+    app = _make_app(repository, FakeSessionStore(), limiter)
+
+    async with _client(app) as client:
+        ada_first = await client.post("/api/login", json={"username": "ada", "password": "falsch"})
+        ada_second = await client.post("/api/login", json={"username": "ada", "password": "falsch"})
+        bob_first = await client.post("/api/login", json={"username": "bob", "password": "falsch"})
+
+    assert ada_first.status_code == 401
+    assert ada_second.status_code == 429
+    assert bob_first.status_code == 401
+
+
+async def test_login_limit_is_per_client() -> None:
+    """Eine andere Client-Adresse hat ihr eigenes Budget."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    app = _make_app(FakeUserRepository(), FakeSessionStore(), limiter)
+
+    async with _client(app, host="client-a") as client_a, _client(app, host="client-b") as client_b:
+        first = await client_a.post("/api/login", json={"username": "ada", "password": "egal"})
+        other = await client_b.post("/api/login", json={"username": "ada", "password": "egal"})
+        blocked = await client_a.post("/api/login", json={"username": "ada", "password": "egal"})
+
+    assert first.status_code == 401
+    assert other.status_code == 401
+    assert blocked.status_code == 429
+
+
+# ---------------------------------------------------------------------------
+# LoginRateLimiter: festes Fenster mit injizierbarer Uhr
+# ---------------------------------------------------------------------------
+
+
+def test_login_rate_limiter_allows_five_and_denies_sixth() -> None:
+    """Fünf Versuche im Fenster sind erlaubt, der sechste wird verweigert."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(clock=clock)
+
+    allowed = [limiter.allow("client-a|ada") for _ in range(5)]
+    denied = limiter.allow("client-a|ada")
+
+    assert allowed == [None] * 5
+    assert isinstance(denied, int)
+    assert 1 <= denied <= 60
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "expected"),
+    [
+        (0.0, 60),
+        (30.0, 30),
+        (59.5, 1),
+    ],
+)
+def test_login_rate_limiter_retry_after_counts_down(
+    elapsed: float,
+    expected: int,
+) -> None:
+    """Retry-After entspricht der Restzeit und ist mindestens eine Sekunde."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(clock=clock)
+    for _ in range(5):
+        limiter.allow("client-a|ada")
+    clock.advance(elapsed)
+
+    assert limiter.allow("client-a|ada") == expected
+
+
+def test_login_rate_limiter_allows_again_after_window() -> None:
+    """Nach Ablauf des Fensters ist derselbe Schlüssel wieder erlaubt."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(clock=clock)
+    for _ in range(5):
+        limiter.allow("client-a|ada")
+    assert limiter.allow("client-a|ada") is not None
+
+    clock.advance(60.0)
+
+    assert limiter.allow("client-a|ada") is None
+
+
+def test_login_rate_limiter_reset_clears_counter() -> None:
+    """``reset`` löscht den Zähler, sodass der Schlüssel wieder erlaubt ist."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(clock=clock)
+    for _ in range(5):
+        limiter.allow("client-a|ada")
+    assert limiter.allow("client-a|ada") is not None
+
+    limiter.reset("client-a|ada")
+
+    assert limiter.allow("client-a|ada") is None
+
+
+def test_login_rate_limiter_isolates_keys() -> None:
+    """Das Limit gilt pro Schlüssel; ein anderer Schlüssel bleibt erlaubt."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(clock=clock)
+    for _ in range(5):
+        limiter.allow("client-a|ada")
+
+    assert limiter.allow("client-a|ada") is not None
+    assert limiter.allow("client-a|bob") is None
 
 
 # ---------------------------------------------------------------------------
@@ -414,3 +771,26 @@ async def test_logout_with_valid_csrf_deletes_session_and_cookies() -> None:
     for name in (_SESSION_COOKIE, _CSRF_COOKIE):
         header = _cookie_header(response, name).lower()
         assert "max-age=0" in header or "1970" in header
+
+
+async def test_session_cookie_replay_after_logout_is_rejected() -> None:
+    """Nach Logout ist die alte Session-ID ungültig; ein Replay des Cookies ergibt 401."""
+    repository = FakeUserRepository([_user_record(user_id=7)])
+    store = FakeSessionStore(identity=_identity(user_id=7, csrf_secret="csrf-secret"))
+    app = _make_app(repository, store)
+
+    async with _client(app) as client:
+        before = await client.get("/api/session", cookies={_SESSION_COOKIE: "raw-session"})
+        logout = await client.post(
+            "/api/logout",
+            headers={"X-CSRF-Token": "csrf-secret"},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+        replay = await client.get("/api/session", cookies={_SESSION_COOKIE: "raw-session"})
+
+    assert before.status_code == 200
+    assert logout.status_code == 204
+    assert store.deleted == ["raw-session"]
+    assert replay.status_code == 401
+    assert replay.headers.get("www-authenticate")
+    assert store.get_calls == ["raw-session", "raw-session", "raw-session"]
