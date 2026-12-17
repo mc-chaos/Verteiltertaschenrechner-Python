@@ -11,6 +11,7 @@ import socket
 import time
 from contextlib import suppress
 
+import grpc
 from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.log_exporter import OTLPLogExporter
@@ -46,6 +47,7 @@ def configure_otel(
     service_name: str,
     otlp_grpc_endpoint: str | None,
     enable_export: bool = True,
+    credentials: grpc.ChannelCredentials | None = None,
 ) -> TracerProvider:
     """Konfiguriert einen SDK-TracerProvider mit optionalem OTLP/gRPC-Export.
 
@@ -53,13 +55,19 @@ def configure_otel(
         service_name: Wert für das Resource-Attribut ``service.name``.
         otlp_grpc_endpoint: OTLP/gRPC-Ziel; ``None`` deaktiviert den Export.
         enable_export: Schaltet den Batch-Export bei gesetztem Endpunkt frei.
+        credentials: Optionale gRPC-Channel-Credentials für einen sicheren
+            Export; ``None`` nutzt den ungesicherten lokalen Kanal.
 
     Returns:
         Der konfigurierte, aufruferseitig herunterzufahrende Provider.
     """
     provider = TracerProvider(resource=Resource.create({"service.name": service_name}))
     if enable_export and otlp_grpc_endpoint:
-        exporter = OTLPSpanExporter(endpoint=otlp_grpc_endpoint, insecure=True)
+        exporter = OTLPSpanExporter(
+            endpoint=otlp_grpc_endpoint,
+            insecure=credentials is None,
+            credentials=credentials,
+        )
         provider.add_span_processor(BatchSpanProcessor(exporter))
     if isinstance(trace.get_tracer_provider(), ProxyTracerProvider):
         trace.set_tracer_provider(provider)
@@ -71,6 +79,7 @@ def configure_otel_metrics(
     otlp_grpc_endpoint: str | None,
     enable_export: bool = True,
     export_interval_millis: int = _DEFAULT_METRIC_EXPORT_INTERVAL_MILLIS,
+    credentials: grpc.ChannelCredentials | None = None,
 ) -> MeterProvider:
     """Konfiguriert einen SDK-MeterProvider mit optionalem OTLP/gRPC-Export.
 
@@ -79,13 +88,19 @@ def configure_otel_metrics(
         otlp_grpc_endpoint: OTLP/gRPC-Ziel; ``None`` deaktiviert den Export.
         enable_export: Schaltet den periodischen Export bei gesetztem Ziel frei.
         export_interval_millis: Exportintervall in Millisekunden.
+        credentials: Optionale gRPC-Channel-Credentials für einen sicheren
+            Export; ``None`` nutzt den ungesicherten lokalen Kanal.
 
     Returns:
         Der konfigurierte, aufruferseitig herunterzufahrende Provider.
     """
     readers: list[MetricReader] = []
     if enable_export and otlp_grpc_endpoint:
-        exporter = OTLPMetricExporter(endpoint=otlp_grpc_endpoint, insecure=True)
+        exporter = OTLPMetricExporter(
+            endpoint=otlp_grpc_endpoint,
+            insecure=credentials is None,
+            credentials=credentials,
+        )
         readers.append(
             PeriodicExportingMetricReader(
                 exporter,
@@ -102,6 +117,7 @@ def configure_otel_logs(
     service_name: str,
     otlp_grpc_endpoint: str | None,
     enable_export: bool = True,
+    credentials: grpc.ChannelCredentials | None = None,
 ) -> LoggerProvider:
     """Konfiguriert einen SDK-LoggerProvider mit optionalem OTLP/gRPC-Export.
 
@@ -109,13 +125,19 @@ def configure_otel_logs(
         service_name: Wert für das Resource-Attribut ``service.name``.
         otlp_grpc_endpoint: OTLP/gRPC-Ziel; ``None`` deaktiviert den Export.
         enable_export: Schaltet den Batch-Export bei gesetztem Ziel frei.
+        credentials: Optionale gRPC-Channel-Credentials für einen sicheren
+            Export; ``None`` nutzt den ungesicherten lokalen Kanal.
 
     Returns:
         Der konfigurierte, aufruferseitig herunterzufahrende Provider.
     """
     provider = LoggerProvider(resource=Resource.create({"service.name": service_name}))
     if enable_export and otlp_grpc_endpoint:
-        exporter = OTLPLogExporter(endpoint=otlp_grpc_endpoint, insecure=True)
+        exporter = OTLPLogExporter(
+            endpoint=otlp_grpc_endpoint,
+            insecure=credentials is None,
+            credentials=credentials,
+        )
         provider.add_log_record_processor(BatchLogRecordProcessor(exporter))
     return provider
 
