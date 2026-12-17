@@ -86,3 +86,48 @@ Jedes Shell- und Python-Skript beginnt nach dem Shebang mit:
 # Testing: <befehl bzw. pfad>
 # Frameworks: <werkzeuge>
 ```
+
+## GitHub-Repository-Best-Practices (TASK-25)
+
+Repo `mc-chaos/Verteiltertaschenrechner-Python`, lesend geprüft (2026-12-17):
+
+- public, Default-Branch `main`, Issues an, Wiki/Discussions aus.
+- Branch-Schutz auf `main` aktiv, aber `enforce_admins=false`,
+  `required_approving_review_count=0`, `required_conversation_resolution=false`,
+  keine Signaturpflicht; Force-Push und Löschen blockiert.
+- Secret Scanning + Push Protection aktiv; Dependabot Security Updates aktiv;
+  Code Scanning nicht eingerichtet (HTTP 404, keine Analyse).
+- Kein `.github/` im Repo, keine eingecheckten CI-Workflows, keine Releases;
+  Community-Profil 57 % (README und GPL-3.0 vorhanden; CODE_OF_CONDUCT,
+  CONTRIBUTING, Issue-/PR-Templates fehlen).
+
+Abweichungen, priorisiert:
+
+- hoch: Code Scanning fehlt; Branch-Schutz zu locker (`enforce_admins=false`,
+  0 Required Approvals).
+- mittel: Community-Dateien fehlen; keine Commit-Signaturpflicht; Conversation
+  Resolution aus.
+- niedrig: Wiki/Discussions aus, keine Releases.
+
+Schwesternprojekte (Rust, Java) über den Agent-Bus konsultiert: Dependabot
+wöchentlich für paketmanager und `github-actions` (plus `docker`, sofern
+Dockerfile-artig), CodeQL explizit für Python statt Default-Setup, Dependency
+Review, OSV, Secret Scanning + Push Protection als Repo-Einstellung, Actions per
+Commit-SHA pinnen, Least-Privilege-`permissions:` pro Workflow,
+`persist-credentials: false`. Rust verwirft DevSkim als zu laut;
+Dependabot-Major-Bumps werden bewusst selbst migriert statt blind gemergt.
+
+Umgesetzt:
+
+- `.github/dependabot.yml`: `uv` wöchentlich (Gruppen `opentelemetry-*` und
+  `dev-dependencies`), `github-actions` wöchentlich; `docker` bewusst nicht, weil
+  Dependabot nur Dockerfile-artige Dateien erkennt und die Images `Containerfile`
+  heißen.
+- `.github/workflows/codeql.yml`: Python, `security-extended`, PR + Push auf
+  `main` + wöchentlich, Actions SHA-gepinnt.
+- `.github/workflows/dependency-review.yml`: nur Pull Requests,
+  `fail-on-severity: high`, Actions SHA-gepinnt.
+
+Nur in den GitHub-Einstellungen setzbar (Mensch): Branch-Schutz verschärfen
+(enforce_admins, Approvals, Conversation Resolution), Private Vulnerability
+Reporting + SECURITY.md, `sha_pinning_required`, Community-Dateien.
