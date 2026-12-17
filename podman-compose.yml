@@ -270,7 +270,10 @@ services:
       - -c
       - shared_preload_libraries=pg_otel
       - -c
-      - otel.otlp_endpoint=http://otel-collector:4318
+      # Bewusste Ausnahme nur fuer die DB-Telemetrie: pg_otel kann keine
+      # kurzlebigen OIDC-Tokens erneuern. Der Haupt-Eingang 4317/4318 bleibt
+      # OIDC-geschuetzt; 4319 wird nicht am Host veroeffentlicht.
+      - otel.otlp_endpoint=http://otel-collector:4319
       - -c
       - otel.service_name=calculator-postgresql
       - -c
