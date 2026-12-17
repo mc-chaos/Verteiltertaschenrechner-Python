@@ -774,6 +774,49 @@
         "warden": { "model": [{ "id": "opencode/subq-savant-1.4-free", "variant": "high" }] }
       }
     }
+,
+    "OpenRouter-Free": {
+      "extends": "free",
+      "agents": {
+        "orchestrator": { "model": [{ "id": "console-openrouter/z-ai/glm-5.3:free" }, { "id": "console-openrouter/google/gemma-4-31b-it:free" }] },
+        "oracle": { "model": [{ "id": "console-openrouter/google/gemma-4-31b-it:free" }, { "id": "console-openrouter/z-ai/glm-5.3:free" }] },
+        "explorer": { "model": [{ "id": "console-openrouter/liquid/lfm-3-1.7b:free" }, { "id": "console-openrouter/scaledown/toolcall-fast:free" }] },
+        "designer": { "model": [{ "id": "console-openrouter/google/gemma-4-31b-it:free" }] },
+        "fixer": { "model": [{ "id": "console-openrouter/z-ai/glm-5.3:free" }] },
+        "observer": { "model": [{ "id": "console-openrouter/google/gemma-4-31b-it:free" }] },
+        "paladin": { "model": [{ "id": "console-openrouter/z-ai/glm-5.3:free" }] },
+        "documenter": { "model": [{ "id": "console-openrouter/google/gemma-4-26b-a4b-it:free" }] },
+        "validator": { "model": [{ "id": "console-openrouter/scaledown/toolcall:free" }] },
+        "judge": { "model": [{ "id": "console-openrouter/z-ai/glm-5.3:free" }] },
+        "skeptic": { "model": [{ "id": "console-openrouter/z-ai/glm-5.3:free" }] },
+        "chronicler": { "model": [{ "id": "console-openrouter/google/gemma-4-26b-a4b-it:free" }] },
+        "fast-generic": { "model": [{ "id": "console-openrouter/scaledown/toolcall-fast:free" }] },
+        "smith": { "model": [{ "id": "console-openrouter/z-ai/glm-5.3:free" }] },
+        "prover": { "model": [{ "id": "console-openrouter/z-ai/glm-5.3:free" }] },
+        "warden": { "model": [{ "id": "console-openrouter/z-ai/glm-5.3:free" }] }
+      }
+    },
+    "OpenRouter-Nvidia": {
+      "extends": "free",
+      "agents": {
+        "orchestrator": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free" }, { "id": "console-openrouter/nvidia/nemotron-3.5-lightning:free" }] },
+        "oracle": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free" }] },
+        "explorer": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3.5-lightning:free" }] },
+        "designer": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3.5-super-vl:free" }] },
+        "fixer": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free" }] },
+        "observer": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3.5-super-vl:free" }] },
+        "paladin": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free" }] },
+        "documenter": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3.5-lightning:free" }] },
+        "validator": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3.5-lightning:free" }] },
+        "judge": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free" }] },
+        "skeptic": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free" }] },
+        "chronicler": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3.5-lightning:free" }] },
+        "fast-generic": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3.5-lightning:free" }] },
+        "smith": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free" }] },
+        "prover": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free" }] },
+        "warden": { "model": [{ "id": "console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free" }] }
+      }
+    }
   },
   "agents": {
     "judge": {
