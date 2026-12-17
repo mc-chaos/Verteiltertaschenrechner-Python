@@ -10,6 +10,7 @@ import re
 import socket
 import time
 from contextlib import suppress
+from typing import Any
 
 import grpc
 from opentelemetry import context as otel_context
@@ -31,6 +32,8 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import Link, ProxyTracerProvider
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
+from services.shared.otlp_auth import credentials_from_env
+
 _BUFFER_SIZE = 65536
 _DEFAULT_METRIC_EXPORT_INTERVAL_MILLIS = 5000
 
@@ -41,6 +44,28 @@ _SEVERITY_BY_LEVEL: dict[int, SeverityNumber] = {
     logging.ERROR: SeverityNumber.ERROR,
     logging.CRITICAL: SeverityNumber.FATAL,
 }
+
+
+def _exporter_security_kwargs(
+    credentials: grpc.ChannelCredentials | None,
+) -> dict[str, Any]:
+    """Löst die Sicherheitsargumente für einen OTLP/gRPC-Exporter auf.
+
+    Explizit übergebene Credentials haben Vorrang. Ohne sie werden die
+    Credentials aus der Umgebungskonfiguration beschafft; ist dort nichts
+    konfiguriert, bleibt der Kanal ungesichert.
+
+    Args:
+        credentials: Explizit übergebene Channel-Credentials oder ``None``.
+
+    Returns:
+        Keyword-Argumente für den Exporter: ``insecure=True`` ohne
+        Credentials, sonst ``insecure=False`` samt ``credentials``.
+    """
+    resolved = credentials if credentials is not None else credentials_from_env()
+    if resolved is None:
+        return {"insecure": True}
+    return {"insecure": False, "credentials": resolved}
 
 
 def configure_otel(
@@ -56,7 +81,7 @@ def configure_otel(
         otlp_grpc_endpoint: OTLP/gRPC-Ziel; ``None`` deaktiviert den Export.
         enable_export: Schaltet den Batch-Export bei gesetztem Endpunkt frei.
         credentials: Optionale gRPC-Channel-Credentials für einen sicheren
-            Export; ``None`` nutzt den ungesicherten lokalen Kanal.
+            Export; ``None`` löst sie aus der Umgebungskonfiguration auf.
 
     Returns:
         Der konfigurierte, aufruferseitig herunterzufahrende Provider.
@@ -65,8 +90,7 @@ def configure_otel(
     if enable_export and otlp_grpc_endpoint:
         exporter = OTLPSpanExporter(
             endpoint=otlp_grpc_endpoint,
-            insecure=credentials is None,
-            credentials=credentials,
+            **_exporter_security_kwargs(credentials),
         )
         provider.add_span_processor(BatchSpanProcessor(exporter))
     if isinstance(trace.get_tracer_provider(), ProxyTracerProvider):
@@ -89,7 +113,7 @@ def configure_otel_metrics(
         enable_export: Schaltet den periodischen Export bei gesetztem Ziel frei.
         export_interval_millis: Exportintervall in Millisekunden.
         credentials: Optionale gRPC-Channel-Credentials für einen sicheren
-            Export; ``None`` nutzt den ungesicherten lokalen Kanal.
+            Export; ``None`` löst sie aus der Umgebungskonfiguration auf.
 
     Returns:
         Der konfigurierte, aufruferseitig herunterzufahrende Provider.
@@ -98,8 +122,7 @@ def configure_otel_metrics(
     if enable_export and otlp_grpc_endpoint:
         exporter = OTLPMetricExporter(
             endpoint=otlp_grpc_endpoint,
-            insecure=credentials is None,
-            credentials=credentials,
+            **_exporter_security_kwargs(credentials),
         )
         readers.append(
             PeriodicExportingMetricReader(
@@ -126,7 +149,7 @@ def configure_otel_logs(
         otlp_grpc_endpoint: OTLP/gRPC-Ziel; ``None`` deaktiviert den Export.
         enable_export: Schaltet den Batch-Export bei gesetztem Ziel frei.
         credentials: Optionale gRPC-Channel-Credentials für einen sicheren
-            Export; ``None`` nutzt den ungesicherten lokalen Kanal.
+            Export; ``None`` löst sie aus der Umgebungskonfiguration auf.
 
     Returns:
         Der konfigurierte, aufruferseitig herunterzufahrende Provider.
@@ -135,8 +158,7 @@ def configure_otel_logs(
     if enable_export and otlp_grpc_endpoint:
         exporter = OTLPLogExporter(
             endpoint=otlp_grpc_endpoint,
-            insecure=credentials is None,
-            credentials=credentials,
+            **_exporter_security_kwargs(credentials),
         )
         provider.add_log_record_processor(BatchLogRecordProcessor(exporter))
     return provider
