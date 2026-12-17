@@ -20,6 +20,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import grpc
+import pytest
 
 _TOKEN_URL = "https://issuer.example/token"
 _CLIENT_ID = "calc-collector"
@@ -299,3 +300,102 @@ def test_concurrent_get_token_fetches_at_most_once() -> None:
 
     assert fetcher.calls == 1
     assert results == [_TOKEN_ONE, _TOKEN_ONE]
+
+
+# ---------------------------------------------------------------------------
+# Umgebungskonfiguration
+# ---------------------------------------------------------------------------
+
+
+def test_credentials_from_env_builds_credentials_for_complete_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Alle drei Variablen gesetzt: Provider erhält exakt die Werte, Credentials werden gebaut."""
+    module = _auth_module()
+    provider_calls: list[tuple[str, str, str]] = []
+    build_calls: list[Any] = []
+    sentinel_provider = object()
+    expected_credentials = grpc.local_channel_credentials()
+
+    def fake_provider(token_url: str, client_id: str, client_secret: str, **_: Any) -> Any:
+        provider_calls.append((token_url, client_id, client_secret))
+        return sentinel_provider
+
+    def fake_build(provider: Any) -> grpc.ChannelCredentials:
+        build_calls.append(provider)
+        return expected_credentials
+
+    monkeypatch.setattr(module, "WorkloadTokenProvider", fake_provider)
+    monkeypatch.setattr(module, "build_grpc_credentials", fake_build)
+
+    complete = {
+        "OTLP_TOKEN_URL": _TOKEN_URL,
+        "OTLP_CLIENT_ID": _CLIENT_ID,
+        "OTLP_CLIENT_SECRET": _CLIENT_CREDENTIAL,
+    }
+
+    credentials = module.credentials_from_env(complete)
+
+    assert isinstance(credentials, grpc.ChannelCredentials)
+    assert provider_calls == [(_TOKEN_URL, _CLIENT_ID, _CLIENT_CREDENTIAL)]
+    assert build_calls == [sentinel_provider]
+
+
+def test_credentials_from_env_returns_none_without_config() -> None:
+    """Ohne gesetzte Variablen bleibt der Export unauthentifiziert (None)."""
+    assert _auth_module().credentials_from_env({}) is None
+
+
+@pytest.mark.parametrize(
+    ("extra", "missing"),
+    [
+        ({}, ("OTLP_CLIENT_ID", "OTLP_CLIENT_SECRET")),
+        ({"OTLP_CLIENT_SECRET": _CLIENT_CREDENTIAL}, ("OTLP_CLIENT_ID",)),
+    ],
+)
+def test_credentials_from_env_rejects_partial_config(
+    extra: dict[str, str],
+    missing: tuple[str, ...],
+) -> None:
+    """Teilkonfiguration wirft ValueError mit den fehlenden Namen, nie den Werten."""
+    module = _auth_module()
+    environ = {"OTLP_TOKEN_URL": _TOKEN_URL, **extra}
+
+    with pytest.raises(ValueError) as error_info:
+        module.credentials_from_env(environ)
+
+    message = str(error_info.value)
+    for name in missing:
+        assert name in message
+    assert _TOKEN_URL not in message
+    assert _CLIENT_CREDENTIAL not in message
+
+
+def test_credentials_from_env_treats_empty_strings_as_unset() -> None:
+    """Leere Strings zählen wie nicht gesetzte Variablen."""
+    module = _auth_module()
+    empty = {"OTLP_TOKEN_URL": "", "OTLP_CLIENT_ID": "", "OTLP_CLIENT_SECRET": ""}
+    partial = {
+        "OTLP_TOKEN_URL": _TOKEN_URL,
+        "OTLP_CLIENT_ID": "",
+        "OTLP_CLIENT_SECRET": _CLIENT_CREDENTIAL,
+    }
+
+    assert module.credentials_from_env(empty) is None
+
+    with pytest.raises(ValueError) as error_info:
+        module.credentials_from_env(partial)
+
+    assert "OTLP_CLIENT_ID" in str(error_info.value)
+
+
+def test_credentials_from_env_uses_passed_environ_instead_of_os_environ(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ein übergebenes Mapping ersetzt os.environ, statt es zu ergänzen."""
+    module = _auth_module()
+    monkeypatch.setenv("OTLP_TOKEN_URL", _TOKEN_URL)
+    monkeypatch.setenv("OTLP_CLIENT_ID", _CLIENT_ID)
+    monkeypatch.setenv("OTLP_CLIENT_SECRET", _CLIENT_CREDENTIAL)
+
+    assert module.credentials_from_env({}) is None
