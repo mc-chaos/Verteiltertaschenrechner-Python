@@ -66,18 +66,17 @@ extensions:
   health_check:
     endpoint: 0.0.0.0:13133
   # OIDC-Authentifizierung fuer die otlp-Receiver (contrib 0.114.0).
-  # Struktur laut contrib-Doku: providers ist eine Liste. Die genauen
-  # Feldnamen der Provider-Eintraege (issuer_url, audience, username_claim)
-  # sind dokumentiert, aber nicht gegen einen laufenden Collector verifiziert.
+  # Struktur durch Stack-Lauf belegt: issuer_url, audience und username_claim
+  # stehen direkt unter oidc; eine providers-Liste kennt der Authenticator
+  # nicht ("invalid keys: providers").
   # OFFENE NOTIZ: unklar, ob pg_otel (OTLP/HTTP an 4318) Auth-Header setzen
   # kann. Falls nicht, muss die DB-Telemetrie bewusst geloest werden (z. B.
   # eigenes Token via mounted file oder separater unauthentifizierter Port
   # ausschliesslich im core_net) - nicht stillschweigend abschalten.
   oidc:
-    providers:
-      - issuer_url: ${env:OTEL_OIDC_ISSUER_URL}
-        audience: otlp-collector
-        username_claim: sub
+    issuer_url: ${env:OTEL_OIDC_ISSUER_URL}
+    audience: otlp-collector
+    username_claim: sub
 
 exporters:
   otlp:
