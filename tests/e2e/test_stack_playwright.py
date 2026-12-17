@@ -181,8 +181,8 @@ def _login(page: Page, username: str, password: str) -> None:
 def _logout(page: Page) -> None:
     """Klickt „Abmelden“ und wartet auf die Rückkehr zur Anmeldung."""
     page.click("#logout-btn")
-    page.wait_for_selector("#login-view:not([hidden])", timeout=15_000)
-    page.wait_for_selector("#app-view[hidden]", timeout=15_000)
+    page.locator("#login-view").wait_for(state="visible", timeout=15_000)
+    page.locator("#app-view").wait_for(state="hidden", timeout=15_000)
 
 
 def _browser_api_status(page: Page, method: str, path: str) -> int:
@@ -234,22 +234,11 @@ def _submit(page: Page, operand_a: str, operator: str, operand_b: str, result: s
     page.select_option("#operator", operator)
     page.fill("#operand-b", operand_b)
     page.click("#calculate-btn")
-    page.wait_for_function(
-        "(expected) => document.getElementById('current-result').textContent.trim() === expected",
-        arg=result,
-        timeout=15_000,
-    )
+    expect(page.locator("#current-result")).to_have_text(result, timeout=15_000)
     expression = f"{operand_a} {operator} {operand_b}"
-    page.wait_for_function(
-        """([expression, result]) => {
-            const row = document.querySelector('#records-body li.record-row');
-            if (!row) { return false; }
-            const text = row.textContent || '';
-            return text.includes(expression) && text.includes(`= ${result}`);
-        }""",
-        arg=[expression, result],
-        timeout=15_000,
-    )
+    newest_row = page.locator("#records-body li.record-row").first
+    expect(newest_row).to_contain_text(expression, timeout=15_000)
+    expect(newest_row).to_contain_text(f"= {result}", timeout=15_000)
 
 
 def _record_rows(page: Page) -> list[str]:
@@ -344,10 +333,7 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
                 assert calculation_trace_id is not None
                 assert calculation_trace_id == history_trace_id
 
-            page.wait_for_function(
-                "() => document.querySelectorAll('#records-body li.record-row').length === 10",
-                timeout=15_000,
-            )
+            expect(page.locator("#records-body li.record-row")).to_have_count(10, timeout=15_000)
             rows = _record_rows(page)
             assert len(rows) == 10
             assert CALCULATIONS[-1][3] in rows[0]
@@ -440,10 +426,7 @@ def test_browser_otlp_spans_are_batched_per_interaction() -> None:
                 timeout=15_000,
             ) as request_info:
                 page.click("#calculate-btn")
-            page.wait_for_function(
-                "() => document.getElementById('current-result').textContent.trim() === '5'",
-                timeout=15_000,
-            )
+            expect(page.locator("#current-result")).to_have_text("5", timeout=15_000)
             page.wait_for_timeout(500)
             raw_body = request_info.value.post_data
         finally:
@@ -561,23 +544,13 @@ def test_login_with_invalid_credentials_shows_uniform_error() -> None:
         page.fill("#login-username", username)
         page.fill("#login-password", wrong_password)
         page.click("#login-submit")
-        page.wait_for_function(
-            """() => {
-                const error = document.getElementById('login-error');
-                return error !== null && !error.hidden;
-            }""",
-            timeout=15_000,
-        )
+        expect(page.locator("#login-error")).to_be_visible(timeout=15_000)
         wrong_password_message = page.inner_text("#login-error")
 
         page.fill("#login-username", unknown_user)
         page.fill("#login-password", f"{wrong_password}-2")
         page.click("#login-submit")
-        page.wait_for_function(
-            "(expected) => document.getElementById('login-error')?.textContent === expected",
-            arg=wrong_password_message,
-            timeout=15_000,
-        )
+        expect(page.locator("#login-error")).to_have_text(wrong_password_message, timeout=15_000)
 
         assert page.is_visible("#login-view")
         assert page.is_hidden("#app-view")
