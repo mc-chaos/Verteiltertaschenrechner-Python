@@ -28,7 +28,7 @@ from typing import Any, cast
 from urllib.request import urlopen
 
 import pytest
-from playwright.sync_api import Page, Request, sync_playwright
+from playwright.sync_api import Page, Request, expect, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 GIT_ROOT = Path(__file__).resolve().parents[2]
@@ -173,7 +173,9 @@ def _login(page: Page, username: str, password: str) -> None:
         message = login_error.inner_text() if login_error.is_visible() else "keine Fehlermeldung"
         pytest.fail(f"SPA-Login fehlgeschlagen: {message}")
     page.locator("#app-view").wait_for(state="visible", timeout=15_000)
-    page.wait_for_selector("#records-body[aria-busy='false']", timeout=15_000)
+    # Die Historienliste ist bei leerer Historie bewusst versteckt; gewartet wird
+    # nur auf das Ende des Ladevorgangs, nicht auf Sichtbarkeit.
+    expect(page.locator("#records-body")).to_have_attribute("aria-busy", "false", timeout=15_000)
 
 
 def _logout(page: Page) -> None:
