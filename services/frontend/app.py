@@ -20,10 +20,12 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
 from typing import Annotated, Any, Literal, Protocol, Self, cast
+from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
+import jwt
 import redis.asyncio as redis_asyncio
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -49,6 +51,7 @@ from services.frontend.auth.sessions import (
     SessionStore,
     SessionStoreProtocol,
 )
+from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.auth.users import (
     AdminUserRepositoryProtocol,
     UserCreatorProtocol,
@@ -112,6 +115,10 @@ _SESSION_POLICY = SessionPolicy(
     inactivity_timeout=timedelta(minutes=30),
     touch_interval=timedelta(minutes=1),
 )
+_TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"
+_ACCESS_TOKEN_TYPE_URN = "urn:ietf:params:oauth:token-type:access_token"
+_TOKEN_EXCHANGE_AUDIENCE = "calcops"
+_TOKEN_EXCHANGE_SCOPE = "invoke"
 
 
 class LoginRequest(BaseModel):
@@ -193,6 +200,21 @@ def _unauthorized() -> HTTPException:
         detail="Nicht angemeldet.",
         headers=dict(_AUTH_CHALLENGE),
     )
+
+
+def _oauth_error(status_code: int, error: str) -> JSONResponse:
+    """Erzeugt einen einheitlichen OAuth-Fehlerbody ohne Details."""
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": error},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _form_value(fields: dict[str, list[str]], name: str) -> str | None:
+    """Liefert den ersten Wert eines Formularfelds oder ``None``."""
+    values = fields.get(name)
+    return values[0] if values else None
 
 
 def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
@@ -549,8 +571,6 @@ async def _start_runtime(
         closers.append(otel_http.aclose)
 
     if services.token_issuer is None:
-        from services.frontend.auth.tokens import TokenIssuer
-
         services.token_issuer = TokenIssuer()
 
     if services.otlp_rate_limiter is None:
@@ -730,6 +750,70 @@ def create_frontend_app(
         """
         issuer = _require(services.token_issuer, "Token-Aussteller")
         return issuer.jwks()
+
+    @app.post("/auth/token-exchange")
+    async def token_exchange(request: Request) -> JSONResponse:
+        """Tauscht ein Backend-Access-Token gegen ein verengtes calcops-Token.
+
+        Args:
+            request: Form-urlencoded RFC-8693-Request.
+
+        Returns:
+            Token-Antwort oder ein einheitlicher OAuth-Fehlerbody.
+
+        Raises:
+            HTTPException: ``503``, wenn der Aussteller Subjekt-Tokens nicht
+                prüfen kann.
+        """
+        try:
+            fields = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
+        except UnicodeDecodeError:
+            return _oauth_error(400, "invalid_request")
+        grant_type = _form_value(fields, "grant_type")
+        if grant_type is None:
+            return _oauth_error(400, "invalid_request")
+        if grant_type != _TOKEN_EXCHANGE_GRANT_TYPE:
+            return _oauth_error(400, "unsupported_grant_type")
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        if not isinstance(issuer, TokenIssuer):
+            raise HTTPException(
+                status_code=503,
+                detail="Der Token-Aussteller kann Subjekt-Tokens nicht prüfen.",
+            )
+        subject_token = _form_value(fields, "subject_token")
+        claims: dict[str, Any] | None = None
+        if subject_token:
+            try:
+                claims = issuer.verify_access_token(subject_token, audience="backend")
+            except jwt.InvalidTokenError:
+                claims = None
+        if claims is None:
+            return _oauth_error(401, "invalid_token")
+        if _form_value(fields, "subject_token_type") != _ACCESS_TOKEN_TYPE_URN:
+            return _oauth_error(400, "invalid_request")
+        if _form_value(fields, "audience") != _TOKEN_EXCHANGE_AUDIENCE:
+            return _oauth_error(400, "invalid_target")
+        scope = _form_value(fields, "scope") or _TOKEN_EXCHANGE_SCOPE
+        if scope != _TOKEN_EXCHANGE_SCOPE:
+            return _oauth_error(400, "invalid_scope")
+        access_token = issuer.issue(
+            subject=str(claims["sub"]),
+            name=str(claims.get("name", "")),
+            role=str(claims.get("role", "")),
+            audience=_TOKEN_EXCHANGE_AUDIENCE,
+            scope=_TOKEN_EXCHANGE_SCOPE,
+        )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "access_token": access_token,
+                "issued_token_type": _ACCESS_TOKEN_TYPE_URN,
+                "token_type": "Bearer",
+                "expires_in": issuer.ttl_seconds,
+                "scope": _TOKEN_EXCHANGE_SCOPE,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def require_session(request: Request) -> SessionIdentity:
         """Lädt die Session aus dem Cookie oder antwortet mit ``401``.

@@ -39,6 +39,7 @@ from services.backend.repository import (
     CalculationRepository,
     CalculationRepositoryProtocol,
 )
+from services.backend.token_exchange import TokenExchangerProtocol
 from services.backend.worker import CalculationWorker, WorkerOverloadedError
 from services.shared.bearer_auth import (
     BearerTokenValidator,
@@ -149,6 +150,7 @@ def create_backend_app(
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
+    token_exchanger: TokenExchangerProtocol | None = None,
 ) -> FastAPI:
     """Erzeugt die konfigurierte Backend-Anwendung.
 
@@ -166,6 +168,7 @@ def create_backend_app(
         tracer_provider: Optionaler TracerProvider; sonst aus der Umgebung.
         meter_provider: Optionaler MeterProvider; sonst aus der Umgebung.
         logger_provider: Optionaler LoggerProvider; sonst aus der Umgebung.
+        token_exchanger: Optionaler Tausch-Client für das calcops-Token.
 
     Returns:
         Konfigurierte FastAPI-Anwendung mit SOAP-, WSDL- und Health-Endpunkten.
@@ -211,6 +214,7 @@ def create_backend_app(
             max_pending=resolved_settings.worker_max_pending,
             meter_provider=resolved_meter_provider,
             logger=logger,
+            token_exchanger=token_exchanger,
         )
         if repository is not None and publisher is not None
         else None
@@ -287,6 +291,7 @@ def create_backend_app(
                 meter_provider=resolved_meter_provider,
                 logger=cast(logging.Logger, application.state.logger),
                 calc_client=calc_client,
+                token_exchanger=token_exchanger,
             )
             application.state.worker = active_worker
 
@@ -426,7 +431,13 @@ def create_backend_app(
             )
 
         try:
-            active_worker.schedule(command)
+            authorization = request.headers.get("authorization", "")
+            subject_token = (
+                authorization[len("Bearer ") :].strip()
+                if authorization.startswith("Bearer ")
+                else None
+            )
+            active_worker.schedule(command, subject_token=subject_token)
         except WorkerOverloadedError as exc:
             calculations_counter.add(
                 1,
