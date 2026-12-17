@@ -87,6 +87,11 @@ class TokenIssuer:
         return _base64url(hashlib.sha256(public_der).digest())[:_KID_LENGTH]
 
     @property
+    def issuer(self) -> str:
+        """Liefert den konfigurierten ``iss``-Wert unverändert."""
+        return self._issuer
+
+    @property
     def kid(self) -> str:
         """Liefert die Schlüssel-ID des veröffentlichten Schlüssels."""
         return self._kid

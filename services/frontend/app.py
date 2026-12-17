@@ -396,6 +396,15 @@ class AccessTokenIssuer(Protocol):
         ...
 
 
+class DiscoveryIssuer(AccessTokenIssuer, Protocol):
+    """Token-Aussteller, der seinen konfigurierten Issuer offenlegt."""
+
+    @property
+    def issuer(self) -> str:
+        """Liefert den konfigurierten ``iss``-Wert unverändert."""
+        ...
+
+
 class SessionInvalidatorProtocol(Protocol):
     """Minimaler Vertrag zum Löschen aller Sessions eines Nutzers."""
 
@@ -770,6 +779,26 @@ def create_frontend_app(
         """
         issuer = _require(services.token_issuer, "Token-Aussteller")
         return issuer.jwks()
+
+    @app.get("/.well-known/openid-configuration")
+    async def openid_configuration() -> dict[str, Any]:
+        """Veröffentlicht die OIDC-Discovery-Metadaten des Token-Ausstellers.
+
+        Raises:
+            HTTPException: ``503``, solange kein Aussteller gebunden ist.
+        """
+        issuer = cast(
+            DiscoveryIssuer,
+            _require(services.token_issuer, "Token-Aussteller"),
+        )
+        base = issuer.issuer
+        return {
+            "issuer": base,
+            "jwks_uri": f"{base}/auth/jwks",
+            "token_endpoint": f"{base}/auth/workload-token",
+            "grant_types_supported": [_WORKLOAD_TOKEN_GRANT_TYPE],
+            "id_token_signing_alg_values_supported": ["RS256"],
+        }
 
     @app.post("/auth/workload-token")
     async def workload_token(request: Request) -> dict[str, object]:
