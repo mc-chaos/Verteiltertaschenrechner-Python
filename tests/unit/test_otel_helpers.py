@@ -438,3 +438,291 @@ def test_configure_otel_logs_skips_log_exporter_without_export_or_endpoint(
     disabled.shutdown()
     without_endpoint.shutdown()
     assert recorded == []
+
+
+def _credentials_lookup(calls: list[str], result: object) -> Callable[[], object]:
+    """Erzeugt eine ``credentials_from_env``-Attrappe mit Aufrufprotokoll."""
+
+    def lookup() -> object:
+        calls.append("credentials_from_env")
+        return result
+
+    return lookup
+
+
+def test_configure_otel_resolves_span_exporter_credentials_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fehlende credentials werden für den Span-Exporter aus der Umgebung aufgelöst."""
+    env_credentials = object()
+    calls: list[str] = []
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup(calls, env_credentials),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPSpanExporter", _recording_exporter(recorded))
+    provider = configure_otel("calculator-unit-test", "http://localhost:4317")
+    try:
+        assert calls == ["credentials_from_env"]
+        assert len(recorded) == 1
+        assert recorded[0]["credentials"] is env_credentials
+        assert recorded[0]["insecure"] is False
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_prefers_explicit_span_credentials_over_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explizit übergebene credentials gewinnen gegen die Umgebungsauflösung."""
+    explicit_credentials = object()
+    env_credentials = object()
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup([], env_credentials),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPSpanExporter", _recording_exporter(recorded))
+    provider = cast(Callable[..., Any], configure_otel)(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        credentials=explicit_credentials,
+    )
+    try:
+        assert len(recorded) == 1
+        assert recorded[0]["credentials"] is explicit_credentials
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_span_exporter_stays_insecure_without_env_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne OTLP-Auth-Konfiguration bleibt der Span-Exporter ungesichert."""
+    calls: list[str] = []
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup(calls, None),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPSpanExporter", _recording_exporter(recorded))
+    provider = configure_otel("calculator-unit-test", "http://localhost:4317")
+    try:
+        assert calls == ["credentials_from_env"]
+        assert len(recorded) == 1
+        assert "credentials" not in recorded[0]
+        assert recorded[0]["insecure"] is True
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_skips_span_credentials_lookup_without_export_or_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne Exportfreigabe oder Endpunkt wird keine Umgebungsauflösung angestoßen."""
+    calls: list[str] = []
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup(calls, object()),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPSpanExporter", _recording_exporter(recorded))
+    disabled = configure_otel("calculator-unit-test", "http://localhost:4317", enable_export=False)
+    without_endpoint = configure_otel("calculator-unit-test", None)
+    disabled.shutdown()
+    without_endpoint.shutdown()
+    assert calls == []
+    assert recorded == []
+
+
+def test_configure_otel_metrics_resolves_metric_exporter_credentials_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fehlende credentials werden für den Metrik-Exporter aus der Umgebung aufgelöst."""
+    env_credentials = object()
+    calls: list[str] = []
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup(calls, env_credentials),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPMetricExporter", _recording_exporter(recorded))
+    provider = configure_otel_metrics("calculator-unit-test", "http://localhost:4317")
+    try:
+        assert calls == ["credentials_from_env"]
+        assert len(recorded) == 1
+        assert recorded[0]["credentials"] is env_credentials
+        assert recorded[0]["insecure"] is False
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_metrics_prefers_explicit_metric_credentials_over_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explizit übergebene credentials gewinnen gegen die Umgebungsauflösung."""
+    explicit_credentials = object()
+    env_credentials = object()
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup([], env_credentials),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPMetricExporter", _recording_exporter(recorded))
+    provider = cast(Callable[..., Any], configure_otel_metrics)(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        credentials=explicit_credentials,
+    )
+    try:
+        assert len(recorded) == 1
+        assert recorded[0]["credentials"] is explicit_credentials
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_metrics_metric_exporter_stays_insecure_without_env_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne OTLP-Auth-Konfiguration bleibt der Metrik-Exporter ungesichert."""
+    calls: list[str] = []
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup(calls, None),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPMetricExporter", _recording_exporter(recorded))
+    provider = configure_otel_metrics("calculator-unit-test", "http://localhost:4317")
+    try:
+        assert calls == ["credentials_from_env"]
+        assert len(recorded) == 1
+        assert "credentials" not in recorded[0]
+        assert recorded[0]["insecure"] is True
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_metrics_skips_metric_credentials_lookup_without_export_or_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne Exportfreigabe oder Endpunkt wird keine Umgebungsauflösung angestoßen."""
+    calls: list[str] = []
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup(calls, object()),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPMetricExporter", _recording_exporter(recorded))
+    disabled = configure_otel_metrics(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        enable_export=False,
+    )
+    without_endpoint = configure_otel_metrics("calculator-unit-test", None)
+    disabled.shutdown()
+    without_endpoint.shutdown()
+    assert calls == []
+    assert recorded == []
+
+
+def test_configure_otel_logs_resolves_log_exporter_credentials_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fehlende credentials werden für den Log-Exporter aus der Umgebung aufgelöst."""
+    env_credentials = object()
+    calls: list[str] = []
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup(calls, env_credentials),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPLogExporter", _recording_exporter(recorded))
+    provider = configure_otel_logs("calculator-unit-test", "http://localhost:4317")
+    try:
+        assert calls == ["credentials_from_env"]
+        assert len(recorded) == 1
+        assert recorded[0]["credentials"] is env_credentials
+        assert recorded[0]["insecure"] is False
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_logs_prefers_explicit_log_credentials_over_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explizit übergebene credentials gewinnen gegen die Umgebungsauflösung."""
+    explicit_credentials = object()
+    env_credentials = object()
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup([], env_credentials),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPLogExporter", _recording_exporter(recorded))
+    provider = cast(Callable[..., Any], configure_otel_logs)(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        credentials=explicit_credentials,
+    )
+    try:
+        assert len(recorded) == 1
+        assert recorded[0]["credentials"] is explicit_credentials
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_logs_log_exporter_stays_insecure_without_env_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne OTLP-Auth-Konfiguration bleibt der Log-Exporter ungesichert."""
+    calls: list[str] = []
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup(calls, None),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPLogExporter", _recording_exporter(recorded))
+    provider = configure_otel_logs("calculator-unit-test", "http://localhost:4317")
+    try:
+        assert calls == ["credentials_from_env"]
+        assert len(recorded) == 1
+        assert "credentials" not in recorded[0]
+        assert recorded[0]["insecure"] is True
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_logs_skips_log_credentials_lookup_without_export_or_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne Exportfreigabe oder Endpunkt wird keine Umgebungsauflösung angestoßen."""
+    calls: list[str] = []
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "services.shared.otel.credentials_from_env",
+        _credentials_lookup(calls, object()),
+        raising=False,
+    )
+    monkeypatch.setattr("services.shared.otel.OTLPLogExporter", _recording_exporter(recorded))
+    disabled = configure_otel_logs(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        enable_export=False,
+    )
+    without_endpoint = configure_otel_logs("calculator-unit-test", None)
+    disabled.shutdown()
+    without_endpoint.shutdown()
+    assert calls == []
+    assert recorded == []
