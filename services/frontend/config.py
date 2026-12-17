@@ -113,6 +113,9 @@ class FrontendSettings:
     seed_user1_password: str | None = None
     seed_user2_password: str | None = None
 
+    otlp_client_id: str | None = None
+    otlp_client_secret: str | None = None
+
     @classmethod
     def from_env(cls) -> "FrontendSettings":
         """Erzeugt Einstellungen aus den Container-Umgebungsvariablen."""
@@ -160,6 +163,8 @@ class FrontendSettings:
             seed_admin_password=os.environ.get("SEED_ADMIN_PASSWORD") or None,
             seed_user1_password=os.environ.get("SEED_USER1_PASSWORD") or None,
             seed_user2_password=os.environ.get("SEED_USER2_PASSWORD") or None,
+            otlp_client_id=os.environ.get("OTLP_CLIENT_ID") or None,
+            otlp_client_secret=os.environ.get("OTLP_CLIENT_SECRET") or None,
         )
 
     def redis_url(self) -> str:

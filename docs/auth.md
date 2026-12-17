@@ -140,9 +140,9 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
   abgewiesen.
 - **Kein Passthrough:** Ein Token gilt nur für seine eine Audience; ein
   `aud=backend`-Token ist für calcops oder den OTLP-Eingang ungültig. Für
-  den noch offenen Aufruf Backend → calcops ist ein RFC-8693-artiger
-  Token-Exchange vorgesehen (Beschluss aus den Schwesterprojekten), kein
-  Durchreichen des Backend-Tokens.
+  den noch offenen Aufruf Backend → calcops ist ein RFC-8693-Token-Exchange
+  am BFF vorgesehen (`POST /auth/token-exchange`), kein Durchreichen des
+  Backend-Tokens.
 
 ## Architektur
 
@@ -154,7 +154,7 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
 | `frontend` (BFF) | Session-Inhaber und lokaler Token-Aussteller. Prüft Browser-Sessions und CSRF, setzt den Eigentümer aus der Session, stellt JWKS bereit und ruft Backend und OTLP-Eingang mit dienst-internen Tokens auf. |
 | `backend` | Prüft Bearer-Tokens mit `aud=backend` selbst, leitet `owner_sub`/`owner_name` aus dem verifizierten Token ab, validiert Eingaben, persistiert und publiziert. |
 | `calcops` (`calc-add` usw.) | Reine Rechenfunktion ohne Benutzerkontext. Die Bearer-Prüfung mit `aud=calcops` und Scope `invoke` ist geplant; aktuell ist `/compute` im `core_net` noch ohne Token-Prüfung erreichbar. |
-| OTLP-Eingang | Das Frontend proxyt den Browser-OTLP-Pfad nur nach gültiger Session und leitet ihn mit einem `aud=otlp-collector`-Token an den Collector weiter. Eine Collector-seitige Prüfung ist die spätere Ausbaustufe und noch offen. |
+| OTLP-Eingang | Das Frontend proxyt den Browser-OTLP-Pfad nur nach gültiger Session und leitet ihn mit einem `aud=otlp-collector`-Token an den Collector weiter. Die Sender (`frontend`/`backend`/`calcops`) holen sich Workload-Tokens per Client-Credentials vom Frontend. Der Collector prüft die Eingänge (gRPC 4317, HTTP 4318) per OIDC-Authenticator (Issuer Frontend, `aud=otlp-collector`); die Stack-Verifikation läuft noch. `pg_otel` bleibt eine offene Ausnahme (siehe [Restrisiken und offene Punkte](#restrisiken-und-offene-punkte)). |
 | `db` (PostgreSQL) | Speichert `users`, `sessions` und `calculations`; die native DB-Auth mit getrennten DB-Rollen bleibt bestehen. |
 | `mq` (Redis) | Unverändert; kein Benutzerkontext im Stream-Payload außer dem bereits serverseitig gesetzten Eigentümer im Berechnungsdatensatz. |
 
@@ -216,10 +216,13 @@ Namen bleiben unverändert (`ON CONFLICT DO NOTHING`).
 | `frontend` → `backend`, SOAP `POST /ws/calculator` | `Authorization: Bearer <jwt>` mit `aud=backend`, `typ=at+jwt`; Identität (`sub`, `name`) reist im Token, der SOAP-Body erhält kein Client-`owner`-Feld |
 | `backend` → `calcops`, `POST /compute` | *Geplant:* `Authorization: Bearer <jwt>` mit `aud=calcops`, `scope=invoke`, `typ=at+jwt`; der bestehende JSON-Vertrag (`operand_a`, `operand_b`) bleibt unverändert |
 | `frontend` → OTLP-Collector | `Authorization: Bearer <jwt>` mit `aud=otlp-collector`, `typ=at+jwt` |
+| Sender (`frontend`/`backend`/`calcops`) → OTLP-Collector | Kurzlebige Workload-Tokens (`aud=otlp-collector`) per Client-Credentials über `POST /auth/workload-token` am Frontend; Konfiguration über `credentials_from_env` (`OTLP_TOKEN_URL`, `OTLP_CLIENT_ID`, `OTLP_CLIENT_SECRET`), ohne Konfiguration unauthentifiziert (lokale Entwicklung) |
 
 Token-Fluss für eine Berechnung: Browser (Session-Cookie) → Frontend
-(Bearer, `aud=backend`) → Backend (künftig Bearer, `aud=calcops` mit
-`scope=invoke`, per Token-Exchange) → calcops.
+(Bearer, `aud=backend`) → Backend → (RFC-8693-Token-Exchange am BFF,
+`POST /auth/token-exchange`; vorgesehen) → calcops-Token (`aud=calcops`,
+`scope=invoke`) → calcops. Sender → Collector: Workload-Token
+(`aud=otlp-collector`).
 
 ### Datenmodell
 
@@ -304,10 +307,14 @@ Die Tabellen entstehen über die Migrationen in
 
 ### Restrisiken und offene Punkte
 
-- **Direktaufruf im `core_net`:** Solange calcops keine Token-Prüfung hat
-  und der Collector das OTLP-Token nicht selbst prüft, kann ein Akteur mit
-  Netz-Zugang im `core_net` diese Dienste ohne Token erreichen. Die
-  Schutzmaßnahme ist geplant (Umsetzungsstand).
+- **Direktaufruf im `core_net`:** Solange calcops keine Token-Prüfung hat,
+  kann ein Akteur mit Netz-Zugang im `core_net` diesen Dienst ohne Token
+  erreichen. Die Schutzmaßnahme ist geplant (Umsetzungsstand). Der
+  Collector prüft die OTLP-Eingänge per OIDC-Authenticator; die
+  DB-Telemetrie über `pg_otel` (OTLP/HTTP) bleibt eine offene Ausnahme:
+  Belegt ist nur die GUC `otel.otlp_headers` (nur Superuser) für statische
+  Header, ohne Token-Refresh/OIDC-Client-Flow. Die Collector-Prüfung wird
+  dafür nicht global abgeschaltet; die Stack-Verifikation läuft noch.
 - **Kein TLS-Zwang lokal:** Ohne TLS fehlt das `Secure`-Attribut am Cookie;
   ein Netz-Angreifer außerhalb des Stacks könnte Session-Cookies im
   Klartext abfangen. Für gehärteten Betrieb ist eine TLS-Terminierung
@@ -375,13 +382,17 @@ Die Tabellen entstehen über die Migrationen in
 
 - **calcops-Prüfung und Token-Exchange:** `POST /compute` soll
   `aud=calcops` mit `scope=invoke` verlangen (fail closed). Dafür ist ein
-  RFC-8693-artiger Token-Exchange am BFF vorgesehen (Beschluss aus den
-  Schwesterprojekten), kein Passthrough des Backend-Tokens. Aktuell sendet
-  der Backend-Client kein `Authorization`-Header und calcops prüft keines.
-- **Collector-seitige Prüfung:** Dass der Collector das
-  `aud=otlp-collector`-Token selbst verifiziert (und im OIDC-Ausbau gegen
-  den externen Issuer), ist die spätere Stufe; heute prüft nur das
-  Frontend die Session und mintet das Token.
+  RFC-8693-Token-Exchange am BFF vorgesehen (`POST /auth/token-exchange`),
+  kein Passthrough des Backend-Tokens. Aktuell sendet der Backend-Client
+  kein `Authorization`-Header und calcops prüft keines.
+- **Collector-seitige Prüfung:** Der Collector ist mit einem
+  OIDC-Authenticator für die OTLP-Eingänge (gRPC 4317, HTTP 4318)
+  konfiguriert (Issuer Frontend, `aud=otlp-collector`, JWKS über
+  `GET /.well-known/openid-configuration`); die Stack-Verifikation
+  (Auth end-to-end) läuft noch. Die `pg_otel`-DB-Telemetrie bleibt eine
+  offene Ausnahme (nur statische Header per `otel.otlp_headers`, kein
+  Token-Refresh/OIDC-Client-Flow) — Details in
+  [Observability](observability.md).
 - **Integration- und E2E-Tests:** Die Unit-Tests der Auth-Module
   (Passwörter, Sessions, Token, Backend-Prüfung, Historien-Leseregeln,
   OTLP-Pfad) sind vorhanden; die in der Spezifikation (Abschnitt 9)

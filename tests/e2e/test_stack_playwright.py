@@ -5,9 +5,13 @@
 """Playwright-E2E-Test gegen den einzigen exponierten Loopback-Port.
 
 Der Test wird nur mit ``CALC_RUN_E2E=1`` ausgeführt und erwartet einen
-vollständig laufenden Stack unter ``http://localhost:<WEBUI_PORT>``. Chromium
-startet headless mit ``/usr/bin/chromium-browser``; Profil und temporäre
-Artefakte liegen ausschließlich unter ``<main-repo-root>/tmp/ce2e`` bzw.
+vollständig laufenden Stack unter ``http://localhost:<WEBUI_PORT>``. Vor jeder
+Rechen-Interaktion meldet er sich über das SPA-Formular an; der Benutzername
+stammt aus ``CALC_E2E_USERNAME`` (Default ``user1``), das Passwort aus
+``SEED_USER1_PASSWORD`` - derselben Umgebung, aus der der Stack seine
+Startnutzer seeded. Chromium startet headless mit
+``/usr/bin/chromium-browser``; Profil und temporäre Artefakte liegen
+ausschließlich unter ``<main-repo-root>/tmp/ce2e`` bzw.
 ``<main-repo-root>/tmp``.
 """
 
@@ -25,6 +29,7 @@ from urllib.request import urlopen
 
 import pytest
 from playwright.sync_api import Page, Request, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 GIT_ROOT = Path(__file__).resolve().parents[2]
 TRACEPARENT_PATTERN = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-01")
@@ -130,7 +135,7 @@ def _seed_credentials() -> tuple[str, str]:
     username = os.environ.get(SEED_USERNAME_ENV, "user1")
     password = os.environ.get(SEED_PASSWORD_ENV, "")
     if not password:
-        pytest.skip(
+        pytest.fail(
             f"{SEED_PASSWORD_ENV} ist nicht gesetzt; ohne Seed-Passwort kann die "
             "SPA-Anmeldung nicht geprüft werden."
         )
@@ -148,12 +153,26 @@ def _cookie_values(page: Page) -> dict[str, str]:
 
 
 def _login(page: Page, username: str, password: str) -> None:
-    """Meldet sich über das Login-Formular an und wartet auf die App-Ansicht."""
-    page.wait_for_selector("#login-view:not([hidden])", timeout=15_000)
+    """Meldet sich über das SPA-Formular an und wartet auf die Rechenansicht.
+
+    Die Historie wird direkt nach erfolgreichem Login geladen; ihre Antwort
+    macht den Login-Erfolg deterministisch beobachtbar. Die Zugangsdaten
+    werden nie ausgegeben.
+    """
+    page.locator("#login-view").wait_for(state="visible", timeout=15_000)
     page.fill("#login-username", username)
     page.fill("#login-password", password)
-    page.click("#login-submit")
-    page.wait_for_selector("#app-view:not([hidden])", timeout=15_000)
+    try:
+        with page.expect_response(
+            lambda response: response.url.split("?", 1)[0].endswith("/api/history"),
+            timeout=15_000,
+        ):
+            page.click("#login-submit")
+    except PlaywrightTimeoutError:
+        login_error = page.locator("#login-error")
+        message = login_error.inner_text() if login_error.is_visible() else "keine Fehlermeldung"
+        pytest.fail(f"SPA-Login fehlgeschlagen: {message}")
+    page.locator("#app-view").wait_for(state="visible", timeout=15_000)
     page.wait_for_selector("#records-body[aria-busy='false']", timeout=15_000)
 
 
@@ -395,7 +414,9 @@ def test_browser_otlp_spans_are_batched_per_interaction() -> None:
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
             _login(page, username, password)
-            page.wait_for_timeout(500)
+            # Login und initiales Historienladen exportieren eigene Browser-Spans;
+            # erst nach deren Netzwerkruhe zählt der Recorder nur noch die Klick-Interaktion.
+            page.wait_for_load_state("networkidle", timeout=15_000)
 
             exports: list[Request] = []
 

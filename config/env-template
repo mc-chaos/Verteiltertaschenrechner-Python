@@ -19,3 +19,13 @@ OTEL_MONITOR_PASSWORD=<OTEL_MONITOR_PASSWORD>
 
 # Passwort des Redis-Streams-Brokers (mq).
 REDIS_PASSWORD=<REDIS_PASSWORD>
+
+# Workload-Token fuer OTLP-Exporte an den Collector (RS256, aud=otlp-collector).
+# Token-Endpunkt des Frontends; wird im Stack gesetzt, hier nur dokumentiert.
+OTLP_TOKEN_URL=<OTLP_TOKEN_URL>
+# Client-Credentials fuer POST /auth/workload-token. Werte NIE versionieren.
+OTLP_CLIENT_ID=<OTLP_CLIENT_ID>
+OTLP_CLIENT_SECRET=<OTLP_CLIENT_SECRET>
+
+# Issuer-URL des OIDC-Extension im Collector (Discovery via /.well-known/openid-configuration).
+OTEL_OIDC_ISSUER_URL=<OTEL_OIDC_ISSUER_URL>
