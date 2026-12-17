@@ -7,8 +7,11 @@
 import asyncio
 import logging
 import re
+from collections.abc import Callable
 from typing import Any, cast
 
+import grpc
+import pytest
 from opentelemetry import trace
 from opentelemetry.logs import SeverityNumber
 from opentelemetry.sdk.logs import LoggerProvider
@@ -238,3 +241,200 @@ def test_stdlib_logging_handler_emits_trace_correlated_record() -> None:
     assert record.attributes is not None
     assert record.attributes["logger.name"] == "calculator.unit.log-bridge"
     assert cast(int, record.attributes["code.lineno"]) > 0
+
+
+def _recording_exporter(recorded: list[dict[str, Any]]) -> type[Any]:
+    """Erzeugt eine Exporter-Klasse, die ihre Konstruktorargumente protokolliert."""
+
+    class RecordingExporter:
+        """Minimaler Exporter-Ersatz ohne Netzzugriff."""
+
+        def __init__(self, **kwargs: Any) -> None:
+            """Speichert die übergebenen Konstruktorargumente."""
+            recorded.append(kwargs)
+            self._preferred_temporality: dict[type, Any] = {}
+            self._preferred_aggregation: dict[type, Any] = {}
+
+        def export(self, data: Any) -> int:
+            """Meldet Erfolg, ohne Daten zu senden."""
+            return 0
+
+        def force_flush(self, timeout_millis: int = 30000) -> bool:
+            """Meldet, dass nichts zu spülen ist."""
+            return True
+
+        def shutdown(self, timeout: float | None = None) -> None:
+            """Beendet den Exporter ohne Ressourcen."""
+
+    return RecordingExporter
+
+
+def test_configure_otel_without_credentials_omits_span_exporter_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne credentials erhält der Span-Exporter kein credentials-Argument."""
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr("services.shared.otel.OTLPSpanExporter", _recording_exporter(recorded))
+    provider = configure_otel("calculator-unit-test", "http://localhost:4317")
+    try:
+        assert len(recorded) == 1
+        assert recorded[0].get("credentials") is None
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_passes_credentials_to_span_exporter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mit credentials wird genau dieses Objekt an den Span-Exporter übergeben."""
+    credentials = grpc.local_channel_credentials()
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr("services.shared.otel.OTLPSpanExporter", _recording_exporter(recorded))
+    provider = cast(Callable[..., Any], configure_otel)(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        credentials=credentials,
+    )
+    try:
+        assert len(recorded) == 1
+        assert recorded[0]["credentials"] is credentials
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_metrics_without_credentials_omits_metric_exporter_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne credentials erhält der Metrik-Exporter kein credentials-Argument."""
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr("services.shared.otel.OTLPMetricExporter", _recording_exporter(recorded))
+    provider = configure_otel_metrics("calculator-unit-test", "http://localhost:4317")
+    try:
+        assert len(recorded) == 1
+        assert recorded[0].get("credentials") is None
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_metrics_passes_credentials_to_metric_exporter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mit credentials wird genau dieses Objekt an den Metrik-Exporter übergeben."""
+    credentials = grpc.local_channel_credentials()
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr("services.shared.otel.OTLPMetricExporter", _recording_exporter(recorded))
+    provider = cast(Callable[..., Any], configure_otel_metrics)(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        credentials=credentials,
+    )
+    try:
+        assert len(recorded) == 1
+        assert recorded[0]["credentials"] is credentials
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_logs_without_credentials_omits_log_exporter_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne credentials erhält der Log-Exporter kein credentials-Argument."""
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr("services.shared.otel.OTLPLogExporter", _recording_exporter(recorded))
+    provider = configure_otel_logs("calculator-unit-test", "http://localhost:4317")
+    try:
+        assert len(recorded) == 1
+        assert recorded[0].get("credentials") is None
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_logs_passes_credentials_to_log_exporter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mit credentials wird genau dieses Objekt an den Log-Exporter übergeben."""
+    credentials = grpc.local_channel_credentials()
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr("services.shared.otel.OTLPLogExporter", _recording_exporter(recorded))
+    provider = cast(Callable[..., Any], configure_otel_logs)(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        credentials=credentials,
+    )
+    try:
+        assert len(recorded) == 1
+        assert recorded[0]["credentials"] is credentials
+    finally:
+        provider.shutdown()
+
+
+def test_configure_otel_skips_span_exporter_without_export_or_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne Exportfreigabe oder Endpunkt entsteht kein Span-Exporter."""
+    credentials = grpc.local_channel_credentials()
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr("services.shared.otel.OTLPSpanExporter", _recording_exporter(recorded))
+    configure_with_credentials = cast(Callable[..., Any], configure_otel)
+    disabled = configure_with_credentials(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        enable_export=False,
+        credentials=credentials,
+    )
+    without_endpoint = configure_with_credentials(
+        "calculator-unit-test",
+        None,
+        credentials=credentials,
+    )
+    disabled.shutdown()
+    without_endpoint.shutdown()
+    assert recorded == []
+
+
+def test_configure_otel_metrics_skips_metric_exporter_without_export_or_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne Exportfreigabe oder Endpunkt entsteht kein Metrik-Exporter."""
+    credentials = grpc.local_channel_credentials()
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr("services.shared.otel.OTLPMetricExporter", _recording_exporter(recorded))
+    configure_with_credentials = cast(Callable[..., Any], configure_otel_metrics)
+    disabled = configure_with_credentials(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        enable_export=False,
+        credentials=credentials,
+    )
+    without_endpoint = configure_with_credentials(
+        "calculator-unit-test",
+        None,
+        credentials=credentials,
+    )
+    disabled.shutdown()
+    without_endpoint.shutdown()
+    assert recorded == []
+
+
+def test_configure_otel_logs_skips_log_exporter_without_export_or_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne Exportfreigabe oder Endpunkt entsteht kein Log-Exporter."""
+    credentials = grpc.local_channel_credentials()
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr("services.shared.otel.OTLPLogExporter", _recording_exporter(recorded))
+    configure_with_credentials = cast(Callable[..., Any], configure_otel_logs)
+    disabled = configure_with_credentials(
+        "calculator-unit-test",
+        "http://localhost:4317",
+        enable_export=False,
+        credentials=credentials,
+    )
+    without_endpoint = configure_with_credentials(
+        "calculator-unit-test",
+        None,
+        credentials=credentials,
+    )
+    disabled.shutdown()
+    without_endpoint.shutdown()
+    assert recorded == []
