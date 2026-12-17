@@ -34,6 +34,20 @@ class CalculationClientProtocol(Protocol):
         ...
 
 
+class BearerCalculationClientProtocol(CalculationClientProtocol, Protocol):
+    """Erweiterte Schnittstelle, die ein Bearer-Token annehmen kann."""
+
+    async def compute(
+        self,
+        operator: Operator,
+        operand_a: str,
+        operand_b: str,
+        bearer_token: str | None = None,
+    ) -> str:
+        """Leitet den Auftrag mit optionalem Bearer-Token weiter."""
+        ...
+
+
 class _RetryableServerError(Exception):
     """Internes Signal für wiederholbare ``5xx``-Antworten des calcops-Service."""
 
@@ -59,13 +73,21 @@ class HttpCalculationClient:
         self._endpoints = dict(endpoints)
         self._max_attempts = max_attempts
 
-    async def compute(self, operator: Operator, operand_a: str, operand_b: str) -> str:
+    async def compute(
+        self,
+        operator: Operator,
+        operand_a: str,
+        operand_b: str,
+        bearer_token: str | None = None,
+    ) -> str:
         """Leitet einen Auftrag weiter und liefert den Ergebnis-String.
 
         Args:
             operator: Ziel-Operator (``+``, ``-``, ``*`` oder ``/``).
             operand_a: Erster Operand als Festkomma-String.
             operand_b: Zweiter Operand als Festkomma-String.
+            bearer_token: Optionales calcops-Access-Token für den
+                ``Authorization``-Header; ohne Angabe bleibt er weg.
 
         Returns:
             Der vom Service formatierte Ergebnis-String.
@@ -78,7 +100,7 @@ class HttpCalculationClient:
         payload = {"operand_a": operand_a, "operand_b": operand_b}
         for attempt in range(self._max_attempts):
             try:
-                return await self._request_once(url, payload)
+                return await self._request_once(url, payload, bearer_token)
             except (_RetryableServerError, httpx.TransportError, TimeoutError) as exc:
                 if attempt < self._max_attempts - 1:
                     await asyncio.sleep(_BACKOFF_SECONDS[attempt])
@@ -88,12 +110,18 @@ class HttpCalculationClient:
                 ) from exc
         raise CalculationUnavailableError(f"Berechnungs-Service nicht erreichbar: {url}")
 
-    async def _request_once(self, url: str, payload: dict[str, str]) -> str:
+    async def _request_once(
+        self,
+        url: str,
+        payload: dict[str, str],
+        bearer_token: str | None,
+    ) -> str:
         """Führt genau einen HTTP-Versuch mit hartem Zeitlimit aus.
 
         Args:
             url: Ziel-Endpunkt des calcops-Service.
             payload: JSON-Payload mit den beiden Operanden-Feldern.
+            bearer_token: Optionales Access-Token für den Bearer-Header.
 
         Returns:
             Der Ergebnis-String aus einer erfolgreichen ``200``-Antwort.
@@ -102,8 +130,9 @@ class HttpCalculationClient:
             _RetryableServerError: Bei einer ``5xx``-Antwort.
             CalculationUnavailableError: Bei einer ``4xx``-Antwort.
         """
+        headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token is not None else None
         async with asyncio.timeout(_PER_ATTEMPT_TIMEOUT_SECONDS):
-            response = await self._client.post(url, json=payload)
+            response = await self._client.post(url, json=payload, headers=headers)
         if response.status_code >= 500:
             raise _RetryableServerError(f"HTTP {response.status_code}")
         if response.status_code >= 400:

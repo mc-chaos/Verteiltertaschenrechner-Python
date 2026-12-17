@@ -7,16 +7,21 @@
 Die Tests erzeugen die App über ``create_calcops_app`` mit injizierten
 SDK-Providern und prüfen sie über ``httpx``-ASGI-Transport. Es werden weder
 Netzwerk, Datenbank noch Collector benötigt. Alle Fehlertexte werden wörtlich
-gegen die Spezifikation ``2026-12-09-calcops-design.md`` geprüft.
+gegen die Spezifikation ``2026-12-09-calcops-design.md`` geprüft. Die
+Bearer-Prüfung folgt ``2026-12-15-auth-multiuser-design.md`` (Abschnitt 4.3,
+5.2, 5.3, 7): echte Tokens aus :class:`TokenIssuer`, Validatoren mit
+:class:`StaticKeyResolver`.
 """
 
 import dataclasses
 from decimal import Decimal
-from typing import Any
+from functools import cache
+from typing import Any, cast
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from jwt.algorithms import RSAAlgorithm
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
@@ -27,6 +32,9 @@ from opentelemetry.trace import SpanKind
 
 from services.calcops.app import create_calcops_app
 from services.calcops.config import CalcopsSettings
+from services.frontend.auth import tokens as tokens_module
+from services.frontend.auth.tokens import TokenIssuer
+from services.shared.bearer_auth import BearerTokenValidator, StaticKeyResolver
 from services.shared.decimal_math import parse_operand
 
 _INVALID_OPERAND_DETAIL = (
@@ -37,6 +45,11 @@ _FIELDS_DETAIL = "Der Request-Body darf genau operand_a und operand_b enthalten.
 _DIVISION_BY_ZERO_DETAIL = "Division durch Null ist nicht erlaubt."
 _BAD_JSON_DETAIL = "Der Request-Body ist kein gültiges JSON."
 _OPERATOR_ENV_ERROR = "CALC_OPERATOR muss genau einer der Werte +, -, * oder / sein."
+
+_ISSUER = "http://frontend:8000"
+_OTHER_ISSUER = "http://frontend-other:8000"
+_CALCOPS_AUDIENCE = "calcops"
+_BEARER_CHALLENGE = 'Bearer realm="verteilter-taschenrechner", error="invalid_token"'
 
 _SERVICE_NAMES = {"+": "calc-add", "-": "calc-sub", "*": "calc-mul", "/": "calc-div"}
 
@@ -50,25 +63,110 @@ def _settings_from_env(monkeypatch: pytest.MonkeyPatch, operator: str) -> Calcop
     return CalcopsSettings.from_env()
 
 
+@cache
+def _auth() -> tuple[TokenIssuer, BearerTokenValidator]:
+    """Erzeugt einmalig einen Test-Aussteller und den passenden Validator."""
+    issuer = TokenIssuer(issuer=_ISSUER, ttl_seconds=60)
+    return issuer, _validator_for(issuer)
+
+
+def _validator_for(issuer: TokenIssuer, *, expected_issuer: str = _ISSUER) -> BearerTokenValidator:
+    """Baut einen Validator, der nur den Schlüssel dieses Ausstellers kennt."""
+    keys = cast(list[dict[str, Any]], issuer.jwks()["keys"])
+    public_key = RSAAlgorithm.from_jwk(keys[0])
+    resolver = StaticKeyResolver({issuer.kid: public_key})
+    return BearerTokenValidator(resolver, issuer=expected_issuer)
+
+
+def _token(
+    *,
+    issuer: TokenIssuer | None = None,
+    subject: str = "7",
+    name: str = "ada",
+    role: str = "user",
+    audience: str = _CALCOPS_AUDIENCE,
+    scope: str | None = "invoke",
+) -> str:
+    """Stellt ein gültiges calcops-Test-Token mit konfigurierbaren Claims aus."""
+    active_issuer = issuer if issuer is not None else _auth()[0]
+    return active_issuer.issue(
+        subject=subject,
+        name=name,
+        role=role,
+        audience=audience,
+        scope=scope,
+    )
+
+
+def _token_with_type(monkeypatch: pytest.MonkeyPatch, typ: str) -> str:
+    """Stellt über den echten Aussteller ein Token mit abweichendem ``typ`` aus.
+
+    Die Token-Typ-Konstante des Ausstellers wird für die Dauer des Tests
+    ersetzt, damit ein sonst nicht erzeugbarer Negativfall entsteht.
+    """
+    monkeypatch.setattr(tokens_module, "_ACCESS_TOKEN_TYPE", typ)
+    return _token()
+
+
 def _make_app(
     monkeypatch: pytest.MonkeyPatch,
     operator: str,
     *,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
+    token_validator: BearerTokenValidator | None = None,
 ) -> FastAPI:
     """Baut eine calcops-App mit isoliertem TracerProvider für den Operator."""
+    _, validator = _auth()
     return create_calcops_app(
         settings=_settings_from_env(monkeypatch, operator),
+        token_validator=token_validator if token_validator is not None else validator,
         tracer_provider=tracer_provider if tracer_provider is not None else TracerProvider(),
         meter_provider=meter_provider,
     )
 
 
-def _client(app: FastAPI) -> httpx.AsyncClient:
-    """Erzeugt einen ASGI-Client ohne echten Netzwerk-Socket."""
+def _client(
+    app: FastAPI, *, authenticated: bool = True, token: str | None = None
+) -> httpx.AsyncClient:
+    """Erzeugt einen ASGI-Client, der standardmäßig ein gültiges Token sendet."""
+    headers = {"Authorization": f"Bearer {token if token is not None else _token()}"}
+    if not authenticated:
+        headers = {}
     transport = httpx.ASGITransport(app=app)
-    return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+    return httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=headers)
+
+
+def _assert_unauthorized(response: httpx.Response, *, token: str | None = None) -> None:
+    """Prüft 401, Challenge-Header und die einheitliche Hülle ohne interne Details."""
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == _BEARER_CHALLENGE
+    payload = response.json()
+    assert set(payload) == {"error"}
+    error = payload["error"]
+    assert set(error) == {"code", "detail"}
+    assert error["code"] == "UNAUTHORIZED"
+    detail = error["detail"]
+    assert isinstance(detail, str)
+    assert detail.strip()
+    assert "Traceback" not in detail
+    assert "InvalidTokenError" not in detail
+    if token is not None:
+        assert token not in detail
+        assert token not in response.text
+
+
+def _assert_forbidden(response: httpx.Response) -> None:
+    """Prüft 403 und die einheitliche JSON-Fehlerhülle."""
+    assert response.status_code == 403
+    payload = response.json()
+    assert set(payload) == {"error"}
+    error = payload["error"]
+    assert set(error) == {"code", "detail"}
+    assert error["code"] == "FORBIDDEN"
+    detail = error["detail"]
+    assert isinstance(detail, str)
+    assert detail.strip()
 
 
 def _assert_error(response: httpx.Response, status: int, code: str, detail: str) -> None:
@@ -305,9 +403,9 @@ async def test_get_compute_returns_405(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_healthz_returns_ok(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``GET /healthz`` liefert 200 mit exakt ``{"status": "ok"}``."""
+    """``GET /healthz`` liefert ohne Token 200 mit exakt ``{"status": "ok"}``."""
     app = _make_app(monkeypatch, "+")
-    async with _client(app) as client:
+    async with _client(app, authenticated=False) as client:
         response = await client.get("/healthz")
 
     assert response.status_code == 200
@@ -523,6 +621,135 @@ def test_parse_operand_rejects_invalid_values(value: object) -> None:
     """Nicht-Strings, nicht-endliche und zu große oder zu präzise Werte werfen ValueError."""
     with pytest.raises(ValueError):
         parse_operand(value)
+
+
+# ---------------------------------------------------------------------------
+# Bearer-Authentifizierung von POST /compute
+# ---------------------------------------------------------------------------
+
+_COMPUTE_BODY = {"operand_a": "1", "operand_b": "2"}
+
+
+async def test_compute_without_token_returns_401_with_challenge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne Authorization-Header antwortet ``/compute`` mit 401 und Challenge."""
+    app = _make_app(monkeypatch, "+")
+    async with _client(app, authenticated=False) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    _assert_unauthorized(response)
+
+
+async def test_compute_with_malformed_token_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ein nicht als JWT lesbarer Bearer-Wert wird abgewiesen."""
+    app = _make_app(monkeypatch, "+")
+    token = "kein-jwt"
+    async with _client(app, token=token) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    _assert_unauthorized(response, token=token)
+
+
+async def test_compute_with_expired_token_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ein abgelaufenes Token wird abgewiesen."""
+    expired_issuer = TokenIssuer(issuer=_ISSUER, ttl_seconds=-60)
+    app = _make_app(monkeypatch, "+", token_validator=_validator_for(expired_issuer))
+    token = _token(issuer=expired_issuer)
+    async with _client(app, token=token) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    _assert_unauthorized(response, token=token)
+
+
+async def test_compute_with_wrong_audience_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ein Token für einen anderen Empfänger ist für calcops ungültig."""
+    app = _make_app(monkeypatch, "+")
+    token = _token(audience="backend")
+    async with _client(app, token=token) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    _assert_unauthorized(response, token=token)
+
+
+async def test_compute_with_wrong_issuer_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ein korrekt signiertes Token eines fremden Ausstellers wird abgewiesen."""
+    foreign_issuer = TokenIssuer(issuer=_OTHER_ISSUER, ttl_seconds=60)
+    app = _make_app(
+        monkeypatch,
+        "+",
+        token_validator=_validator_for(foreign_issuer, expected_issuer=_ISSUER),
+    )
+    token = _token(issuer=foreign_issuer)
+    async with _client(app, token=token) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    _assert_unauthorized(response, token=token)
+
+
+@pytest.mark.parametrize("typ", ["JWT", "access+jwt"])
+async def test_compute_rejects_token_with_wrong_type(
+    monkeypatch: pytest.MonkeyPatch, typ: str
+) -> None:
+    """Nur ``typ=at+jwt`` wird akzeptiert."""
+    token = _token_with_type(monkeypatch, typ)
+    app = _make_app(monkeypatch, "+")
+    async with _client(app, token=token) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    _assert_unauthorized(response, token=token)
+
+
+@pytest.mark.parametrize("scope", [None, "", "read"])
+async def test_compute_without_invoke_scope_returns_403(
+    monkeypatch: pytest.MonkeyPatch, scope: str | None
+) -> None:
+    """Gültige Identität ohne Scope ``invoke`` erhält 403 statt 401."""
+    app = _make_app(monkeypatch, "+")
+    token = _token(scope=scope)
+    async with _client(app, token=token) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    _assert_forbidden(response)
+
+
+async def test_compute_accepts_invoke_scope_among_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``invoke`` zählt als eigenständiges Wort innerhalb des Scope-Strings."""
+    app = _make_app(monkeypatch, "+")
+    token = _token(scope="read invoke")
+    async with _client(app, token=token) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    assert response.status_code == 200
+    assert response.json() == {"result": "3"}
+
+
+async def test_token_is_checked_before_body_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ohne Token wird 401 geliefert, nicht die 400 des kaputten Bodys."""
+    app = _make_app(monkeypatch, "+")
+    async with _client(app, authenticated=False) as client:
+        response = await client.post(
+            "/compute",
+            content=b"kein json",
+            headers={"content-type": "application/json"},
+        )
+
+    _assert_unauthorized(response)
+
+
+async def test_missing_token_is_rejected_without_injected_validator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne Injektion ist der Default fail-closed und weist einen Request ab."""
+    monkeypatch.setenv("CALC_OPERATOR", "+")
+    app = create_calcops_app(
+        settings=CalcopsSettings.from_env(),
+        tracer_provider=TracerProvider(),
+    )
+    async with _client(app, authenticated=False) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    assert response.status_code == 401
 
 
 if __name__ == "__main__":

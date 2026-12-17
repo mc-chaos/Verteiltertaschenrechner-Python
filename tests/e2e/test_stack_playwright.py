@@ -21,6 +21,8 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 from urllib.request import urlopen
@@ -31,8 +33,6 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 GIT_ROOT = Path(__file__).resolve().parents[2]
 TRACEPARENT_PATTERN = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-01")
-E2E_USERNAME = os.environ.get("CALC_E2E_USERNAME", "user1")
-E2E_PASSWORD_ENV = "SEED_USER1_PASSWORD"
 
 
 def _resolve_main_root() -> Path:
@@ -76,6 +76,11 @@ CALCULATIONS = [
     ("9", "/", "3", "3"),
 ]
 ZERO_DIVISOR_MESSAGE = "Null ist als Divisor nicht erlaubt."
+SEED_USERNAME_ENV = "CALC_E2E_USERNAME"
+SEED_PASSWORD_ENV = "SEED_USER1_PASSWORD"
+LOGIN_FAILED_HINT = "Anmeldung fehlgeschlagen"
+SESSION_COOKIE = "calc_session"
+CSRF_COOKIE = "calc_csrf"
 
 
 def _prepare_temporary_directories() -> None:
@@ -95,6 +100,108 @@ def _prepare_temporary_directories() -> None:
     os.environ["XDG_CONFIG_HOME"] = str(TMP_ROOT / "xdg-config")
     shutil.rmtree(CHROMIUM_PROFILE, ignore_errors=True)
     CHROMIUM_PROFILE.mkdir(parents=True, exist_ok=True)
+
+
+@contextmanager
+def _browser_page() -> Generator[Page, None, None]:
+    """Startet Chromium headless mit projektlokalem Profil und schließt ihn wieder."""
+    _prepare_temporary_directories()
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            user_data_dir=str(CHROMIUM_PROFILE),
+            executable_path="/usr/bin/chromium-browser",
+            headless=True,
+            viewport={"width": 1280, "height": 900},
+            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-crash-reporter"],
+        )
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+            yield page
+        finally:
+            context.close()
+
+
+def _seed_credentials() -> tuple[str, str]:
+    """Liest die Zugangsdaten eines Startnutzers aus der Umgebung.
+
+    ``scripts/run-e2e.sh`` sourced ``config/local-secrets.conf``, in dem die
+    Passwörter der Startnutzer als ``SEED_<NUTZER>_PASSWORD`` stehen. Ist kein
+    Passwort gesetzt, seedet der Stack keinen Nutzer und eine Anmeldung ist
+    nicht möglich.
+
+    Returns:
+        Tupel aus Benutzername (Standard ``user1``) und Passwort.
+    """
+    username = os.environ.get(SEED_USERNAME_ENV, "user1")
+    password = os.environ.get(SEED_PASSWORD_ENV, "")
+    if not password:
+        pytest.fail(
+            f"{SEED_PASSWORD_ENV} ist nicht gesetzt; ohne Seed-Passwort kann die "
+            "SPA-Anmeldung nicht geprüft werden."
+        )
+    return username, password
+
+
+def _cookie_values(page: Page) -> dict[str, str]:
+    """Liefert alle Cookies der aktuellen Browser-Session als Name/Wert-Paare."""
+    values: dict[str, str] = {}
+    for cookie in page.context.cookies():
+        name = cookie.get("name")
+        if name is not None:
+            values[name] = cookie.get("value", "")
+    return values
+
+
+def _login(page: Page, username: str, password: str) -> None:
+    """Meldet sich über das SPA-Formular an und wartet auf die Rechenansicht.
+
+    Die Historie wird direkt nach erfolgreichem Login geladen; ihre Antwort
+    macht den Login-Erfolg deterministisch beobachtbar. Die Zugangsdaten
+    werden nie ausgegeben.
+    """
+    page.locator("#login-view").wait_for(state="visible", timeout=15_000)
+    page.fill("#login-username", username)
+    page.fill("#login-password", password)
+    try:
+        with page.expect_response(
+            lambda response: response.url.split("?", 1)[0].endswith("/api/history"),
+            timeout=15_000,
+        ):
+            page.click("#login-submit")
+    except PlaywrightTimeoutError:
+        login_error = page.locator("#login-error")
+        message = login_error.inner_text() if login_error.is_visible() else "keine Fehlermeldung"
+        pytest.fail(f"SPA-Login fehlgeschlagen: {message}")
+    page.locator("#app-view").wait_for(state="visible", timeout=15_000)
+    page.wait_for_selector("#records-body[aria-busy='false']", timeout=15_000)
+
+
+def _logout(page: Page) -> None:
+    """Klickt „Abmelden“ und wartet auf die Rückkehr zur Anmeldung."""
+    page.click("#logout-btn")
+    page.wait_for_selector("#login-view:not([hidden])", timeout=15_000)
+    page.wait_for_selector("#app-view[hidden]", timeout=15_000)
+
+
+def _browser_api_status(page: Page, method: str, path: str) -> int:
+    """Ruft einen API-Pfad im Browser-Kontext auf und liefert den HTTP-Status."""
+    return cast(
+        int,
+        page.evaluate(
+            """async ([method, path]) => {
+                const options = { method, credentials: 'same-origin' };
+                if (method !== 'GET') {
+                    options.headers = { 'Content-Type': 'application/json' };
+                    options.body = JSON.stringify({
+                        operand_a: '2', operator: '+', operand_b: '3',
+                    });
+                }
+                const response = await fetch(path, options);
+                return response.status;
+            }""",
+            [method, path],
+        ),
+    )
 
 
 def _fetch_health() -> dict[str, Any]:
@@ -117,38 +224,6 @@ def _wait_for_healthy_stack(timeout: float = 30.0) -> dict[str, Any]:
             return last
         time.sleep(0.5)
     return last
-
-
-def _login(page: Page) -> None:
-    """Meldet sich über das SPA-Formular an und wartet auf die Rechenansicht.
-
-    Benutzername und Passwort stammen aus der Umgebung des laufenden Stacks
-    (``CALC_E2E_USERNAME``, Default ``user1``; ``SEED_USER1_PASSWORD``). Die
-    Werte werden nie ausgegeben, auch nicht in Fehlermeldungen.
-    """
-    password = os.environ.get(E2E_PASSWORD_ENV)
-    if not password:
-        pytest.fail(
-            f"{E2E_PASSWORD_ENV} ist nicht gesetzt; ohne Startnutzer-Passwort "
-            "kann sich die E2E-Suite nicht anmelden."
-        )
-
-    page.locator("#login-view").wait_for(state="visible", timeout=15_000)
-    page.fill("#login-username", E2E_USERNAME)
-    page.fill("#login-password", password)
-    try:
-        # Die Historie wird direkt nach erfolgreichem Login geladen; ihre
-        # Antwort macht den Login-Erfolg deterministisch beobachtbar.
-        with page.expect_response(
-            lambda response: response.url.split("?", 1)[0].endswith("/api/history"),
-            timeout=15_000,
-        ):
-            page.click("#login-submit")
-    except PlaywrightTimeoutError:
-        login_error = page.locator("#login-error")
-        message = login_error.inner_text() if login_error.is_visible() else "keine Fehlermeldung"
-        pytest.fail(f"SPA-Login fehlgeschlagen: {message}")
-    page.locator("#app-view").wait_for(state="visible", timeout=15_000)
 
 
 def _submit(page: Page, operand_a: str, operator: str, operand_b: str, result: str) -> None:
@@ -213,6 +288,7 @@ def _install_request_recorder(page: Page) -> list[dict[str, str]]:
 @pytest.mark.e2e
 def test_full_stack_ui_geometry_calculations_and_observability() -> None:
     """Prüft Health, Geometrie, Berechnungen, Nullschutz und Telemetrie im Browser."""
+    username, password = _seed_credentials()
     _prepare_temporary_directories()
 
     health = _wait_for_healthy_stack()
@@ -231,7 +307,7 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
             page = context.pages[0] if context.pages else context.new_page()
             requests = _install_request_recorder(page)
             page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
-            _login(page)
+            _login(page, username, password)
 
             meta_content = page.locator('meta[name="otel-traceparent"]').get_attribute("content")
             assert meta_content is not None
@@ -320,6 +396,7 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
 @pytest.mark.e2e
 def test_browser_otlp_spans_are_batched_per_interaction() -> None:
     """Ein Klick erzeugt genau einen OTLP-POST mit drei Spans derselben Trace-ID."""
+    username, password = _seed_credentials()
     _prepare_temporary_directories()
 
     health = _wait_for_healthy_stack()
@@ -336,7 +413,7 @@ def test_browser_otlp_spans_are_batched_per_interaction() -> None:
         try:
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
-            _login(page)
+            _login(page, username, password)
             # Login und initiales Historienladen exportieren eigene Browser-Spans;
             # erst nach deren Netzwerkruhe zählt der Recorder nur noch die Klick-Interaktion.
             page.wait_for_load_state("networkidle", timeout=15_000)
@@ -349,6 +426,7 @@ def test_browser_otlp_spans_are_batched_per_interaction() -> None:
                     exports.append(request)
 
             page.on("request", record_export)
+            exports.clear()
             page.fill("#operand-a", "2")
             page.select_option("#operator", "+")
             page.fill("#operand-b", "3")
@@ -386,3 +464,158 @@ def test_browser_otlp_spans_are_batched_per_interaction() -> None:
         "ui.calculate",
     ]
     assert len({str(span["traceId"]) for span in spans}) == 1
+
+
+@pytest.mark.e2e
+def test_login_with_seed_user_starts_session() -> None:
+    """Erfolgreiche Anmeldung öffnet die App und setzt Session- sowie CSRF-Cookie."""
+    username, password = _seed_credentials()
+
+    health = _wait_for_healthy_stack()
+    assert health["status"] == "ok"
+
+    with _browser_page() as page:
+        page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+        assert page.is_visible("#login-view")
+
+        _login(page, username, password)
+
+        assert page.is_hidden("#login-view")
+        assert page.is_visible("#app-view")
+        assert page.inner_text("#current-user").startswith(f"{username} · ")
+
+        cookies = {
+            name: cookie
+            for cookie in page.context.cookies()
+            if (name := cookie.get("name")) is not None
+        }
+        assert {SESSION_COOKIE, CSRF_COOKIE} <= set(cookies)
+        assert cookies[SESSION_COOKIE].get("httpOnly") is True
+        assert cookies[CSRF_COOKIE].get("httpOnly") is False
+        assert cookies[CSRF_COOKIE].get("value") != ""
+
+
+@pytest.mark.e2e
+def test_authenticated_calculation_sends_csrf_and_returns_result() -> None:
+    """Eine Berechnung nach Login trägt den CSRF-Header und zeigt das Ergebnis."""
+    username, password = _seed_credentials()
+
+    health = _wait_for_healthy_stack()
+    assert health["status"] == "ok"
+
+    with _browser_page() as page:
+        page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+        _login(page, username, password)
+        csrf_value = _cookie_values(page)[CSRF_COOKIE]
+
+        with page.expect_request(
+            lambda request: (
+                request.method == "POST" and request.url.split("?", 1)[0].endswith("/api/calculate")
+            ),
+            timeout=15_000,
+        ) as request_info:
+            _submit(page, "2", "+", "3", "5")
+
+        assert request_info.value.headers.get("x-csrf-token") == csrf_value
+
+
+@pytest.mark.e2e
+def test_logout_ends_session_and_blocks_protected_calls() -> None:
+    """Nach dem Abmelden sind die Cookies weg und geschützte Aufrufe antworten 401."""
+    username, password = _seed_credentials()
+
+    health = _wait_for_healthy_stack()
+    assert health["status"] == "ok"
+
+    with _browser_page() as page:
+        page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+        _login(page, username, password)
+
+        _logout(page)
+
+        assert page.is_visible("#login-view")
+        assert page.is_hidden("#app-view")
+        remaining = _cookie_values(page)
+        assert SESSION_COOKIE not in remaining
+        assert CSRF_COOKIE not in remaining
+
+        assert _browser_api_status(page, "GET", "/api/history") == 401
+        assert _browser_api_status(page, "POST", "/api/calculate") == 401
+
+
+@pytest.mark.e2e
+def test_login_with_invalid_credentials_shows_uniform_error() -> None:
+    """Falsches Passwort und unbekannter Nutzer zeigen dieselbe Meldung ohne Details."""
+    username, password = _seed_credentials()
+    wrong_password = f"{password}-falsch"
+    unknown_user = f"{username}-unbekannt"
+
+    health = _wait_for_healthy_stack()
+    assert health["status"] == "ok"
+
+    with _browser_page() as page:
+        page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+
+        page.fill("#login-username", username)
+        page.fill("#login-password", wrong_password)
+        page.click("#login-submit")
+        page.wait_for_function(
+            """() => {
+                const error = document.getElementById('login-error');
+                return error !== null && !error.hidden;
+            }""",
+            timeout=15_000,
+        )
+        wrong_password_message = page.inner_text("#login-error")
+
+        page.fill("#login-username", unknown_user)
+        page.fill("#login-password", f"{wrong_password}-2")
+        page.click("#login-submit")
+        page.wait_for_function(
+            "(expected) => document.getElementById('login-error')?.textContent === expected",
+            arg=wrong_password_message,
+            timeout=15_000,
+        )
+
+        assert page.is_visible("#login-view")
+        assert page.is_hidden("#app-view")
+        assert LOGIN_FAILED_HINT in wrong_password_message
+        assert username not in wrong_password_message
+        assert unknown_user not in wrong_password_message
+        assert wrong_password not in wrong_password_message
+
+
+@pytest.mark.e2e
+def test_missing_session_redirects_to_login() -> None:
+    """Ohne Session-Cookie zeigt die SPA die Anmeldung und /api/session antwortet 401."""
+    health = _wait_for_healthy_stack()
+    assert health["status"] == "ok"
+
+    with _browser_page() as page:
+        page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+
+        page.wait_for_selector("#login-view:not([hidden])", timeout=15_000)
+        assert page.is_visible("#login-view")
+        assert page.is_hidden("#app-view")
+        assert _browser_api_status(page, "GET", "/api/session") == 401
+
+
+@pytest.mark.e2e
+def test_invalidated_session_redirects_to_login() -> None:
+    """Ein verworfenes Session-Cookie führt beim Neuladen zurück zur Anmeldung."""
+    username, password = _seed_credentials()
+
+    health = _wait_for_healthy_stack()
+    assert health["status"] == "ok"
+
+    with _browser_page() as page:
+        page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+        _login(page, username, password)
+
+        page.context.clear_cookies()
+        page.reload(wait_until="networkidle", timeout=30_000)
+
+        page.wait_for_selector("#login-view:not([hidden])", timeout=15_000)
+        assert page.is_visible("#login-view")
+        assert page.is_hidden("#app-view")
+        assert _browser_api_status(page, "GET", "/api/history") == 401

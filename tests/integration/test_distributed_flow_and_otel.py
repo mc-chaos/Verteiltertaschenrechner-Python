@@ -40,6 +40,7 @@ from services.backend.app import create_backend_app
 from services.backend.calc_client import HttpCalculationClient
 from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisher
+from services.backend.token_exchange import TokenExchangeClient
 from services.backend.worker import CalculationWorker
 from services.calcops.app import create_calcops_app
 from services.calcops.config import CalcopsSettings
@@ -409,6 +410,7 @@ class Harness:
     backend_app: Any
     _frontend_app: Any
     _soap_http: httpx.AsyncClient
+    _exchange_http: httpx.AsyncClient
 
     async def drain(self) -> None:
         """Wartet alle Hintergrund-Tasks des Backend-Workers ab."""
@@ -420,6 +422,7 @@ class Harness:
         await self.frontend.aclose()
         await self.backend.aclose()
         await self._soap_http.aclose()
+        await self._exchange_http.aclose()
         await self.calc_http.aclose()
         FastAPIInstrumentor.uninstrument_app(self._frontend_app)
         FastAPIInstrumentor.uninstrument_app(self.backend_app)
@@ -493,6 +496,7 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             httpx.URL(endpoints[operator]).host: create_calcops_app(
                 settings=CalcopsSettings(operator=operator, service_name=service_name),
                 tracer_provider=provider,
+                token_validator=token_validator,
             )
             for operator, service_name in _CALC_SERVICE_NAMES.items()
         }
@@ -514,17 +518,6 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             publisher=publisher,
             token_validator=token_validator,
             tracer_provider=provider,
-        )
-        backend_app.state.worker = CalculationWorker(
-            repository,
-            publisher,
-            backend_app.state.tracer,
-            backend_app.state.worker_tasks,
-            max_concurrency=backend_settings.worker_max_concurrency,
-            max_pending=backend_settings.worker_max_pending,
-            meter_provider=backend_app.state.meter_provider,
-            logger=backend_app.state.logger,
-            calc_client=calc_client,
         )
         soap_transport = AsyncOpenTelemetryTransport(
             httpx.ASGITransport(app=backend_app),
@@ -566,6 +559,26 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             exclude_spans=_EXCLUDE_SPANS,
         )
 
+        exchange_http = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=frontend_app),
+            base_url="http://webui",
+        )
+        backend_app.state.worker = CalculationWorker(
+            repository,
+            publisher,
+            backend_app.state.tracer,
+            backend_app.state.worker_tasks,
+            max_concurrency=backend_settings.worker_max_concurrency,
+            max_pending=backend_settings.worker_max_pending,
+            meter_provider=backend_app.state.meter_provider,
+            logger=backend_app.state.logger,
+            calc_client=calc_client,
+            token_exchanger=TokenExchangeClient(
+                "http://webui/auth/token-exchange",
+                client=exchange_http,
+            ),
+        )
+
         frontend = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=frontend_app),
             base_url="http://webui",
@@ -589,6 +602,7 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             backend_app=backend_app,
             _frontend_app=frontend_app,
             _soap_http=soap_http,
+            _exchange_http=exchange_http,
         )
         return self._harness
 
