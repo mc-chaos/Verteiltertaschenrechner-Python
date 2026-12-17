@@ -1,10 +1,10 @@
 ---
 id: TASK-27.8
 title: calcops als Resource Server mit Scope invoke
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 18:09'
-updated_date: '2026-12-15 21:39'
+updated_date: '2026-12-17 17:02'
 labels: []
 dependencies: []
 parent_task_id: TASK-27
