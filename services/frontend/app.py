@@ -44,7 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from services.frontend.auth import passwords as password_tools
 from services.frontend.auth.passwords import verify_password
-from services.frontend.auth.seed import seed_users
+from services.frontend.auth.seed import ensure_schema_and_seed, seed_users
 from services.frontend.auth.sessions import (
     SessionIdentity,
     SessionPolicy,
@@ -87,6 +87,7 @@ from services.frontend.soap_client import (
     SoapTransportError,
 )
 from services.shared.db_pool import reset_stateless_pg_connection
+from services.shared.migrations import MigrationConnection
 from services.shared.models import (
     CalculateApiRequest,
     CalculationRecord,
@@ -446,6 +447,7 @@ class FrontendServices:
     token_issuer: AccessTokenIssuer | None = None
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None
     login_rate_limiter: LoginRateLimiterProtocol | None = None
+    db_pool: asyncpg.Pool | None = None
 
 
 def _require[T](value: T | None, label: str) -> T:
@@ -595,6 +597,7 @@ async def _start_runtime(
             reset=reset_stateless_pg_connection,
         )
         closers.append(db_pool.close)
+        services.db_pool = db_pool
         if services.recent_reader is None:
             services.recent_reader = RecentCalculationsReader(cast(DatabasePool, db_pool))
         if services.user_repository is None:
@@ -747,11 +750,24 @@ def create_frontend_app(
             repository = services.user_repository
             if repository is not None:
                 try:
-                    await seed_users(
-                        cast(UserCreatorProtocol, repository),
-                        effective_settings.seed_accounts(),
-                        logger,
-                    )
+                    pool = services.db_pool
+                    if pool is not None and hasattr(pool, "acquire"):
+                        # Erst migrieren, dann seeden: der Seed braucht die users-Tabelle.
+                        async with pool.acquire() as connection:  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                            await ensure_schema_and_seed(
+                                cast(MigrationConnection, connection),
+                                cast(UserCreatorProtocol, repository),
+                                effective_settings.seed_accounts(),
+                                logger,
+                            )
+                    else:
+                        # Ohne Pool (z. B. injiziertes Repository) bleibt es beim
+                        # bisherigen Seed-Verhalten ohne Migration.
+                        await seed_users(
+                            cast(UserCreatorProtocol, repository),
+                            effective_settings.seed_accounts(),
+                            logger,
+                        )
                 except Exception:
                     # Ein fehlgeschlagener Seed darf den Start nicht verhindern;
                     # Passwörter und Hashes werden nicht geloggt.

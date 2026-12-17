@@ -16,6 +16,7 @@ COPY services/calcops/ ./services/calcops/
 # Alle Versionen sind exakt auf die in uv.lock gepinnten Versionen abgestimmt.
 RUN pip install --no-cache-dir \
     fastapi==0.165.2 \
+    httpx==0.29.0 \
     "uvicorn[standard]==0.55.0" \
     pydantic==2.14.4 \
     "pyjwt[crypto]==2.15.1" \
