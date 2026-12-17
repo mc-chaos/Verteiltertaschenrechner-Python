@@ -16,7 +16,7 @@ import importlib
 import urllib.parse
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from uuid import UUID
 
 import httpx
@@ -145,6 +145,69 @@ async def test_exchange_maps_transport_error_without_leaking_token() -> None:
             await client.exchange(_subject_access)
 
     assert _subject_access not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "issuer",
+    ["http://frontend:8000", "https://auth.example.test"],
+)
+async def test_from_settings_posts_exchange_to_issuer_token_exchange(issuer: str) -> None:
+    """``from_settings`` leitet die Exchange-URL exakt aus ``auth_issuer`` ab."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"access_token": _calcops_access})
+
+    module = _token_exchange_module()
+    settings = BackendSettings(auth_issuer=issuer)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = module.TokenExchangeClient.from_settings(settings, client=http)
+        token = await client.exchange(_subject_access)
+
+    assert token == _calcops_access
+    assert len(requests) == 1
+    assert requests[0].method == "POST"
+    assert str(requests[0].url) == f"{issuer}/auth/token-exchange"
+
+
+class _RecordingAsyncClient:
+    """Ersatz für ``httpx.AsyncClient``, der nur die POST-URLs festhält."""
+
+    posted_urls: ClassVar[list[str]] = []
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        """Ignoriert Argumente; der Ersatz braucht keine Verbindung."""
+        del args, kwargs
+
+    async def __aenter__(self) -> "_RecordingAsyncClient":
+        """Gibt sich selbst als Kontextmanager-Wert zurück."""
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        """Schließt den Ersatz ohne Aktion."""
+        del args
+
+    async def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        """Protokolliert die URL und antwortet mit einem gültigen Access-Token."""
+        del kwargs
+        type(self).posted_urls.append(url)
+        return httpx.Response(200, json={"access_token": _calcops_access})
+
+
+async def test_from_settings_without_client_uses_own_http_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne übergebenen Client sendet ``exchange`` über einen selbst erzeugten HTTP-Client."""
+    _RecordingAsyncClient.posted_urls.clear()
+    monkeypatch.setattr(httpx, "AsyncClient", _RecordingAsyncClient)
+    module = _token_exchange_module()
+
+    client = module.TokenExchangeClient.from_settings(BackendSettings())
+    token = await client.exchange(_subject_access)
+
+    assert token == _calcops_access
+    assert _RecordingAsyncClient.posted_urls == [_TOKEN_URL]
 
 
 # ---------------------------------------------------------------------------
