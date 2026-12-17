@@ -13,16 +13,27 @@ Fetcher und Uhr sind injizierbar, damit Tests ohne Netzwerk auskommen.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
 import grpc
 
+__all__ = [
+    "WorkloadTokenError",
+    "WorkloadTokenMetadataPlugin",
+    "WorkloadTokenProvider",
+    "build_grpc_credentials",
+    "credentials_from_env",
+]
+
 _HTTP_TIMEOUT_SECONDS = 10.0
+# Reihenfolge: Token-Endpunkt, Client-ID, Client-Secret.
+_OTLP_AUTH_ENV_VARS = ("OTLP_TOKEN_URL", "OTLP_CLIENT_ID", "OTLP_CLIENT_SECRET")
 _BEARER_PREFIX = "Bearer "
 _REDACTION = "***"
 
@@ -244,3 +255,43 @@ def build_grpc_credentials(provider: WorkloadTokenProvider) -> grpc.ChannelCrede
     plugin = WorkloadTokenMetadataPlugin(provider)
     call_credentials = grpc.metadata_call_credentials(plugin)
     return grpc.composite_channel_credentials(grpc.local_channel_credentials(), call_credentials)
+
+
+def credentials_from_env(
+    environ: Mapping[str, str] | None = None,
+) -> grpc.ChannelCredentials | None:
+    """Erzeugt OTLP/gRPC-Credentials aus der Umgebungskonfiguration.
+
+    Gelesen werden ``OTLP_TOKEN_URL``, ``OTLP_CLIENT_ID`` und
+    ``OTLP_CLIENT_SECRET``. Leere Strings gelten wie nicht gesetzte Variablen.
+
+    Args:
+        environ: Mapping mit Umgebungsvariablen; ohne Angabe wird
+            ``os.environ`` verwendet.
+
+    Returns:
+        Channel-Credentials mit Workload-Token-Authentifizierung oder ``None``,
+        wenn keine der Variablen gesetzt ist.
+
+    Raises:
+        ValueError: Wenn nur ein Teil der Variablen gesetzt ist; die Meldung
+            nennt ausschließlich die fehlenden Variablennamen, nie Werte.
+    """
+    source = os.environ if environ is None else environ
+    token_url, client_id, client_secret = (source.get(name, "") for name in _OTLP_AUTH_ENV_VARS)
+    if not (token_url or client_id or client_secret):
+        return None
+    missing = [
+        name
+        for name, value in zip(
+            _OTLP_AUTH_ENV_VARS, (token_url, client_id, client_secret), strict=True
+        )
+        if not value
+    ]
+    if missing:
+        raise ValueError(
+            "Unvollständige OTLP-Authentifizierungskonfiguration; fehlende Variablen: "
+            + ", ".join(missing)
+        )
+    provider = WorkloadTokenProvider(token_url, client_id, client_secret)
+    return build_grpc_credentials(provider)
