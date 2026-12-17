@@ -33,6 +33,8 @@ class CalcopsSettings:
     port: int = 8002
     service_name: str = ""
     otlp_grpc_endpoint: str | None = None
+    auth_jwks_url: str = "http://frontend:8000/auth/jwks"
+    auth_issuer: str = "http://frontend:8000"
 
     @classmethod
     def from_env(cls) -> "CalcopsSettings":
@@ -54,4 +56,9 @@ class CalcopsSettings:
             port=int(os.environ.get("CALC_PORT", "8002")),
             service_name=os.environ.get("OTEL_SERVICE_NAME") or _OTEL_SERVICE_NAMES[operator],
             otlp_grpc_endpoint=otlp_endpoint or None,
+            auth_jwks_url=os.environ.get(
+                "AUTH_JWKS_URL",
+                "http://frontend:8000/auth/jwks",
+            ),
+            auth_issuer=os.environ.get("AUTH_ISSUER", "http://frontend:8000"),
         )

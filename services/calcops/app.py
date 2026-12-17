@@ -21,6 +21,12 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import Tracer
 
 from services.calcops.config import CalcopsSettings
+from services.shared.bearer_auth import (
+    BearerTokenValidator,
+    InsufficientScopeError,
+    InvalidTokenError,
+    JwksKeyResolver,
+)
 from services.shared.decimal_math import (
     compute_result,
     format_decimal_fixed,
@@ -38,6 +44,12 @@ _LOGGER_NAME = "calculator.calcops"
 _METER_NAME = "calculator.calcops"
 _CONTAINER_NAMES = {"+": "calc-add", "-": "calc-sub", "*": "calc-mul", "/": "calc-div"}
 _EXPECTED_FIELDS = frozenset({"operand_a", "operand_b"})
+_CALCOPS_AUDIENCE = "calcops"
+_INVOKE_SCOPE = "invoke"
+_BEARER_CHALLENGE = 'Bearer realm="verteilter-taschenrechner", error="invalid_token"'
+_UNAUTHORIZED_STATUS = 401
+_FORBIDDEN_STATUS = 403
+_UNAUTHORIZED_DETAIL = "Das Bearer-Token fehlt oder ist ungültig."
 
 _INVALID_OPERAND_DETAIL = (
     "operand_a und operand_b müssen endliche Dezimalzahlen mit höchstens 10 "
@@ -75,6 +87,7 @@ def create_calcops_app(
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
+    token_validator: BearerTokenValidator | None = None,
 ) -> FastAPI:
     """Erzeugt die konfigurierte calcops-Anwendung.
 
@@ -87,11 +100,21 @@ def create_calcops_app(
         tracer_provider: Optionaler TracerProvider; sonst aus der Umgebung.
         meter_provider: Optionaler MeterProvider; sonst aus der Umgebung.
         logger_provider: Optionaler LoggerProvider; sonst aus der Umgebung.
+        token_validator: Optionaler Bearer-Token-Validator. Ohne Angabe wird
+            ein fail-closed-Validator gegen die konfigurierte JWKS gebaut.
 
     Returns:
         Konfigurierte FastAPI-Anwendung mit Compute- und Health-Endpunkt.
     """
     resolved_settings = settings or CalcopsSettings.from_env()
+    resolved_token_validator = (
+        token_validator
+        if token_validator is not None
+        else BearerTokenValidator(
+            JwksKeyResolver(resolved_settings.auth_jwks_url),
+            issuer=resolved_settings.auth_issuer,
+        )
+    )
     provider = tracer_provider or configure_otel(
         service_name=resolved_settings.service_name,
         otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
@@ -144,11 +167,17 @@ def create_calcops_app(
         exclude_spans=_EXCLUDE_SPANS,
     )
 
-    def _error_response(status_code: int, code: str, detail: str) -> JSONResponse:
+    def _error_response(
+        status_code: int,
+        code: str,
+        detail: str,
+        headers: dict[str, str] | None = None,
+    ) -> JSONResponse:
         """Erzeugt die einheitliche JSON-Fehlerhülle."""
         return JSONResponse(
             status_code=status_code,
             content={"error": {"code": code, "detail": detail}},
+            headers=headers,
         )
 
     @app.get("/healthz")
@@ -158,9 +187,27 @@ def create_calcops_app(
 
     @app.post("/compute")
     async def compute(request: Request) -> JSONResponse:
-        """Validiert die Operanden, berechnet das Ergebnis und liefert es formatiert."""
+        """Prüft Bearer-Token, validiert die Operanden und liefert das Ergebnis."""
         operator = resolved_settings.operator
         service_name = _CONTAINER_NAMES[operator]
+
+        try:
+            resolved_token_validator.validate(
+                request.headers.get("authorization"),
+                audience=_CALCOPS_AUDIENCE,
+                required_scope=_INVOKE_SCOPE,
+            )
+        except InvalidTokenError as exc:
+            logger.warning("Compute-Request ohne gültiges Bearer-Token abgewiesen: %s", exc)
+            return _error_response(
+                _UNAUTHORIZED_STATUS,
+                "UNAUTHORIZED",
+                _UNAUTHORIZED_DETAIL,
+                headers={"WWW-Authenticate": _BEARER_CHALLENGE},
+            )
+        except InsufficientScopeError as exc:
+            logger.warning("Compute-Request mit unzureichendem Scope abgewiesen: %s", exc)
+            return _error_response(_FORBIDDEN_STATUS, "FORBIDDEN", str(exc))
 
         try:
             raw_payload = await request.json()
