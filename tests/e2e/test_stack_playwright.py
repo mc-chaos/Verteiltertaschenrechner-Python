@@ -5,9 +5,13 @@
 """Playwright-E2E-Test gegen den einzigen exponierten Loopback-Port.
 
 Der Test wird nur mit ``CALC_RUN_E2E=1`` ausgeführt und erwartet einen
-vollständig laufenden Stack unter ``http://localhost:<WEBUI_PORT>``. Chromium
-startet headless mit ``/usr/bin/chromium-browser``; Profil und temporäre
-Artefakte liegen ausschließlich unter ``<main-repo-root>/tmp/ce2e`` bzw.
+vollständig laufenden Stack unter ``http://localhost:<WEBUI_PORT>``. Vor jeder
+Rechen-Interaktion meldet er sich über das SPA-Formular an; der Benutzername
+stammt aus ``CALC_E2E_USERNAME`` (Default ``user1``), das Passwort aus
+``SEED_USER1_PASSWORD`` - derselben Umgebung, aus der der Stack seine
+Startnutzer seeded. Chromium startet headless mit
+``/usr/bin/chromium-browser``; Profil und temporäre Artefakte liegen
+ausschließlich unter ``<main-repo-root>/tmp/ce2e`` bzw.
 ``<main-repo-root>/tmp``.
 """
 
@@ -23,9 +27,12 @@ from urllib.request import urlopen
 
 import pytest
 from playwright.sync_api import Page, Request, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 GIT_ROOT = Path(__file__).resolve().parents[2]
 TRACEPARENT_PATTERN = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-01")
+E2E_USERNAME = os.environ.get("CALC_E2E_USERNAME", "user1")
+E2E_PASSWORD_ENV = "SEED_USER1_PASSWORD"
 
 
 def _resolve_main_root() -> Path:
@@ -112,6 +119,38 @@ def _wait_for_healthy_stack(timeout: float = 30.0) -> dict[str, Any]:
     return last
 
 
+def _login(page: Page) -> None:
+    """Meldet sich über das SPA-Formular an und wartet auf die Rechenansicht.
+
+    Benutzername und Passwort stammen aus der Umgebung des laufenden Stacks
+    (``CALC_E2E_USERNAME``, Default ``user1``; ``SEED_USER1_PASSWORD``). Die
+    Werte werden nie ausgegeben, auch nicht in Fehlermeldungen.
+    """
+    password = os.environ.get(E2E_PASSWORD_ENV)
+    if not password:
+        pytest.fail(
+            f"{E2E_PASSWORD_ENV} ist nicht gesetzt; ohne Startnutzer-Passwort "
+            "kann sich die E2E-Suite nicht anmelden."
+        )
+
+    page.locator("#login-view").wait_for(state="visible", timeout=15_000)
+    page.fill("#login-username", E2E_USERNAME)
+    page.fill("#login-password", password)
+    try:
+        # Die Historie wird direkt nach erfolgreichem Login geladen; ihre
+        # Antwort macht den Login-Erfolg deterministisch beobachtbar.
+        with page.expect_response(
+            lambda response: response.url.split("?", 1)[0].endswith("/api/history"),
+            timeout=15_000,
+        ):
+            page.click("#login-submit")
+    except PlaywrightTimeoutError:
+        login_error = page.locator("#login-error")
+        message = login_error.inner_text() if login_error.is_visible() else "keine Fehlermeldung"
+        pytest.fail(f"SPA-Login fehlgeschlagen: {message}")
+    page.locator("#app-view").wait_for(state="visible", timeout=15_000)
+
+
 def _submit(page: Page, operand_a: str, operator: str, operand_b: str, result: str) -> None:
     """Füllt das Formular aus, sendet es und wartet auf das Ergebnis."""
     page.fill("#operand-a", operand_a)
@@ -192,6 +231,7 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
             page = context.pages[0] if context.pages else context.new_page()
             requests = _install_request_recorder(page)
             page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+            _login(page)
 
             meta_content = page.locator('meta[name="otel-traceparent"]').get_attribute("content")
             assert meta_content is not None
@@ -296,7 +336,10 @@ def test_browser_otlp_spans_are_batched_per_interaction() -> None:
         try:
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
-            page.wait_for_timeout(500)
+            _login(page)
+            # Login und initiales Historienladen exportieren eigene Browser-Spans;
+            # erst nach deren Netzwerkruhe zählt der Recorder nur noch die Klick-Interaktion.
+            page.wait_for_load_state("networkidle", timeout=15_000)
 
             exports: list[Request] = []
 
