@@ -1,7 +1,7 @@
 ---
 id: TASK-27
 title: '[Milestone] Authentifizierung'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 18:09'
 updated_date: '2026-12-15 18:09'
@@ -18,8 +18,14 @@ Multi-User-Authentifizierung fuer den verteilten Taschenrechner nach dem Vorbild
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Die Auth-Spezifikation ist dokumentiert und mit Rust und Java abgeglichen.
-- [ ] #2 Alle Unter-Tasks sind Done.
-- [ ] #3 Unit-, Integrations- und E2E-Tests sind gruen.
-- [ ] #4 Dokumentation inklusive ADR, PDR und Nachweisen ist vollstaendig.
+- [x] #1 Die Auth-Spezifikation ist dokumentiert und mit Rust und Java abgeglichen.
+- [x] #2 Alle Unter-Tasks sind Done.
+- [x] #3 Unit-, Integrations- und E2E-Tests sind gruen.
+- [x] #4 Dokumentation inklusive ADR, PDR und Nachweisen ist vollstaendig.
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+- Menschliche Abnahme: Sascha, 2026-12-18: Auth-Meilenstein abgenommen ohne Einschränkungen (siehe TASK-27.12).
+<!-- COMMENTS:END -->
