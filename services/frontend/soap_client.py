@@ -21,6 +21,17 @@ class SoapTransportError(RuntimeError):
     """Der HTTP-Transport zum SOAP-Backend ist fehlgeschlagen."""
 
 
+def _retry_after_seconds(value: str | None) -> int | None:
+    """Liest einen positiven ``Retry-After``-Sekundenwert, sonst ``None``."""
+    if value is None:
+        return None
+    try:
+        seconds = int(value.strip())
+    except ValueError:
+        return None
+    return seconds if seconds >= 1 else None
+
+
 @runtime_checkable
 class BackendSoapClientProtocol(Protocol):
     """Schnittstelle für den synchronen ``SubmitCalculation``-SOAP-Aufruf."""
@@ -86,7 +97,11 @@ class BackendSoapClient:
                 f"SOAP-Aufruf an {self._endpoint_url} ist fehlgeschlagen."
             ) from exc
 
-        accepted_id = parse_submit_response_or_fault(response.status_code, response.content)
+        accepted_id = parse_submit_response_or_fault(
+            response.status_code,
+            response.content,
+            retry_after=_retry_after_seconds(response.headers.get("retry-after")),
+        )
         if accepted_id != cmd.calculation_id:
             raise SoapEnvelopeError(
                 "Die SOAP-Antwort bestätigt eine andere calculation_id als gesendet."

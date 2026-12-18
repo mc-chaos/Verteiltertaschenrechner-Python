@@ -42,6 +42,19 @@ class SoapClientFaultError(ValueError):
     """Die SOAP-Anfrage enthält fachlich ungültige Client-Daten."""
 
 
+class SoapServerFaultError(SoapEnvelopeError):
+    """Das SOAP-Backend meldet einen Server-Fehler (5xx).
+
+    Attributes:
+        retry_after: Vom Backend signalisierte Wartezeit in Sekunden, falls
+            bekannt.
+    """
+
+    def __init__(self, message: str, retry_after: int | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 def _qualified(namespace: str, local_name: str) -> str:
     """Erzeugt einen Clark-Notation-Namen für ``ElementTree``."""
     return f"{{{namespace}}}{local_name}"
@@ -291,12 +304,18 @@ def _fault_child_text(fault: ElementTree.Element, local_name: str) -> str | None
     return text
 
 
-def parse_submit_response_or_fault(status_code: int, xml_bytes: bytes) -> UUID:
+def parse_submit_response_or_fault(
+    status_code: int,
+    xml_bytes: bytes,
+    *,
+    retry_after: int | None = None,
+) -> UUID:
     """Parst eine SOAP-Antwort und liefert die ``calculation_id``.
 
     Args:
         status_code: HTTP-Statuscode der SOAP-Antwort.
         xml_bytes: XML-Bytes der Antwort.
+        retry_after: Vom Backend signalisierte Wartezeit in Sekunden.
 
     Returns:
         UUID des angenommenen Auftrags.
@@ -304,6 +323,8 @@ def parse_submit_response_or_fault(status_code: int, xml_bytes: bytes) -> UUID:
     Raises:
         SoapEnvelopeError: Bei nicht wohlgeformter oder strukturell
             unvollständiger Antwort.
+        SoapServerFaultError: Wenn die Antwort einen Server-Fault oder einen
+            HTTP-Status ab 500 signalisiert.
         SoapClientFaultError: Wenn die Antwort einen SOAP-Fault oder einen
             HTTP-Fehlerstatus signalisiert.
     """
@@ -315,12 +336,14 @@ def parse_submit_response_or_fault(status_code: int, xml_bytes: bytes) -> UUID:
         fault_string = _fault_child_text(fault, "faultstring") or "Unbekannter SOAP-Fault."
         fault_kind = fault_code.rsplit(":", 1)[-1].strip().lower()
         if fault_kind == "server" or status_code >= 500:
-            raise SoapEnvelopeError(f"SOAP Server-Fehler ({fault_code}): {fault_string}")
+            raise SoapServerFaultError(
+                f"SOAP Server-Fehler ({fault_code}): {fault_string}", retry_after
+            )
         if fault_kind == "client":
             raise SoapClientFaultError(fault_string)
         raise SoapClientFaultError(f"{fault_code}: {fault_string}")
     if status_code >= 500:
-        raise SoapEnvelopeError(f"SOAP-Aufruf fehlgeschlagen (HTTP {status_code}).")
+        raise SoapServerFaultError(f"SOAP-Aufruf fehlgeschlagen (HTTP {status_code}).", retry_after)
     if status_code >= 400:
         raise SoapClientFaultError(f"SOAP-Aufruf fehlgeschlagen (HTTP {status_code}).")
 

@@ -101,7 +101,11 @@ from services.shared.otel import (
     configure_otel_logs,
     configure_otel_metrics,
 )
-from services.shared.soap_protocol import SoapClientFaultError, SoapEnvelopeError
+from services.shared.soap_protocol import (
+    SoapClientFaultError,
+    SoapEnvelopeError,
+    SoapServerFaultError,
+)
 
 _ALLOWED_OTLP_CONTENT_TYPES = {"application/json", "application/x-protobuf"}
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
@@ -1106,6 +1110,18 @@ def create_frontend_app(
                 raise HTTPException(
                     status_code=422,
                     detail=f"Das Backend hat die Berechnung abgelehnt: {exc}",
+                ) from exc
+            except SoapServerFaultError as exc:
+                retry_after = exc.retry_after if exc.retry_after is not None else 5
+                logger.error(
+                    "SOAP-Backend überlastet: calculation_id=%s detail=%s",
+                    calculation_id,
+                    exc,
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Das SOAP-Backend ist überlastet: {exc}",
+                    headers={"Retry-After": str(retry_after)},
                 ) from exc
             except (SoapTransportError, SoapEnvelopeError) as exc:
                 logger.error(
