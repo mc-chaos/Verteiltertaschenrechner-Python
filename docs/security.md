@@ -7,9 +7,11 @@
    `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und
    `oteltui` sind nur intern erreichbar. Die vier calcops-Dienste erhalten
    keinen Host-Port.
-2. **Netzsegmentierung:** `edge_net` enthält ausschließlich `webui` und
-   `frontend`. `core_net` enthält `frontend`, `backend`, `calc-add`, `calc-sub`,
-   `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und `oteltui`.
+2. **Netzsegmentierung:** `edge_net` enthält `webui`, `frontend` und den
+   `otel-collector`; dessen Mitgliedschaft dient ausschließlich dem Scraping des
+   internen Nginx-`stub_status`. `core_net` enthält `frontend`, `backend`,
+   `calc-add`, `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector`
+   und `oteltui`.
 3. **Secrets:** Keine Secrets und keine rohen IP-Adressen im Repository.
    Versioniert wird nur `config/env-template` mit Platzhaltern. Lokale Werte
    stehen in der git-ignorierten Datei `config/local-secrets.conf`.
@@ -19,6 +21,14 @@
    Entity-Expansion).
 5. **Keine lokalen LLM-Ordner im Git:** `.claude/`, `.opencode/` und `.cursor/`
    sind von Beginn an ignoriert.
+
+Der `stub_status` ist ausschließlich im internen Netz erreichbar: `webui`
+liefert ihn auf dem zweiten Listener `8081` unter `location = /stub_status`;
+alle anderen Pfade auf diesem Port antworten mit `404`, und Port `8081` wird
+nicht am Host veröffentlicht. Die Mitgliedschaft des `otel-collector` im
+`edge_net` ist rein für dieses Scraping nötig (`nginx`-Receiver,
+`webui:8081/stub_status`, 30 s). Daraus entsteht keine neue Host-Angriffsfläche;
+der Collector veröffentlicht weiterhin keinen Port.
 
 ## Container-Härtung
 

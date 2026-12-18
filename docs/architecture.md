@@ -4,7 +4,7 @@
 
 | Dienst | Rolle | Interner Port | Netz |
 |---|---|---|---|
-| `webui` | Nginx mit statischen Assets, einziger Host-Port | `8080` | `edge_net` |
+| `webui` | Nginx mit statischen Assets, einziger Host-Port | `8080`, `8081` (intern) | `edge_net` |
 | `frontend` | FastAPI REST-API, SOAP-Client, OTel-Gateway | `8000`, `4317` | `edge_net`, `core_net` |
 | `backend` | FastAPI SOAP-1.1-Server und Async-Worker | `8001` | `core_net` |
 | `calc-add` | Addition per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
@@ -13,8 +13,13 @@
 | `calc-div` | Division per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
 | `db` | PostgreSQL 16.6 mit `pg_otel` und `calculations`-Tabelle | `5432` | `core_net` |
 | `mq` | Redis 7 mit Streams | `6379` | `core_net` |
-| `otel-collector` | OTLP-Receiver, Prozessoren, Exporter | `4317`, `4318`, `13133`, `8888` | `core_net` |
+| `otel-collector` | OTLP-Receiver, Prozessoren, Exporter | `4317`, `4318`, `13133`, `8888` | `core_net`, `edge_net` |
 | `oteltui` | Terminal-UI für Traces, Metriken und Logs | `4317` | `core_net` |
+
+Der `otel-collector` ist zusätzlich zum `core_net` Mitglied im `edge_net`, um
+den nur intern erreichbaren Nginx-`stub_status` unter
+`webui:8081/stub_status` alle 30 s zu scrapen. Nginx bietet diesen Endpunkt auf
+einem zweiten Listener an; der Port `8081` wird nicht am Host veröffentlicht.
 
 ## Datenfluss
 
