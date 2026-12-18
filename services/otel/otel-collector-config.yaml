@@ -33,6 +33,9 @@ receivers:
     endpoint: mq:6379
     password: ${env:REDIS_PASSWORD}
     collection_interval: 30s
+  nginx:
+    endpoint: http://webui:8081/stub_status
+    collection_interval: 30s
 processors:
   memory_limiter:
     check_interval: 1s
@@ -106,6 +109,7 @@ service:
         - otlp/pg
         - postgresql
         - redis
+        - nginx
       processors:
         - memory_limiter
         - batch
