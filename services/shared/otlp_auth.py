@@ -19,6 +19,7 @@ import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import cast
 
 import grpc
@@ -32,8 +33,9 @@ __all__ = [
 ]
 
 _HTTP_TIMEOUT_SECONDS = 10.0
-# Reihenfolge: Token-Endpunkt, Client-ID, Client-Secret.
+# Reihenfolge: Token-Endpunkt, Client-ID, Client-Secret, CA-Cert-Datei.
 _OTLP_AUTH_ENV_VARS = ("OTLP_TOKEN_URL", "OTLP_CLIENT_ID", "OTLP_CLIENT_SECRET")
+_OTLP_CA_CERT_FILE_VAR = "OTLP_CA_CERT_FILE"
 _BEARER_PREFIX = "Bearer "
 _REDACTION = "***"
 
@@ -240,21 +242,32 @@ class WorkloadTokenMetadataPlugin(grpc.AuthMetadataPlugin):
             callback(metadata, None)
 
 
-def build_grpc_credentials(provider: WorkloadTokenProvider) -> grpc.ChannelCredentials:
+def build_grpc_credentials(
+    provider: WorkloadTokenProvider, root_certificates: bytes | None = None
+) -> grpc.ChannelCredentials:
     """Erzeugt gRPC-Channel-Credentials mit Workload-Token-Authentifizierung.
 
-    Kombiniert lokale Channel-Credentials mit den Metadaten-Credentials des
-    Token-Plugins.
+    Kombiniert TLS-Channel-Credentials (lokal oder mit CA-Zertifikat) mit den
+    Metadaten-Credentials des Token-Plugins.
 
     Args:
         provider: Quelle für gültige Workload-Tokens.
+        root_certificates: Optionale PEM-codierte CA-Zertifikate als Bytes.
+            Wenn ``None``, werden lokale Channel-Credentials verwendet
+            (für lokale Collector ohne TLS). Wenn gesetzt, werden
+            ``ssl_channel_credentials`` mit den übergebenen Zertifikaten
+            verwendet (für Remote-Collector mit TLS).
 
     Returns:
         Zusammengesetzte Channel-Credentials für den OTLP/gRPC-Export.
     """
     plugin = WorkloadTokenMetadataPlugin(provider)
     call_credentials = grpc.metadata_call_credentials(plugin)
-    return grpc.composite_channel_credentials(grpc.local_channel_credentials(), call_credentials)
+    if root_certificates is None:
+        channel_credentials = grpc.local_channel_credentials()
+    else:
+        channel_credentials = grpc.ssl_channel_credentials(root_certificates=root_certificates)
+    return grpc.composite_channel_credentials(channel_credentials, call_credentials)
 
 
 def credentials_from_env(
@@ -262,8 +275,9 @@ def credentials_from_env(
 ) -> grpc.ChannelCredentials | None:
     """Erzeugt OTLP/gRPC-Credentials aus der Umgebungskonfiguration.
 
-    Gelesen werden ``OTLP_TOKEN_URL``, ``OTLP_CLIENT_ID`` und
-    ``OTLP_CLIENT_SECRET``. Leere Strings gelten wie nicht gesetzte Variablen.
+    Gelesen werden ``OTLP_TOKEN_URL``, ``OTLP_CLIENT_ID``,
+    ``OTLP_CLIENT_SECRET`` und optional ``OTLP_CA_CERT_FILE``. Leere Strings
+    gelten wie nicht gesetzte Variablen.
 
     Args:
         environ: Mapping mit Umgebungsvariablen; ohne Angabe wird
@@ -271,11 +285,13 @@ def credentials_from_env(
 
     Returns:
         Channel-Credentials mit Workload-Token-Authentifizierung oder ``None``,
-        wenn keine der Variablen gesetzt ist.
+        wenn keine der Auth-Variablen gesetzt ist.
 
     Raises:
-        ValueError: Wenn nur ein Teil der Variablen gesetzt ist; die Meldung
-            nennt ausschließlich die fehlenden Variablennamen, nie Werte.
+        ValueError: Wenn nur ein Teil der Auth-Variablen gesetzt ist oder die
+            CA-Cert-Datei nicht existiert; die Meldung nennt ausschließlich die
+            fehlenden Variablennamen bzw. den Dateipfad, nie Werte.
+        OSError: Wenn die CA-Cert-Datei nicht gelesen werden kann.
     """
     source = os.environ if environ is None else environ
     token_url, client_id, client_secret = (source.get(name, "") for name in _OTLP_AUTH_ENV_VARS)
@@ -293,5 +309,17 @@ def credentials_from_env(
             "Unvollständige OTLP-Authentifizierungskonfiguration; fehlende Variablen: "
             + ", ".join(missing)
         )
+
+    # CA-Cert-Datei verarbeiten (optional)
+    root_certificates: bytes | None = None
+    ca_cert_file = source.get(_OTLP_CA_CERT_FILE_VAR, "")
+    if ca_cert_file:
+        try:
+            root_certificates = Path(ca_cert_file).read_bytes()
+        except OSError as error:
+            raise ValueError(
+                f"CA-Cert-Datei konnte nicht gelesen werden: {ca_cert_file}"
+            ) from error
+
     provider = WorkloadTokenProvider(token_url, client_id, client_secret)
-    return build_grpc_credentials(provider)
+    return build_grpc_credentials(provider, root_certificates=root_certificates)

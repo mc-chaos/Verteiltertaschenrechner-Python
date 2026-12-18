@@ -16,10 +16,14 @@ Servermetriken werden ebenfalls erfasst.
 - OTLP/gRPC: `otel-collector:4317`
 - OTLP/HTTP: `otel-collector:4318`
 - Collector-Healthcheck: `otel-collector:13133`
-- interne Prometheus-Metriken: `otel-collector:8888/metrics`
+- interne Prometheus-Metriken: `otel-collector:8888/metrics` (nur
+  Collector-Selbstmetriken; Anwendungs- und Infrastrukturmetriken exportiert der
+  Collector nach `oteltui`)
 - Export-Ziel für Traces, Metriken und Logs: `oteltui:4317`
 
-Der Collector ist ausschließlich im `core_net` erreichbar. Über die WebUI
+Der Collector hängt im `core_net` und zusätzlich im `edge_net`, damit er den nur
+intern erreichbaren Nginx-`stub_status` unter `webui:8081/stub_status` scrapen
+kann; ein Collector-Port wird nicht am Host veröffentlicht. Über die WebUI
 werden die gehärteten Pfade `POST /otel/v1/traces`, `POST /otel/v1/metrics` und
 `POST /otel/v1/logs` angeboten. Für diese Ingest-Pfade sind Nginx-Tracing und
 Trace-Kontext-Verarbeitung abgeschaltet. Andere Pfade unter `/otel/` liefern
@@ -34,7 +38,7 @@ Telemetrie somit keine zusätzlichen Ingest- oder Weiterleitungs-Spans.
 
 ## Pipeline
 
-- **Receiver:** OTLP (gRPC und HTTP), PostgreSQL, Redis.
+- **Receiver:** OTLP (gRPC und HTTP), PostgreSQL, Redis, Nginx.
 - **Prozessoren:** `memory_limiter`, `filter/drop_healthz`, `batch`.
 - **Standard-Exporter:** OTLP nach `oteltui` für Traces, Metriken und Logs.
 - **Optionaler Debug-Exporter:** `otlphttp/otel_mcp` für Traces; standardmäßig
@@ -92,7 +96,10 @@ Collector-Konfigurationsfile hinterlegt.
   `calculator.calcops.computations` und
   `calculator.calcops.compute.duration`. Der Browser exportiert
   `webui.interaction.duration_ms`. PostgreSQL und Redis liefern zusätzlich
-  Infrastrukturmetriken.
+  Infrastrukturmetriken. Nginx-Performance-Metriken (`nginx_*`) erfasst der
+  Collector über den `nginx`-Receiver vom internen `stub_status`-Endpunkt
+  `webui:8081/stub_status` (Intervall 30 s); Port `8081` ist nicht am Host
+  veröffentlicht.
 - **Logs:** Python-Logs aus `frontend` und `backend` werden bei aktivem
   Trace-Kontext mit Trace- und Span-ID als OTLP-Logs ausgegeben. Browser-Logs
   enthalten bei übergebenem Trace-Kontext die IDs der zugehörigen Interaktion;
@@ -199,7 +206,8 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 - `calculator-mul` (mit `calculator.compute`)
 - `calculator-div` (mit `calculator.compute`)
 - `calculator-postgresql` (SQL-Spans und Logs über `pg_otel`)
-- PostgreSQL- und Redis-Metriken sowie korrelierte Anwendungs- und Browser-Logs
+- PostgreSQL-, Redis- und Nginx-Metriken sowie korrelierte Anwendungs- und
+  Browser-Logs
 
 ## Verifikation
 
