@@ -469,3 +469,37 @@ def test_mint_rate_limiter_isolates_keys() -> None:
 
     assert limiter.allow("7") is not None
     assert limiter.allow("8") is None
+
+
+_TRACKED_KEY_CAP = 4096
+
+
+def test_mint_rate_limiter_prunes_expired_keys_at_capacity() -> None:
+    """Bei voller Schlüsseltabelle räumt der Limiter abgelaufene Fenster ab."""
+    clock = FakeClock()
+    limiter = _mint_rate_limiter(clock=clock)
+    for index in range(_TRACKED_KEY_CAP):
+        limiter.allow(f"user-{index}")
+    assert len(limiter._windows) == _TRACKED_KEY_CAP
+
+    clock.advance(61.0)
+    limiter.allow("late")
+
+    assert len(limiter._windows) <= 2
+
+
+def test_mint_rate_limiter_keeps_live_keys_when_pruning() -> None:
+    """Die Bereinigung entfernt nur abgelaufene, nicht noch gültige Fenster."""
+    clock = FakeClock()
+    limiter = _mint_rate_limiter(clock=clock)
+    for index in range(_TRACKED_KEY_CAP - 1):
+        limiter.allow(f"user-{index}")
+    clock.advance(30.0)
+    limiter.allow("fresh")
+    assert len(limiter._windows) == _TRACKED_KEY_CAP
+
+    clock.advance(40.0)
+    limiter.allow("late")
+
+    assert "fresh" in limiter._windows
+    assert len(limiter._windows) <= 2

@@ -690,6 +690,40 @@ def test_login_rate_limiter_isolates_keys() -> None:
     assert limiter.allow("client-a|bob") is None
 
 
+_TRACKED_KEY_CAP = 4096
+
+
+def test_login_rate_limiter_prunes_expired_keys_at_capacity() -> None:
+    """Bei voller Schlüsseltabelle räumt der Limiter abgelaufene Fenster ab."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(clock=clock)
+    for index in range(_TRACKED_KEY_CAP):
+        limiter.allow(f"client-a|user-{index}")
+    assert len(limiter._windows) == _TRACKED_KEY_CAP
+
+    clock.advance(61.0)
+    limiter.allow("client-a|late")
+
+    assert len(limiter._windows) <= 2
+
+
+def test_login_rate_limiter_keeps_live_keys_when_pruning() -> None:
+    """Die Bereinigung entfernt nur abgelaufene, nicht noch gültige Fenster."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(clock=clock)
+    for index in range(_TRACKED_KEY_CAP - 1):
+        limiter.allow(f"client-a|user-{index}")
+    clock.advance(30.0)
+    limiter.allow("client-a|fresh")
+    assert len(limiter._windows) == _TRACKED_KEY_CAP
+
+    clock.advance(40.0)
+    limiter.allow("client-a|late")
+
+    assert "client-a|fresh" in limiter._windows
+    assert len(limiter._windows) <= 2
+
+
 # ---------------------------------------------------------------------------
 # GET /api/session
 # ---------------------------------------------------------------------------
