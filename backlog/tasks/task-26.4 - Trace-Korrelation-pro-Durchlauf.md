@@ -1,7 +1,7 @@
 ---
 id: TASK-26.4
 title: Trace-Korrelation pro Durchlauf
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:07'
 labels: []
@@ -18,6 +18,6 @@ Genau einen korrelierten Trace pro vollstaendigem Durchlauf nachweisen.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Genau ein Trace pro Durchlauf; eine neue Berechnung tauscht die TraceID global aus.
-- [ ] #2 Die Kette Playwright -> WebUI (Nginx) -> Browser-JS -> Frontend -> Backend (SOAP) -> calcops -> DB -> MQ -> Frontend -> WebUI ist im Trace abgedeckt.
+- [x] #1 Genau ein Trace pro Durchlauf; eine neue Berechnung tauscht die TraceID global aus.
+- [x] #2 Die Kette Playwright -> WebUI (Nginx) -> Browser-JS -> Frontend -> Backend (SOAP) -> calcops -> DB -> MQ -> Frontend -> WebUI ist im Trace abgedeckt.
 <!-- AC:END -->

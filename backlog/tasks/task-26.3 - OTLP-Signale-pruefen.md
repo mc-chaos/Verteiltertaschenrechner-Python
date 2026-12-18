@@ -1,7 +1,7 @@
 ---
 id: TASK-26.3
 title: OTLP-Signale pruefen
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:07'
 labels: []
@@ -18,6 +18,6 @@ Traces, Metriken und Logs per OTLP nachweisen.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Fachdaten-Metriken (Nutzung je Rechenart, Durchlaufzeiten inkl. Perzentile) sind vorhanden.
-- [ ] #2 Health-Metriken von DB und MQ, Performance-Metriken von Nginx und PostgreSQL-Spans ueber pg_otel sind sichtbar.
+- [x] #1 Fachdaten-Metriken (Nutzung je Rechenart, Durchlaufzeiten inkl. Perzentile) sind vorhanden.
+- [x] #2 Health-Metriken von DB und MQ, Performance-Metriken von Nginx und PostgreSQL-Spans ueber pg_otel sind sichtbar.
 <!-- AC:END -->

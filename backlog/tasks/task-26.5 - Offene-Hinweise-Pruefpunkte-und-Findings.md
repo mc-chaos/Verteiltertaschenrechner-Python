@@ -1,7 +1,7 @@
 ---
 id: TASK-26.5
 title: 'Offene Hinweise, Pruefpunkte und Findings'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:07'
 labels: []
@@ -18,5 +18,5 @@ Offene Punkte vor der Abnahme abarbeiten oder bewusst als Auflage benennen.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Es gibt keine blockierenden offenen Hinweise, Pruefpunkte oder Findings.
+- [x] #1 Es gibt keine blockierenden offenen Hinweise, Pruefpunkte oder Findings.
 <!-- AC:END -->
