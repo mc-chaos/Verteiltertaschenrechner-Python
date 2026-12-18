@@ -108,6 +108,7 @@ from services.shared.soap_protocol import (
 )
 
 _ALLOWED_OTLP_CONTENT_TYPES = {"application/json", "application/x-protobuf"}
+_MAX_TRACKED_KEYS = 4096
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _FRONTEND_LOGGER_NAME = "calculator.frontend"
 _METER_NAME = "calculator.frontend"
@@ -294,6 +295,23 @@ async def _forward_otlp(
     return Response(status_code=upstream_status)
 
 
+def _prune_expired(
+    windows: dict[str, tuple[float, int]],
+    now: float,
+    window_seconds: float,
+) -> None:
+    """Entfernt abgelaufene Fenster aus der Schlüsseltabelle.
+
+    Args:
+        windows: Schlüssel auf ``(Fensterstart, Zähler)`` abgebildet.
+        now: Aktuelle Zeit der Limiter-Uhr.
+        window_seconds: Länge des festen Fensters in Sekunden.
+    """
+    expired = [key for key, (start, _) in windows.items() if now - start >= window_seconds]
+    for key in expired:
+        del windows[key]
+
+
 class OtlpRateLimiterProtocol(Protocol):
     """Minimaler Vertrag des Limiters für OTLP-Token-Minting."""
 
@@ -334,6 +352,8 @@ class MintRateLimiter:
             Sekunden bis zum Fensterende (mindestens eins).
         """
         now = self._clock()
+        if len(self._windows) >= _MAX_TRACKED_KEYS:
+            _prune_expired(self._windows, now, self._window_seconds)
         window_start, count = self._windows.get(key, (now, 0))
         if now - window_start >= self._window_seconds:
             window_start, count = now, 0
@@ -388,6 +408,8 @@ class LoginRateLimiter:
             verbleibenden Sekunden bis zum Fensterende (mindestens eins).
         """
         now = self._clock()
+        if len(self._windows) >= _MAX_TRACKED_KEYS:
+            _prune_expired(self._windows, now, self._window_seconds)
         window_start, count = self._windows.get(key, (now, 0))
         if now - window_start >= self._window_seconds:
             window_start, count = now, 0
