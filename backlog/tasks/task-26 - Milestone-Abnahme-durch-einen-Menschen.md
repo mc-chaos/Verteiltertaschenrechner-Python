@@ -26,3 +26,10 @@ Abnahme des Projekts durch einen Menschen durchfuehren. Der Task sammelt die Abn
 - [ ] #7 Testlauf durch einen Menschen inkl. Pruefung der TraceID-Vorgabe in oteltui.
 - [ ] #8 Die Checkliste fuer den Menschen unter docs/abnahme.md ist abgearbeitet, die Entscheidungstabelle ausgefuellt und das Ergebnis (Name, Datum) als Kommentar im Task vermerkt.
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+- 2026-12-18, documenter (unabhaengig): Dokumentationsbewertung Runde 4: FREIGABE. Fruehere Findings behoben; nicht blockierende Praezisierungen (Bats-Testnummer, ADR-003-Relay-Ziel, offene Nachweis-Punkte) nachgezogen bzw. als Auflagen dokumentiert.
+- 2026-12-18, chronicler (unabhaengig): Dokumentationspruefung Runde 4: FREIGABE. Validierung reproduziert (588 Unit-, 11 Integrationstests, ruff/pyright/shellcheck/taplo/yamllint sauber, Bats 11/11 neu); nur nicht blockierende Kleinigkeiten.
+<!-- COMMENTS:END -->
