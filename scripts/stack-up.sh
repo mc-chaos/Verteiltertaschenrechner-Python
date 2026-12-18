@@ -139,10 +139,16 @@ complete_local_secrets() {
 # Erzeugt fehlende lokale TLS-Dateien fuer den OTLP-Endpunkt. Vorhandene
 # Zertifikate/Schluessel werden nur behalten, wenn sie noch ausreichend gueltig
 # sind (mindestens 48 h Restlaufzeit); sonst werden sie neu erzeugt. Neue
-# Zertifikate gelten 30 Tage.
+# Zertifikate gelten 30 Tage. Der CA-Schluessel bleibt host-only unter
+# tmp/otlp-tls-private; gemountet werden nur ca.crt (Sender) bzw. das
+# Server-Zertifikat samt Schluessel (Collector) aus tmp/otlp-tls/ca und
+# tmp/otlp-tls/server.
 ensure_otlp_tls() {
   local tls_dir="${TMPDIR}/otlp-tls"
-  local ca_key="${tls_dir}/ca.key"
+  local ca_dir="${tls_dir}/ca"
+  local server_dir="${tls_dir}/server"
+  local private_dir="${TMPDIR}/otlp-tls-private"
+  local ca_key="${private_dir}/ca.key"
   local ca_crt="${tls_dir}/ca.crt"
   local server_key="${tls_dir}/server.key"
   local server_crt="${tls_dir}/server.crt"
@@ -158,7 +164,13 @@ ensure_otlp_tls() {
       "${tls_dir}" >&2
     return 0
   fi
-  mkdir -p "${tls_dir}"
+  mkdir -p "${tls_dir}" "${ca_dir}" "${server_dir}" "${private_dir}"
+  chmod 700 "${private_dir}"
+
+  # Migration: der CA-Schluessel lag frueher direkt im Mount-Verzeichnis.
+  if [[ ! -f "${ca_key}" && -f "${tls_dir}/ca.key" ]]; then
+    mv "${tls_dir}/ca.key" "${ca_key}"
+  fi
 
   # CA nur behalten, solange sie noch ausreichend gueltig ist.
   if [[ -f "${ca_crt}" ]] && ! openssl x509 -in "${ca_crt}" -noout \
@@ -206,31 +218,39 @@ EOF
 
   chmod 600 "${ca_key}" "${server_key}"
   chmod 644 "${ca_crt}" "${server_crt}"
+
+  # Nur diese Kopien werden gemountet: Sender sehen ausschliesslich ca.crt,
+  # der Collector nur Server-Zertifikat und -Schluessel.
+  install -m 644 "${ca_crt}" "${ca_dir}/"
+  install -m 644 "${server_crt}" "${server_dir}/"
+  install -m 600 "${server_key}" "${server_dir}/"
 }
 
 # Best-effort: Besitz fuer den Collector-User und SELinux-Label setzen.
 # Fehler werden nur gewarnt, damit der lokale Start nicht daran scheitert.
 grant_otlp_tls_access() {
   local tls_dir="$1"
+  local ca_dir="${tls_dir}/ca"
+  local server_dir="${tls_dir}/server"
 
   if command -v podman >/dev/null 2>&1; then
-    if ! podman unshare chown 10001:10001 "${tls_dir}"/*; then
+    if ! podman unshare chown 10001:10001 "${server_dir}"/*; then
       printf 'WARNUNG: podman unshare chown fuer %s fehlgeschlagen; der Collector kann die TLS-Dateien evtl. nicht lesen.\n' \
-        "${tls_dir}" >&2
+        "${server_dir}" >&2
     fi
   else
     printf 'WARNUNG: podman fehlt; Besitzer der TLS-Dateien unter %s nicht gesetzt.\n' \
-      "${tls_dir}" >&2
+      "${server_dir}" >&2
   fi
 
   if command -v chcon >/dev/null 2>&1; then
-    if ! chcon -t container_file_t "${tls_dir}"/*; then
-      printf 'WARNUNG: SELinux-Label container_file_t fuer %s konnte nicht gesetzt werden.\n' \
-        "${tls_dir}" >&2
+    if ! chcon -t container_file_t "${ca_dir}"/* "${server_dir}"/*; then
+      printf 'WARNUNG: SELinux-Label container_file_t fuer %s oder %s konnte nicht gesetzt werden.\n' \
+        "${ca_dir}" "${server_dir}" >&2
     fi
   else
-    printf 'WARNUNG: chcon fehlt; SELinux-Label fuer %s nicht gesetzt.\n' \
-      "${tls_dir}" >&2
+    printf 'WARNUNG: chcon fehlt; SELinux-Label fuer %s und %s nicht gesetzt.\n' \
+      "${ca_dir}" "${server_dir}" >&2
   fi
 }
 

@@ -69,7 +69,7 @@ services:
         condition: service_started
     restart: unless-stopped
     volumes:
-      - ./tmp/otlp-tls:/certs:ro
+      - ./tmp/otlp-tls/ca:/certs:ro
   backend:
     build:
       context: .
@@ -118,7 +118,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     volumes:
-      - ./tmp/otlp-tls:/certs:ro
+      - ./tmp/otlp-tls/ca:/certs:ro
   calc-add:
     build:
       context: .
@@ -156,7 +156,7 @@ services:
         condition: service_started
     restart: unless-stopped
     volumes:
-      - ./tmp/otlp-tls:/certs:ro
+      - ./tmp/otlp-tls/ca:/certs:ro
   calc-sub:
     build:
       context: .
@@ -194,7 +194,7 @@ services:
         condition: service_started
     restart: unless-stopped
     volumes:
-      - ./tmp/otlp-tls:/certs:ro
+      - ./tmp/otlp-tls/ca:/certs:ro
   calc-mul:
     build:
       context: .
@@ -232,7 +232,7 @@ services:
         condition: service_started
     restart: unless-stopped
     volumes:
-      - ./tmp/otlp-tls:/certs:ro
+      - ./tmp/otlp-tls/ca:/certs:ro
   calc-div:
     build:
       context: .
@@ -270,7 +270,7 @@ services:
         condition: service_started
     restart: unless-stopped
     volumes:
-      - ./tmp/otlp-tls:/certs:ro
+      - ./tmp/otlp-tls/ca:/certs:ro
   db:
     build:
       context: ./services/db
@@ -344,7 +344,7 @@ services:
       OTEL_OIDC_ISSUER_URL: http://frontend:8000
     volumes:
       - ./services/otel:/etc/otelcol-contrib:ro,Z
-      - ./tmp/otlp-tls:/certs:ro
+      - ./tmp/otlp-tls/server:/certs:ro
     networks:
       - core_net
       - edge_net
