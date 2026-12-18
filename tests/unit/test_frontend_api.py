@@ -435,6 +435,30 @@ class _LifespanPool:
         self.closed = True
 
 
+class _RecordingRelay(AsyncTcpRelay):
+    """Ersatz für ``AsyncTcpRelay``, der Listen- und Zielparameter aufzeichnet."""
+
+    def __init__(self) -> None:
+        """Initialisiert den Ersatz ohne aufgezeichnete Startparameter."""
+        super().__init__()
+        self.start_args: tuple[str, int, str, int] | None = None
+        self.stopped = False
+
+    async def start(
+        self,
+        listen_host: str,
+        listen_port: int,
+        target_host: str,
+        target_port: int,
+    ) -> None:
+        """Zeichnet die Parameter auf, ohne einen Socket zu binden."""
+        self.start_args = (listen_host, listen_port, target_host, target_port)
+
+    async def stop(self) -> None:
+        """Markiert den Ersatz als gestoppt."""
+        self.stopped = True
+
+
 class _RecordingRedisPoolFactory:
     """Zeichnet die Argumente von ``ConnectionPool.from_url`` auf."""
 
@@ -518,6 +542,67 @@ async def test_start_runtime_starts_relay_and_configures_clients(
     assert relay is not None
     assert relay.bound_port == 0
     assert pool.closed is True
+
+
+def test_collector_grpc_port_defaults_to_nginx_otlp_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Der Relay zielt standardmäßig auf 4320; der Listen-Port bleibt 4317."""
+    monkeypatch.delenv("OTEL_COLLECTOR_GRPC_PORT", raising=False)
+
+    settings = FrontendSettings()
+    from_env = FrontendSettings.from_env()
+
+    assert settings.relay_listen_port == 4317
+    assert settings.collector_grpc_host == "otel-collector"
+    assert settings.collector_grpc_port == 4320
+    assert from_env.collector_grpc_port == 4320
+
+
+async def test_start_runtime_relays_to_nginx_otlp_port_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne Override startet der Relay mit Ziel-Port 4320."""
+    settings = FrontendSettings(
+        enable_grpc_relay=True,
+        relay_listen_host="localhost",
+        relay_listen_port=0,
+        collector_grpc_host="localhost",
+        enable_trace_export=False,
+        enable_instrumentation=False,
+    )
+    relay = _RecordingRelay()
+    monkeypatch.setattr("services.frontend.app.AsyncTcpRelay", lambda: relay)
+    pool = _LifespanPool()
+
+    async def fake_create_pool(**_kwargs: object) -> _LifespanPool:
+        return pool
+
+    monkeypatch.setattr(asyncpg, "create_pool", fake_create_pool)
+    monkeypatch.setattr(
+        redis_asyncio.ConnectionPool,
+        "from_url",
+        _RecordingRedisPoolFactory(),
+    )
+
+    services = FrontendServices()
+    closers: list[Callable[[], Awaitable[None]]] = []
+    provider = TracerProvider()
+    try:
+        started = await _start_runtime(services, settings, provider, closers)
+        assert started is relay
+        assert relay.start_args is not None
+        _, _, target_host, target_port = relay.start_args
+        assert target_host == "localhost"
+        assert target_port == 4320
+    finally:
+        await relay.stop()
+        for closer in reversed(closers):
+            await closer()
+        provider.shutdown()
+
+    assert pool.closed is True
+    assert relay.stopped is True
 
 
 # ---------------------------------------------------------------------------

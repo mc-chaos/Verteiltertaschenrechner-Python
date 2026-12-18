@@ -74,6 +74,71 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
+@test "otel-collector Config definiert unauthentifizierten otlp/nginx-Receiver auf 4320" {
+  config="$(pwd)/services/otel/otel-collector-config.yaml"
+
+  run awk '
+    /^  otlp\/nginx:$/ { in_receiver = 1; next }
+    in_receiver && /^  [^ ]/ { in_receiver = 0 }
+    in_receiver && /^      grpc:$/ { in_grpc = 1; next }
+    in_grpc && /^      [^ ]/ { in_grpc = 0 }
+    in_grpc && /^        endpoint: 0\.0\.0\.0:4320$/ { found = 1 }
+    END { exit(found ? 0 : 1) }
+  ' "${config}"
+  [ "$status" -eq 0 ]
+
+  # Der Ausnahme-Eingang bleibt ohne auth/tls; Kommentarzeilen zaehlen nicht.
+  run awk '
+    /^  otlp\/nginx:$/ { in_receiver = 1; next }
+    in_receiver && /^  [^ ]/ { in_receiver = 0 }
+    in_receiver && !/^[[:space:]]*#/ && /(auth:|tls:|cert_file:|key_file:)/ { found = 1 }
+    END { exit(found ? 1 : 0) }
+  ' "${config}"
+  [ "$status" -eq 0 ]
+}
+
+@test "otel-collector traces-Pipeline bindet otlp/nginx ein" {
+  config="$(pwd)/services/otel/otel-collector-config.yaml"
+
+  run awk '
+    /^    traces:$/ { in_traces = 1; next }
+    in_traces && /^    [^ ]/ { in_traces = 0 }
+    in_traces && /^      receivers:$/ { in_recv = 1; next }
+    in_recv && /^      [a-zA-Z_]/ { in_recv = 0 }
+    in_recv && /^        - otlp\/nginx$/ { found = 1 }
+    END { exit(found ? 0 : 1) }
+  ' "${config}"
+  [ "$status" -eq 0 ]
+
+  # Nur Traces: genau ein Pipeline-Eintrag.
+  run grep -Ec '^        - otlp/nginx$' "${config}"
+  [ "$status" -eq 0 ]
+  [ "$output" -eq 1 ]
+}
+
+@test "otel-collector Haupt- und pg-Eingang bleiben unveraendert" {
+  config="$(pwd)/services/otel/otel-collector-config.yaml"
+
+  run awk '
+    /^  otlp:$/ { in_main = 1; next }
+    in_main && /^  [^ ]/ { in_main = 0 }
+    in_main && /^        endpoint: 0\.0\.0\.0:4317$/ { grpc = 1 }
+    in_main && /^        endpoint: 0\.0\.0\.0:4318$/ { http = 1 }
+    in_main && /authenticator: oidc/ { auth++ }
+    in_main && /cert_file: \/certs\/server\.crt/ { cert++ }
+    END { exit(grpc && http && auth == 2 && cert == 2 ? 0 : 1) }
+  ' "${config}"
+  [ "$status" -eq 0 ]
+
+  run awk '
+    /^  otlp\/pg:$/ { in_pg = 1; next }
+    in_pg && /^  [^ ]/ { in_pg = 0 }
+    in_pg && /^        endpoint: 0\.0\.0\.0:4319$/ { found = 1 }
+    END { exit(found ? 0 : 1) }
+  ' "${config}"
+  [ "$status" -eq 0 ]
+}
+
 @test "reload-otel-collector.sh --help zeigt Verwendung" {
   [ -x scripts/reload-otel-collector.sh ]
   run scripts/reload-otel-collector.sh --help
