@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib
 import threading
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 import grpc
@@ -310,10 +311,12 @@ def test_concurrent_get_token_fetches_at_most_once() -> None:
 def test_credentials_from_env_builds_credentials_for_complete_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Alle drei Variablen gesetzt: Provider erhält exakt die Werte, Credentials werden gebaut."""
+    """Alle drei Variablen gesetzt: Provider erhält exakt die Werte, Credentials werden gebaut.
+    Ohne OTLP_CA_CERT_FILE wird build_grpc_credentials mit root_certificates=None aufgerufen.
+    """
     module = _auth_module()
     provider_calls: list[tuple[str, str, str]] = []
-    build_calls: list[Any] = []
+    build_calls: list[tuple[Any, bytes | None]] = []
     sentinel_provider = object()
     expected_credentials = grpc.local_channel_credentials()
 
@@ -321,8 +324,10 @@ def test_credentials_from_env_builds_credentials_for_complete_config(
         provider_calls.append((token_url, client_id, client_secret))
         return sentinel_provider
 
-    def fake_build(provider: Any) -> grpc.ChannelCredentials:
-        build_calls.append(provider)
+    def fake_build(
+        provider: Any, root_certificates: bytes | None = None
+    ) -> grpc.ChannelCredentials:
+        build_calls.append((provider, root_certificates))
         return expected_credentials
 
     monkeypatch.setattr(module, "WorkloadTokenProvider", fake_provider)
@@ -338,7 +343,7 @@ def test_credentials_from_env_builds_credentials_for_complete_config(
 
     assert isinstance(credentials, grpc.ChannelCredentials)
     assert provider_calls == [(_TOKEN_URL, _CLIENT_ID, _CLIENT_CREDENTIAL)]
-    assert build_calls == [sentinel_provider]
+    assert build_calls == [(sentinel_provider, None)]
 
 
 def test_credentials_from_env_returns_none_without_config() -> None:
@@ -399,3 +404,197 @@ def test_credentials_from_env_uses_passed_environ_instead_of_os_environ(
     monkeypatch.setenv("OTLP_CLIENT_SECRET", _CLIENT_CREDENTIAL)
 
     assert module.credentials_from_env({}) is None
+
+
+# ---------------------------------------------------------------------------
+# TLS/CA-Zertifikate für Remote-Collector
+# ---------------------------------------------------------------------------
+
+
+def test_build_grpc_credentials_without_ca_uses_local_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne CA-PEM wird local_channel_credentials verwendet; ssl_channel_credentials nicht aufgerufen."""
+    module = _auth_module()
+    provider = _provider(clock=FakeClock(), fetch=FakeFetcher([(_TOKEN_ONE, 60.0)]))
+
+    local_called: list[bool] = []
+    ssl_called: list[bytes] = []
+    composite_called: list[tuple[grpc.ChannelCredentials, ...]] = []
+
+    # Capture original functions BEFORE monkeypatching
+    orig_local = module.grpc.local_channel_credentials
+    orig_ssl = module.grpc.ssl_channel_credentials
+    orig_composite = module.grpc.composite_channel_credentials
+
+    real_local_creds = orig_local()
+
+    def fake_local() -> grpc.ChannelCredentials:
+        local_called.append(True)
+        return real_local_creds
+
+    def fake_ssl(root_certificates: bytes) -> grpc.ChannelCredentials:
+        ssl_called.append(root_certificates)
+        return orig_ssl(root_certificates=root_certificates)
+
+    def fake_composite(*args: grpc.ChannelCredentials) -> grpc.ChannelCredentials:
+        composite_called.append(args)
+        return orig_composite(*args)
+
+    monkeypatch.setattr(module.grpc, "local_channel_credentials", fake_local)
+    monkeypatch.setattr(module.grpc, "ssl_channel_credentials", fake_ssl)
+    monkeypatch.setattr(module.grpc, "composite_channel_credentials", fake_composite)
+
+    credentials = module.build_grpc_credentials(provider)
+
+    assert isinstance(credentials, grpc.ChannelCredentials)
+    assert local_called == [True]
+    assert ssl_called == []
+    assert len(composite_called) == 1
+    assert len(composite_called[0]) == 2
+
+
+def test_build_grpc_credentials_with_ca_uses_ssl_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mit CA-PEM-Bytes wird ssl_channel_credentials exakt mit diesen Bytes aufgerufen;
+    local_channel_credentials wird nicht genutzt; Ergebnis über composite_channel_credentials kombiniert.
+    """
+    module = _auth_module()
+    provider = _provider(clock=FakeClock(), fetch=FakeFetcher([(_TOKEN_ONE, 60.0)]))
+    ca_pem = b"-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----"
+
+    local_called: list[bool] = []
+    ssl_called: list[bytes] = []
+    composite_called: list[tuple[grpc.ChannelCredentials, ...]] = []
+
+    # Capture original functions BEFORE monkeypatching
+    orig_local = module.grpc.local_channel_credentials
+    orig_ssl = module.grpc.ssl_channel_credentials
+    orig_composite = module.grpc.composite_channel_credentials
+
+    real_ssl_creds = orig_ssl(root_certificates=ca_pem)
+
+    def fake_local() -> grpc.ChannelCredentials:
+        local_called.append(True)
+        return orig_local()
+
+    def fake_ssl(root_certificates: bytes) -> grpc.ChannelCredentials:
+        ssl_called.append(root_certificates)
+        return real_ssl_creds
+
+    def fake_composite(*args: grpc.ChannelCredentials) -> grpc.ChannelCredentials:
+        composite_called.append(args)
+        return orig_composite(*args)
+
+    monkeypatch.setattr(module.grpc, "local_channel_credentials", fake_local)
+    monkeypatch.setattr(module.grpc, "ssl_channel_credentials", fake_ssl)
+    monkeypatch.setattr(module.grpc, "composite_channel_credentials", fake_composite)
+
+    credentials = module.build_grpc_credentials(provider, root_certificates=ca_pem)
+
+    assert isinstance(credentials, grpc.ChannelCredentials)
+    assert local_called == []
+    assert ssl_called == [ca_pem]
+    assert len(composite_called) == 1
+    assert len(composite_called[0]) == 2
+
+
+def test_credentials_from_env_with_ca_cert_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OTLP_CA_CERT_FILE gesetzt: liest PEM-Datei und reicht Bytes an build_grpc_credentials weiter."""
+    module = _auth_module()
+    ca_file = tmp_path / "ca.pem"
+    ca_pem: bytes = b"-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----"
+    ca_file.write_bytes(ca_pem)
+
+    provider_calls: list[tuple[str, str, str]] = []
+    build_calls: list[tuple[Any, bytes | None]] = []
+    sentinel_provider = object()
+    expected_credentials = grpc.local_channel_credentials()
+
+    def fake_provider(token_url: str, client_id: str, client_secret: str, **_: Any) -> Any:
+        provider_calls.append((token_url, client_id, client_secret))
+        return sentinel_provider
+
+    def fake_build(
+        provider: Any, root_certificates: bytes | None = None
+    ) -> grpc.ChannelCredentials:
+        build_calls.append((provider, root_certificates))
+        return expected_credentials
+
+    monkeypatch.setattr(module, "WorkloadTokenProvider", fake_provider)
+    monkeypatch.setattr(module, "build_grpc_credentials", fake_build)
+
+    environ = {
+        "OTLP_TOKEN_URL": _TOKEN_URL,
+        "OTLP_CLIENT_ID": _CLIENT_ID,
+        "OTLP_CLIENT_SECRET": _CLIENT_CREDENTIAL,
+        "OTLP_CA_CERT_FILE": str(ca_file),
+    }
+
+    credentials = module.credentials_from_env(environ)
+
+    assert isinstance(credentials, grpc.ChannelCredentials)
+    assert provider_calls == [(_TOKEN_URL, _CLIENT_ID, _CLIENT_CREDENTIAL)]
+    assert build_calls == [(sentinel_provider, ca_pem)]
+
+
+def test_credentials_from_env_without_ca_cert_file_passes_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OTLP_CA_CERT_FILE nicht gesetzt: build_grpc_credentials erhält root_certificates=None."""
+    module = _auth_module()
+
+    provider_calls: list[tuple[str, str, str]] = []
+    build_calls: list[tuple[Any, bytes | None]] = []
+    sentinel_provider = object()
+    expected_credentials = grpc.local_channel_credentials()
+
+    def fake_provider(token_url: str, client_id: str, client_secret: str, **_: Any) -> Any:
+        provider_calls.append((token_url, client_id, client_secret))
+        return sentinel_provider
+
+    def fake_build(
+        provider: Any, root_certificates: bytes | None = None
+    ) -> grpc.ChannelCredentials:
+        build_calls.append((provider, root_certificates))
+        return expected_credentials
+
+    monkeypatch.setattr(module, "WorkloadTokenProvider", fake_provider)
+    monkeypatch.setattr(module, "build_grpc_credentials", fake_build)
+
+    environ = {
+        "OTLP_TOKEN_URL": _TOKEN_URL,
+        "OTLP_CLIENT_ID": _CLIENT_ID,
+        "OTLP_CLIENT_SECRET": _CLIENT_CREDENTIAL,
+    }
+
+    credentials = module.credentials_from_env(environ)
+
+    assert isinstance(credentials, grpc.ChannelCredentials)
+    assert provider_calls == [(_TOKEN_URL, _CLIENT_ID, _CLIENT_CREDENTIAL)]
+    assert build_calls == [(sentinel_provider, None)]
+
+
+def test_credentials_from_env_with_missing_ca_cert_file_raises(
+    tmp_path: Path,
+) -> None:
+    """OTLP_CA_CERT_FILE gesetzt, Datei existiert nicht: klarer Fehler (OSError/ValueError)."""
+    module = _auth_module()
+    missing_file = tmp_path / "does_not_exist.pem"
+
+    environ = {
+        "OTLP_TOKEN_URL": _TOKEN_URL,
+        "OTLP_CLIENT_ID": _CLIENT_ID,
+        "OTLP_CLIENT_SECRET": _CLIENT_CREDENTIAL,
+        "OTLP_CA_CERT_FILE": str(missing_file),
+    }
+
+    with pytest.raises((OSError, ValueError)) as error_info:
+        module.credentials_from_env(environ)
+
+    message = str(error_info.value)
+    assert "does_not_exist" in message or "CA-Cert" in message or "Zertifikat" in message
