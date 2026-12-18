@@ -29,10 +29,14 @@ Servermetriken werden ebenfalls erfasst.
 - Export-Ziel für Traces, Metriken und Logs: `oteltui:4317`
 
 Die Eingänge `4317` und `4318` terminieren TLS mit `server.crt`/`server.key`
-unter `/certs`. Compose bindet dafür `./tmp/otlp-tls` schreibgeschützt als
-`/certs` in die OTLP-Sender und den Collector ein; `scripts/stack-up.sh`
-erzeugt fehlende CA- und Server-Zertifikate in diesem Verzeichnis (30 Tage
-Gültigkeit) und erneuert sie, sobald weniger als 48 h Restlaufzeit bleiben.
+unter `/certs`. Compose bindet dafür getrennte Verzeichnisse schreibgeschützt
+als `/certs` ein: Die OTLP-Sender (`frontend`, `backend`, `calc-add`,
+`calc-sub`, `calc-mul`, `calc-div`) sehen nur `./tmp/otlp-tls/ca` (enthält
+`ca.crt`), der `otel-collector` nur `./tmp/otlp-tls/server` (enthält
+`server.crt` und `server.key`). `scripts/stack-up.sh` erzeugt fehlende CA- und
+Server-Zertifikate (30 Tage Gültigkeit) und erneuert sie, sobald weniger als
+48 h Restlaufzeit bleiben; der CA-Privatschlüssel bleibt host-only unter
+`tmp/otlp-tls-private/` (chmod 700, nicht gemountet).
 Die gRPC-Sender vertrauen der CA über `OTLP_CA_CERT_FILE`; der Wert wird vom
 Stack (`podman-compose.yml`) gesetzt und ist in `config/env-template` deshalb
 nur kommentiert erwähnt. gRPC-CallCredentials erfordern einen sicheren

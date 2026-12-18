@@ -54,8 +54,11 @@ Die Härtung ist dienstspezifisch konfiguriert:
 - `db` setzt `no-new-privileges`.
 - Es werden keine `:latest`-Tags verwendet. Die Bind-Mounts von Dienstdateien
   tragen das SELinux-Label `:Z`; die schreibgeschützten `/certs`-Mounts
-  (`./tmp/otlp-tls:/certs:ro`) nicht. Für sie setzt `scripts/stack-up.sh`
-  best effort per `chcon` das Label `container_file_t`.
+  (`./tmp/otlp-tls/ca:/certs:ro` für die Sender,
+  `./tmp/otlp-tls/server:/certs:ro` für den Collector) nicht. Für sie setzt
+  `scripts/stack-up.sh` best effort per `chcon` das Label `container_file_t`.
+  Der CA-Privatschlüssel (`ca.key`) liegt host-only unter
+  `tmp/otlp-tls-private/` (chmod 700) und wird nicht gemountet.
 - `db`, `mq`, `frontend`, `backend` und die vier calcops-Dienste (`calc-add`,
   `calc-sub`, `calc-mul`, `calc-div`) haben Compose-Healthchecks. `webui`
   stellt außerdem `/healthz` bereit.
@@ -175,7 +178,7 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
 | Kategorie | Bedrohung | Betroffene Komponente | Bestehende Mitigation | Restrisiko |
 |---|---|---|---|---|
 | Spoofing | Fremde Identität über gefälschte Cookies oder Tokens | `frontend`, `backend` | Opake Session-ID mit serverseitigem Lookup über den Hash; RS256-JWT je Audience, Prüfung von Signatur, `iss`, `exp`, `aud` und `typ=at+jwt` beim Empfänger ([ADR-009](adr/ADR-009-lokale-session-auth-und-token-aussteller.md)) | Gestohlene Cookies/Tokens sind bis zum Ablauf nutzbar; kein mTLS, kein `jti`-Replay-Schutz; ohne TLS fehlt das `Secure`-Attribut |
-| Spoofing | Erraten von Zugangsdaten | `frontend` (`POST /api/login`) | Argon2id, einheitliche `401`-Meldung, Login-Limit (5 Versuche/60 s je Client-Adresse und Benutzername, `429` mit `Retry-After`, Reset nach Erfolg), allgemeines Gateway-Limit für `/api/` | Keine Kontosperre ([auth.md](auth.md#restrisiken-und-offene-punkte)); schwache Seed-Passwörter, wenn `config/local-secrets.conf` schwach ist |
+| Spoofing | Erraten von Zugangsdaten | `frontend` (`POST /api/login`) | Argon2id, einheitliche `401`-Meldung, Login-Limit (5 Versuche/60 s, faktisch global pro Benutzername statt je Client-Adresse, `429` mit `Retry-After`, Reset nach Erfolg), allgemeines Gateway-Limit für `/api/` | Gezielte Sperre eines Kontos durch fremde Fehlversuche möglich; keine Kontosperre ([auth.md](auth.md#restrisiken-und-offene-punkte)); schwache Seed-Passwörter, wenn `config/local-secrets.conf` schwach ist |
 | Tampering | Manipulation von Auftrags- oder Ergebnisdaten | `backend`, calcops, `db` | Serverseitige Validierung (`parse_operand`, `Decimal`), `NUMERIC`- und CHECK-Constraints, `defusedxml`, Eigentümer aus Token/Session statt Client-Feld, Bearer-Prüfung in calcops (`aud=calcops`, `scope=invoke`) | Ein Akteur im `core_net` kann Telemetrie einspeisen |
 | Tampering | Gefälschte Telemetrie | Collector, `oteltui` | `4317`/`4318` mit TLS und OIDC-Authenticator; `4319` und `4320` ohne Host-Port, `4319` für `pg_otel` im `core_net` und `4320` für die Nginx-Traces vorgesehen | `otlp/pg` auf `4319` und `otlp/nginx` auf `4320` sind unauthentifiziert und lauschen auf allen Interfaces des Collectors; da dieser auch im `edge_net` hängt, sind die Ports nicht wirksam auf das `core_net` beschränkt. Ressourcen-Attribute der Telemetrie sind nicht kryptografisch an den Sender gebunden |
 | Tampering | Kompromittierte Images oder Abhängigkeiten (Supply Chain) | alle Dienste | Feste Version-Tags statt `:latest`, `uv.lock`, `pg_otel` aus festgelegtem Commit, `pre-commit`-Secret-Scan, `read_only`-Dateisysteme, Non-Root-UIDs | Keine dokumentierte Signatur- oder SBOM-Prüfung; ein kompromittiertes Upstream-Image oder Paket läuft mit den Rechten des Dienstes |

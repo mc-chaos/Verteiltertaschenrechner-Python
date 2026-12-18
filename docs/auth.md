@@ -177,7 +177,7 @@ proxied) und antworten JSON. Zustandsändernde Requests erfordern
 
 | Methode/Pfad | Auth | Zweck |
 |---|---|---|
-| `POST /api/login` | keine (rate-limitiert: 5 Versuche je 60 s pro Client-Adresse und Benutzername, `429` mit `Retry-After`) | Anmeldung; setzt Session- und CSRF-Cookie, liefert `{"user":{"name":"…","role":"…"}}` |
+| `POST /api/login` | keine (rate-limitiert: 5 Versuche je 60 s, faktisch global pro normalisiertem Benutzernamen, `429` mit `Retry-After`) | Anmeldung; setzt Session- und CSRF-Cookie, liefert `{"user":{"name":"…","role":"…"}}` |
 | `POST /api/logout` | Session + CSRF | Beendet die aktuelle Session, löscht beide Cookies (`204`) |
 | `GET /api/session` | Session | Aktuelle Identität/Rolle für die UI-Initialisierung |
 | `POST /api/calculate` | Session + CSRF | Berechnung wie bisher; Eigentümer aus der Session |
@@ -333,11 +333,15 @@ Die Tabellen entstehen über die Migrationen in
   zu seiner Ablaufzeit (60 s) gültig; es gibt keine Replay-Sperre (etwa
   per `jti`). Die kurze Lebensdauer begrenzt das Fenster.
 - **Login-Rate-Limit, aber keine Kontosperre:** `POST /api/login` ist in der
-  Anwendung rate-limitiert: 5 Versuche je 60 s pro Client-Adresse und
-  normalisiertem Benutzernamen, danach `429` mit `Retry-After`; nach einem
-  erfolgreichen Login wird der Zähler zurückgesetzt. Zusätzlich greift das
-  allgemeine Gateway-Limit für `/api/` aus [`security.md`](security.md).
-  Eine Kontosperre oder ein exponentieller Backoff auf Kontoebene ist offen.
+  Anwendung rate-limitiert: 5 Versuche je 60 s pro normalisiertem
+  Benutzernamen, danach `429` mit `Retry-After`; nach einem erfolgreichen
+  Login wird der Zähler zurückgesetzt. Das Limit wirkt faktisch global pro
+  Benutzername (kontobasiert): Der Nginx-Proxy reicht keine Client-Adresse
+  weiter, `request.client.host` ist daher für alle Anfragen die Adresse des
+  Nginx-Containers. Ein Angreifer kann ein Konto so durch fremde Fehlversuche
+  gezielt sperren. Zusätzlich greift das allgemeine Gateway-Limit für `/api/`
+  aus [`security.md`](security.md). Eine Kontosperre oder ein exponentieller
+  Backoff auf Kontoebene ist offen.
 - **Schlüsselrotation:** Eine Instanz veröffentlicht genau einen Schlüssel;
   Rotation mit mehreren aktiven `kid`s ist vorgesehen, in Phase 1 aber
   manuell über die Laufzeit-Erzeugung bzw. ein geladenes PEM.
