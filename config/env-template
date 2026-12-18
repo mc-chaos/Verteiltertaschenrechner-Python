@@ -29,3 +29,6 @@ OTLP_CLIENT_SECRET=<OTLP_CLIENT_SECRET>
 
 # Issuer-URL des OIDC-Extension im Collector (Discovery via /.well-known/openid-configuration).
 OTEL_OIDC_ISSUER_URL=<OTEL_OIDC_ISSUER_URL>
+
+# CA-Zertifikat fuer TLS-Verbindung zum OTLP-Collector (gRPC CallCredentials erfordern sicheren Channel).
+OTLP_CA_CERT_FILE=<OTLP_CA_CERT_FILE>
