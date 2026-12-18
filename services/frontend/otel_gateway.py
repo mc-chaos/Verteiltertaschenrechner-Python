@@ -41,7 +41,7 @@ def build_otel_http_client(
     """
     if ca_cert_file:
         return httpx.AsyncClient(timeout=timeout, verify=ca_cert_file)
-    return httpx.AsyncClient(timeout=timeout)
+    return httpx.AsyncClient(timeout=timeout, verify=True)
 
 
 @dataclass(frozen=True, slots=True)
