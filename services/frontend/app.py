@@ -1329,7 +1329,8 @@ def create_frontend_app(
                 headers=dict(_AUTH_CHALLENGE),
             )
         raw_id, csrf_secret = await store.create(record.user_id, record.role)
-        secure = request.url.scheme == "https"
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        secure = request.url.scheme == "https" or forwarded_proto == "https"
         response.set_cookie(
             _SESSION_COOKIE,
             raw_id,
