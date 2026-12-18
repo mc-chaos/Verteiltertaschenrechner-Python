@@ -45,6 +45,19 @@ Pull-Request-Weg
   als Ausnahme zum PR-Weg benannt ist. Ohne Anweisung des Menschen findet kein
   Push statt.
 
+- Alternativer Veröffentlichungsweg per Pull Request (ebenfalls nur auf
+  Anweisung des Menschen): Branch von `main` anlegen, pushen und einen PR gegen
+  `main` öffnen; nach grünen Checks als Merge-Commit integrieren.
+
+  ```bash
+  git switch -c release/<name> main
+  git push -u origin release/<name>
+  gh pr create --base main --head release/<name> --title "<titel>" --body-file tmp/<body>.md
+  gh pr merge <nr> --merge --delete-branch
+  git switch main && git pull --ff-only origin main
+  git branch -d release/<name>  # falls lokal noch vorhanden
+  ```
+
 - Nur `main` wird veröffentlicht. Tags (`milestone-1`, `milestone-2`,
   `v0.1.0`) und weitere Branches bleiben lokal.
 - Das Repository ist öffentlich: Nichts Vertrauliches committen;
