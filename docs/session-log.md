@@ -3,6 +3,21 @@
 Chronologisches Protokoll der Arbeitssitzungen. Neue Einträge werden oben
 ergänzt. Jeder Eintrag nennt Ziel, Ergebnis, Prüfungen und offene Punkte.
 
+## S-005 — 2026-12-18 — Menschliche Abnahme des Gesamtprojekts
+
+- **Ziel:** Die Abnahme des Gesamtprojekts (TASK-26) und des Auth-Meilensteins
+  (TASK-27.12) durch einen Menschen abschließen.
+- **Ergebnis:**
+  - Sascha hat am 2026-12-18 abgenommen; die Entscheidungstabelle in
+    [`abnahme.md`](abnahme.md) lautet „abgenommen … ohne Einschränkungen".
+  - TASK-26 und TASK-27.12 sind geschlossen.
+  - Die Pull Requests #3 und #8 sind gemergt.
+- **Prüfungen:** Menschlicher End-to-End-Testlauf inklusive TraceID-Prüfung in
+  `oteltui` (Schritt 7 der Abnahme-Checkliste, durch Sascha).
+- **Offene Punkte:** Keine einschränkenden; die bekannten Auflagen sind in
+  [`abnahme.md`](abnahme.md#bekannte-auflagen-und-umgebungsbedingungen) als
+  bewusst akzeptiert dokumentiert.
+
 ## S-004 — 2026-12-18 — Auth-Meilenstein, OTLP-Absicherung und Abnahmevorbereitung
 
 - **Ziel:** Den Auth-Meilenstein (TASK-27) bis zur Abnahme führen, die

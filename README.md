@@ -150,13 +150,13 @@ und in den verlinkten Dokumenten.
 - Milestone 1 (`v0.1.0`) ist abgeschlossen.
 - Die Berechnungs-Microservices (TASK-20) und die GitHub-Best-Practices
   (TASK-25: Dependabot, CodeQL, Dependency Review) sind umgesetzt.
-- Der Auth-Meilenstein (TASK-27) ist bis auf die Abnahme (TASK-27.12)
-  umgesetzt: Login/Session/Logout mit CSRF, Argon2id-Passwort-Hashing, Rollen
+- Der Auth-Meilenstein (TASK-27) ist am 2026-12-18 abgenommen (TASK-27.12):
+  Login/Session/Logout mit CSRF, Argon2id-Passwort-Hashing, Rollen
   `admin`/`user` mit per-User-Historie, Admin-Nutzerverwaltung, lokaler
   Token-Aussteller mit `GET /auth/jwks`, Token-Exchange, Bearer-Prüfung in
   `backend` (`aud=backend`) und `calcops` (`aud=calcops`, Scope `invoke`) sowie
   OTLP-Authentifizierung inklusive OIDC-Prüfung am Collector und TLS.
   Konzept und Bedrohungsmodell: [`docs/auth.md`](docs/auth.md).
-- Die Abnahme des Gesamtprojekts (TASK-26) ist vorbereitet
-  ([`docs/abnahme.md`](docs/abnahme.md)); die menschliche Entscheidung steht
-  aus.
+- Das Gesamtprojekt ist am 2026-12-18 durch Sascha abgenommen
+  ([`docs/abnahme.md`](docs/abnahme.md): „abgenommen … ohne Einschränkungen");
+  TASK-26 ist geschlossen.
