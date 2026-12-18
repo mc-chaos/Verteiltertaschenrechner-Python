@@ -27,13 +27,13 @@ updates:
         patterns:
           - "*"
 
-  # Bewusst auskommentiert: Dependabot erkennt im docker-Oekosystem nur
-  # Dockerfile-artige Dateien. Unsere Images heissen Containerfile
-  # (z. B. services/backend/Containerfile, services/db/Containerfile) und
-  # werden daher nicht gefunden - ein Eintrag waere wirkungslos.
-  # - package-ecosystem: "docker"
-  #   directory: "/services/backend"
-  #   schedule:
-  #     interval: "weekly"
-  #     day: "monday"
-  #   open-pull-requests-limit: 5
+# Bewusst auskommentiert: Dependabot erkennt im docker-Oekosystem nur
+# Dockerfile-artige Dateien. Unsere Images heissen Containerfile
+# (z. B. services/backend/Containerfile, services/db/Containerfile) und
+# werden daher nicht gefunden - ein Eintrag waere wirkungslos.
+# - package-ecosystem: "docker"
+#   directory: "/services/backend"
+#   schedule:
+#     interval: "weekly"
+#     day: "monday"
+#   open-pull-requests-limit: 5
