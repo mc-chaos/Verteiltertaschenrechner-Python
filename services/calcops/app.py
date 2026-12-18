@@ -50,6 +50,7 @@ _BEARER_CHALLENGE = 'Bearer realm="verteilter-taschenrechner", error="invalid_to
 _UNAUTHORIZED_STATUS = 401
 _FORBIDDEN_STATUS = 403
 _UNAUTHORIZED_DETAIL = "Das Bearer-Token fehlt oder ist ungültig."
+_FORBIDDEN_DETAIL = "Das Bearer-Token hat nicht den erforderlichen Scope."
 
 _INVALID_OPERAND_DETAIL = (
     "operand_a und operand_b müssen endliche Dezimalzahlen mit höchstens 10 "
@@ -207,7 +208,7 @@ def create_calcops_app(
             )
         except InsufficientScopeError as exc:
             logger.warning("Compute-Request mit unzureichendem Scope abgewiesen: %s", exc)
-            return _error_response(_FORBIDDEN_STATUS, "FORBIDDEN", str(exc))
+            return _error_response(_FORBIDDEN_STATUS, "FORBIDDEN", _FORBIDDEN_DETAIL)
 
         try:
             raw_payload = await request.json()

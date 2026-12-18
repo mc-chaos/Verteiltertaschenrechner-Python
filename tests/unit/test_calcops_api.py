@@ -713,6 +713,23 @@ async def test_compute_without_invoke_scope_returns_403(
     _assert_forbidden(response)
 
 
+async def test_compute_without_invoke_scope_returns_403_with_constant_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """403 liefert den festen deutschen Text statt der Exception-Meldung."""
+    app = _make_app(monkeypatch, "+")
+    token = _token(scope="read")
+    async with _client(app, token=token) as client:
+        response = await client.post("/compute", json=_COMPUTE_BODY)
+
+    _assert_error(
+        response,
+        403,
+        "FORBIDDEN",
+        "Das Bearer-Token hat nicht den erforderlichen Scope.",
+    )
+
+
 async def test_compute_accepts_invoke_scope_among_others(monkeypatch: pytest.MonkeyPatch) -> None:
     """``invoke`` zählt als eigenständiges Wort innerhalb des Scope-Strings."""
     app = _make_app(monkeypatch, "+")
