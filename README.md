@@ -31,9 +31,8 @@ verknüpft PostgreSQL-Spans mit dem aufrufenden Trace.
 # 1. Umgebung prüfen (Python 3.12, Hooks, Backlog, Werkzeuge)
 scripts/doctor.sh
 
-# 2. Repository und Aufgabenverwaltung initialisieren (einmalig), dann Hooks installieren
-git init
-backlog init
+# 2. Hooks installieren (dieses Repository ist bereits initialisiert;
+#    git init / backlog init nur in einem noch nicht initialisierten Klon)
 bash .githooks/autohook.sh install
 
 # 3. Python-Abhängigkeiten synchronisieren
@@ -42,12 +41,13 @@ uv sync
 # 4. Tests der Basis (ohne Container, ohne Netzwerk)
 .venv/bin/pytest tests/unit tests/integration -v
 bats tests/unit/test_doctor_and_hooks.bats
+bats tests/unit/test_stack_up_secrets.bats
 ```
 
 ## Kompletter Container-Stack
 
 ```bash
-# 1. Stack starten; beim ersten Mal werden lokale Zufalls-Secrets erzeugt.
+# 1. Stack starten; fehlende lokale Secrets werden ergänzt.
 scripts/stack-up.sh --init-local-secrets
 
 # 2. Oberflaeche im Browser: http://localhost:8080
@@ -63,15 +63,20 @@ scripts/stack-down.sh --volumes
 
 `scripts/stack-up.sh` bricht fail-fast ab, wenn `config/local-secrets.conf`
 fehlt oder noch Platzhalter enthaelt. Die Datei ist git-ignoriert und wird mit
-`chmod 600` angelegt. `scripts/run-e2e.sh` startet den Stack frisch, fuehrt die
-Playwright-Suite gegen `http://localhost:8080` aus und baut ihn per `trap`
-wieder ab (mit `--keep-up` bleibt er stehen).
+`chmod 600` angelegt. `--init-local-secrets` ergänzt fehlende Pflicht-Keys
+(einschließlich der Seed-Passwörter für `admin`, `user1` und `user2`); fehlt
+danach ein Pflicht-Key, bricht der Start ab. TLS-Zertifikate unter
+`tmp/otlp-tls` erneuert das Skript, wenn ihnen weniger als 48 h Restlaufzeit
+bleiben (neu erzeugte Zertifikate gelten 30 Tage). `scripts/run-e2e.sh` startet
+den Stack frisch, fuehrt die Playwright-Suite gegen `http://localhost:8080`
+aus und baut ihn per `trap` wieder ab (mit `--keep-up` bleibt er stehen).
 
-Der Stack besteht aus elf Containern. `edge_net` enthält ausschließlich
-`webui` und `frontend`; `core_net` enthält `frontend`, `backend`, `calc-add`,
-`calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und `oteltui`.
-Einziger zum Host exponierter Port ist die WebUI auf Loopback
-(`${LOOPBACK_BIND}:${WEBUI_PORT}:8080`).
+Der Stack besteht aus elf Containern. `edge_net` enthält `webui`, `frontend`
+und `otel-collector`; der Collector hängt dort nur, um den internen
+Nginx-`stub_status` unter `webui:8081/stub_status` zu scrapen. `core_net`
+enthält `frontend`, `backend`, `calc-add`, `calc-sub`, `calc-mul`, `calc-div`,
+`db`, `mq`, `otel-collector` und `oteltui`. Einziger zum Host exponierter Port
+ist die WebUI auf Loopback (`${LOOPBACK_BIND}:${WEBUI_PORT}:8080`).
 
 Der Collector filtert `/healthz`-Traces einschließlich der ASGI-Unterspans
 heraus. Nach Änderungen an seiner Konfiguration lässt sie sich mit
@@ -139,23 +144,19 @@ und die
 
 ## Status
 
-Die Backlog-Tasks TASK-1 bis TASK-16 sind umgesetzt. TASK-17 ist der
-Nachtrags-Task selbst; TASK-18 (Pasta-Loopback) und TASK-19
-(Observability-Dokumentation) wurden nachgetragen. Zu den jüngsten umgesetzten
-Ergänzungen zählen Trace-basierte Laufzeitoptimierungen (TASK-14), vollständiger
-OTLP-Export von Metriken und trace-korrelierten Logs über Browser, `frontend`
-und `backend` (TASK-15) sowie die PostgreSQL-16-Integration mit
-`cbandy/pg_otel` (TASK-16). Details stehen im [`CHANGELOG.md`](CHANGELOG.md), in
-[`docs/observability.md`](docs/observability.md) und in
-[`ADR-005`](docs/adr/ADR-005-pg-otel-and-full-otlp-signals.md).
+Momentaufnahme vom 2026-12-18; Details stehen im [`CHANGELOG.md`](CHANGELOG.md)
+und in den verlinkten Dokumenten.
 
-Zur Authentifizierung (TASK-27) sind Login/Session/Logout mit CSRF,
-Argon2id-Passwort-Hashing, der lokale Token-Aussteller mit `GET /auth/jwks`,
-die Bearer-Prüfung im `backend` (`aud=backend`) mit Owner-Ableitung aus dem
-Token, der Schutz der Browser-API (`/api/calculate`, `/api/history`,
-`/api/results/{id}`) sowie der OTLP-Browser-Pfad mit gemintetem
-`aud=otlp-collector`-Token und Rate-Limit umgesetzt. Offen sind die
-calcops-Prüfung (`aud=calcops`, Scope `invoke`) inklusive Token-Exchange,
-die Collector-seitige Prüfung, die Admin-Nutzerverwaltung sowie
-Integration-/E2E-Tests. Siehe
-[`docs/auth.md`](docs/auth.md#umsetzungsstand).
+- Milestone 1 (`v0.1.0`) ist abgeschlossen.
+- Die Berechnungs-Microservices (TASK-20) und die GitHub-Best-Practices
+  (TASK-25: Dependabot, CodeQL, Dependency Review) sind umgesetzt.
+- Der Auth-Meilenstein (TASK-27) ist bis auf die Abnahme (TASK-27.12)
+  umgesetzt: Login/Session/Logout mit CSRF, Argon2id-Passwort-Hashing, Rollen
+  `admin`/`user` mit per-User-Historie, Admin-Nutzerverwaltung, lokaler
+  Token-Aussteller mit `GET /auth/jwks`, Token-Exchange, Bearer-Prüfung in
+  `backend` (`aud=backend`) und `calcops` (`aud=calcops`, Scope `invoke`) sowie
+  OTLP-Authentifizierung inklusive OIDC-Prüfung am Collector und TLS.
+  Konzept und Bedrohungsmodell: [`docs/auth.md`](docs/auth.md).
+- Die Abnahme des Gesamtprojekts (TASK-26) ist vorbereitet
+  ([`docs/abnahme.md`](docs/abnahme.md)); die menschliche Entscheidung steht
+  aus.

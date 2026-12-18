@@ -23,6 +23,6 @@ Dokumentation um verdichtetes Erfahrungswissen und chronologische Notizen.
 
 ## Einstieg
 
-- Projektregeln: [`../../AGENTS.md`](../../AGENTS.md)
-- Dokumentations-Index: [`../index.md`](../index.md)
-- Spezifikation: [`../superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](../superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md)
+- Projektregeln: [`../../../AGENTS.md`](../../../AGENTS.md)
+- Dokumentations-Index: [`../../index.md`](../../index.md)
+- Spezifikation: [`../../superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](../../superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md)

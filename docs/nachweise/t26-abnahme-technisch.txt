@@ -1,7 +1,7 @@
 TASK-26 Abnahme – technische Vorbereitung (Nachweise)
 Datum (UTC): 2026-12-17 (Erstlauf); ergänzt 2026-12-18 (TLS- und Nginx-Metrik-Lauf)
-Worktree: /home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python/worktrees/t26-abnahme (chore/TASK-26-abnahme)
-Wurzel: /home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python (main)
+Worktree: <WORKSPACE>/worktrees/t26-abnahme (chore/TASK-26-abnahme)
+Wurzel: <WORKSPACE> (main)
 Hinweis: Keine dauerhaften Codeänderungen. Keine Secrets/Passwörter/Cookie-Werte ausgegeben.
 
 == Vorbereitung ==
@@ -15,7 +15,7 @@ Hinweis: Keine dauerhaften Codeänderungen. Keine Secrets/Passwörter/Cookie-Wer
 
 == Stack-Start ==
 - scripts/stack-up.sh (Exit 0)
-  Letzte Ausgabe: "Der Stack ist betriebsbereit. Weboberflaeche: http://localhost:<WEBUI_PORT>/  Status: 127.0.0.1:<WEBUI_PORT>/api/healthz  (lokal, nur Loopback)"
+  Letzte Ausgabe: "Stack ist bereit: http://localhost:<WEBUI_PORT>" (danach folgt "podman-compose ps")
 
 == 1) TraceID im HTML (Login-Seite, ohne Session) ==
 Befehl (httpx, GET /): Status 200.
@@ -36,28 +36,56 @@ Trace final (Reload): 90d0ffe588c32f219135b29b4a5ae31b
 Alle Traces (7): alle unterschiedlich (ALL_DISTINCT=True). TraceID wechselt pro Seitenladung/Berechnung. JA.
 Alle 4 Operatoren korrekt (ALL_OK=True). JA.
 
-UI-Weg (Playwright E2E, letzter nachweisbarer Lauf im Projektkontext): scripts/run-e2e.sh -> "8 passed, 0 failed, 0 skipped in 24.19s" (alle 8 benannten E2E-Tests bestanden, inkl. Login/Logout/Calculate/History/Timeout/Overflow). In diesem Lauf wurde der UI-Weg nicht erneut per Playwright bedient, sondern API+HTML-Trace-Nachweis erbracht (siehe oben).
+UI-Weg (Playwright E2E, letzter nachweisbarer Lauf im Projektkontext): scripts/run-e2e.sh -> "8 passed, 0 failed, 0 skipped in 24.19s". Die acht Testfunktionen in tests/e2e/test_stack_playwright.py sind: test_full_stack_ui_geometry_calculations_and_observability, test_browser_otlp_spans_are_batched_per_interaction, test_login_with_seed_user_starts_session, test_authenticated_calculation_sends_csrf_and_returns_result, test_logout_ends_session_and_blocks_protected_calls, test_login_with_invalid_credentials_shows_uniform_error, test_missing_session_redirects_to_login, test_invalidated_session_redirects_to_login. In diesem Lauf wurde der UI-Weg nicht erneut per Playwright bedient, sondern API+HTML-Trace-Nachweis erbracht (siehe oben).
 
 == 3) OTLP-Signale (Collector Prometheus-Endpunkt :8888) ==
-Abfrage: podman exec verteilter-taschenrechner_backend_1 python -c "urllib.request.urlopen('http://otel-collector:8888/metrics')" (Exit 0)
+Hinweis: Alle Collector-Zähler sind kumulativ seit Collector-Start und gelten je
+frischem Stack-Lauf. Die Läufe vom 2026-12-17 (Erstlauf) und 2026-12-18 (TLS- und
+Nginx-Metrik-Lauf) sind nicht vergleichbar und dürfen nicht aufsummiert werden.
+Abfrage (reproduzierbar; Container-Name hängt vom Compose-Projekt ab):
+  podman exec verteilter-taschenrechner_backend_1 python -c \
+    "import urllib.request; print(urllib.request.urlopen('http://otel-collector:8888/metrics').read().decode())"
+  (Erstlauf-Exit 0; Rohausgabe nicht im Checkout versioniert.)
 
 3a) angenommene/fehlgeschlagene OTLP-Spans (Collector-Zähler):
+  Lauf: 2026-12-17 (Erstlauf).
   otelcol_receiver_accepted_spans{receiver="otlp/pg",...,transport="http"} 94
   otelcol_receiver_refused_spans{receiver="otlp/pg",...,transport="http"} 0
   otelcol_exporter_sent_spans{exporter="otlp",...} 13
   otelcol_exporter_send_failed_spans{exporter="otlp",...} 0
+  Einordnung 94 angenommen vs. 13 versandt: Die Zahlen stammen aus demselben
+  Erstlauf, messen aber Verschiedenes: 94 = vom Receiver otlp/pg angenommene
+  Spans, 13 = vom Exporter otlp insgesamt versandte Spans (alle Receiver, nach
+  den Processors). Qualitativ ist angenommen > versandt erwartbar, weil
+  filter/drop_healthz Health-/Monitor-Spans von pg_otel vor dem Export verwirft
+  und der Batch-Exporter zeitversetzt zählt. Die konkrete Differenz ist aus den
+  vorliegenden Rohdaten nicht belegbar und bleibt eine offene Frage.
   Befund: accepted_spans (otlp/pg) > 0, refused_spans == 0, exporter send_failed_spans == 0. JA (für pg_otel/otlp/pg-Pfad).
 
 3b) Fachdaten-Metriken (calculator.backend.calculations, compute.duration / Histogramm-Perzentile):
+  Lauf: 2026-12-18 (TLS-Lauf, tmp/collector-metrics.txt).
   Messort: :8888 ist die Collector-Self-Telemetry (eigene Prometheus-Ausgabe des Collectors, siehe services/otel/otel-collector-config.yaml, telemetry.metrics.readers.pull). Dort erscheinen keine App-Metriknamen. Die App-Metriken werden vom Collector über den otlp-Receiver angenommen und über die Pipeline an oteltui weitergegeben.
-  Belegt im TLS-Lauf (tmp/collector-metrics.txt):
+  Belegt im TLS-Lauf (Rohdaten tmp/collector-metrics.txt, nicht im Checkout
+  versioniert; per :8888-Abfrage oben reproduzierbar). Entscheidende Zeilen:
     otelcol_receiver_accepted_spans{receiver="otlp",transport="grpc"} 52
     otelcol_receiver_refused_spans{receiver="otlp",transport="grpc"} 0
     otelcol_receiver_accepted_metric_points{receiver="otlp",transport="grpc"} 179
   Namensnachweis über einen temporären Prometheus-Exporter auf :8889 (nach der Prüfung wieder entfernt): calculator_backend_calculations und calculator_backend_compute_duration vorhanden (Histogramm inkl. _bucket/_sum/_count).
+  Zusammenhang 179 Metric Points <-> Metriknamen: Die 179 sind das Aggregat der
+  vom otlp-Receiver angenommenen Metric Points (refused 0). Welche Namen sie
+  tragen, ist auf :8888 nicht sichtbar (dort nur Collector-Self-Telemetry); der
+  temporäre :8889-Exporter zeigt, dass die App genau die Familien
+  calculator_backend_calculations und calculator_backend_compute_duration
+  exportiert. Eine 1:1-Zuordnung der 179 Points auf einzelne Namen ist aus den
+  vorliegenden Daten nicht belegbar.
   Befund: App-Metriken kommen über den otlp-Receiver an (179 Metric Points, refused 0). Die Metriknamen sind über den separaten Exporter belegt; auf :8888 erscheinen sie nicht. JA (mit Messort-Einschränkung).
 
 3c) Health-Metriken DB/MQ (postgresql/redis-Receiver):
+  Lauf: nicht zuordenbar. Die Rohdaten dieses Laufs liegen nicht mehr vor; die
+  Werte (707/223) stammen aus einem nicht gekennzeichneten Lauf und stimmen mit
+  keinem der datierten Läufe überein (TLS-Lauf: postgresql 202, redis 62;
+  Nginx-Metrik-Lauf: postgresql 303, redis 96). Sie können daher keinem
+  datierten Lauf zugeordnet werden. Nicht mit anderen Blöcken aufsummieren.
   otelcol_receiver_accepted_metric_points{receiver="postgresql",...,transport=""} 707
   otelcol_receiver_refused_metric_points{receiver="postgresql",...,transport=""} 0
   otelcol_receiver_accepted_metric_points{receiver="redis",...,transport=""} 223
@@ -65,21 +93,25 @@ Abfrage: podman exec verteilter-taschenrechner_backend_1 python -c "urllib.reque
   Befund: PostgreSQL- und Redis-Receiver liefern Metric Points, keine Refused. JA.
 
 3d) Nginx-Performance-Metriken:
+  Lauf: 2026-12-18 (Nginx-Metrik-Lauf, tmp/collector-metrics-nginx.txt).
   Implementierung: stub_status in services/webui/nginx.conf (listen 8081, nur intern; nicht am Host veröffentlicht) und nginx-Receiver in services/otel/otel-collector-config.yaml (endpoint http://webui:8081/stub_status, collection_interval 30s). Der Collector ist zusätzlich in edge_net (podman-compose.yml), damit er webui auf 8081 erreicht.
-  Belegt im Stack-Lauf (tmp/collector-metrics-nginx.txt):
+  Belegt im Stack-Lauf (Rohdaten tmp/collector-metrics-nginx.txt, nicht im
+  Checkout versioniert; per :8888-Abfrage oben, gefiltert auf receiver="nginx",
+  reproduzierbar). Entscheidende Zeilen:
     otelcol_receiver_accepted_metric_points{receiver="nginx"} 14
     otelcol_receiver_refused_metric_points{receiver="nginx"} 0
-  Nginx-Metriknamen vorhanden (tmp/app-metrics.txt): nginx_requests_total, nginx_connections_accepted_total, nginx_connections_current, nginx_connections_handled_total.
+  Nginx-Metriknamen vorhanden (Rohdaten tmp/app-metrics.txt, nicht im Checkout versioniert): nginx_requests_total, nginx_connections_accepted_total, nginx_connections_current, nginx_connections_handled_total.
   Befund: Nginx-Metriken werden angenommen, keine Refused. JA.
 
 3e) pg_otel-Spans (Collector-Exporter-Zähler oder otelcol_receiver_accepted_spans mit service.name calculator-postgresql):
+  Lauf: 2026-12-17 (Erstlauf; dieselben Rohdaten wie 3a).
   otelcol_receiver_accepted_spans{receiver="otlp/pg",...,transport="http"} 94 (>0)
   Befund: pg_otel-Spans kommen über otlp/pg-Receiver an. JA.
 
 == Fehlerauszüge (ohne Secrets) ==
 Hinweis: Die folgenden Auszüge stammen aus dem Erstlauf 2026-12-17. Im Lauf 2026-12-18 traten diese Fehler nicht mehr auf (siehe Abschnitt „TLS- und Nginx-Metrik-Lauf“).
 - frontend/backend/calc-add (podman logs --tail=60, gefiltert):
-  "Transient error StatusCode.UNAVAILABLE encountered while exporting metrics to otel-collector:4317, retrying in ... Error details: failed to connect to all addresses; last error: UNKNOWN: ipv4:10.89.2.27:4317: Endpoint is neither UDS or TCP loopback address."
+  "Transient error StatusCode.UNAVAILABLE encountered while exporting metrics to otel-collector:4317, retrying in ... Error details: failed to connect to all addresses; last error: UNKNOWN: ipv4:<podman-netz-ip>:4317: Endpoint is neither UDS or TCP loopback address."
   "Failed to export metrics to otel-collector:4317, error code: StatusCode.UNAVAILABLE, ... Endpoint is neither UDS or TCP loopback address."
 
 == Aufräumen ==
@@ -87,9 +119,12 @@ Hinweis: Die folgenden Auszüge stammen aus dem Erstlauf 2026-12-17. Im Lauf 202
 - config/local-secrets.conf aus Backup wiederhergestellt; Key-Namen vor/nach verglichen (siehe Bericht).
 
 == TLS- und Nginx-Metrik-Lauf (2026-12-18) ==
-Quellen: tmp/tls-run-report.txt, tmp/nginx-run-report.txt, tmp/collector-metrics.txt,
-tmp/collector-metrics-nginx.txt, tmp/app-metrics.txt, tmp/stack-up-tls.log,
-tmp/stack-up-nginx.log. Keine Secrets, keine Token- oder Passwortwerte.
+Quellen: Rohdaten aus tmp/tls-run-report.txt, tmp/nginx-run-report.txt,
+tmp/collector-metrics.txt, tmp/collector-metrics-nginx.txt, tmp/app-metrics.txt,
+tmp/stack-up-tls.log, tmp/stack-up-nginx.log. Diese Dateien sind nicht im
+Checkout versioniert (tmp/ ist ignoriert); die entscheidenden Werte sind unten
+als Auszüge eingebettet und über die :8888-Abfrage oben reproduzierbar.
+Keine Secrets, keine Token- oder Passwortwerte.
 
 TLS/OTLP (Stack-Lauf mit TLS):
 - OTLP-Auth-Gegenprobe (aus frontend-Container, CA /certs/ca.crt): ohne Bearer 401,
@@ -109,9 +144,12 @@ Nginx- und App-Metrik-Lauf:
 - nginx-Scrape: 1x transient beim Start ("lookup webui ... no such host"), danach sauber.
 
 Auflagen (offene Punkte):
-1. Cert-Dateien unter tmp/otlp-tls benötigten "podman unshare chown 10001:10001"
-   (Collector-uid 10001) und ein SELinux-MCS-Label per "chcon -R container_file_t:s0".
-   Ohne diese Schritte kann der Collector die Certs nicht lesen.
-2. scripts/stack-up.sh meldete Exit 0, obwohl der Collector ohne lesbare Certs im
-   Crashloop war (kein Healthcheck für den Collector definiert). Verbesserung offen
-   (die health_check-Extension des Collectors lauscht auf :13133).
+1. [ERLEDIGT] Cert-Dateien unter tmp/otlp-tls brauchten manuell
+   "podman unshare chown 10001:10001" (Collector-uid 10001) und ein
+   SELinux-MCS-Label per "chcon -R container_file_t:s0". scripts/stack-up.sh
+   setzt Besitz und SELinux-Label inzwischen selbst (grant_otlp_tls_access,
+   best effort mit Warnung).
+2. [OFFEN] scripts/stack-up.sh meldete Exit 0, obwohl der Collector ohne lesbare
+   Certs im Crashloop war (kein Healthcheck für den Collector in
+   podman-compose.yml definiert). Verbesserung offen (die health_check-Extension
+   des Collectors lauscht auf :13133).

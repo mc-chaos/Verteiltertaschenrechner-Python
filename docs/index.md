@@ -30,6 +30,8 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md`](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)
 - [`adr/ADR-009-lokale-session-auth-und-token-aussteller.md`](adr/ADR-009-lokale-session-auth-und-token-aussteller.md)
 - [`adr/ADR-010-session-store-postgresql.md`](adr/ADR-010-session-store-postgresql.md)
+- [`adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md`](adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md)
+- [`adr/ADR-012-collector-edge-net-and-otlp-tls.md`](adr/ADR-012-collector-edge-net-and-otlp-tls.md)
 
 ## Product Decision Records (PDRs)
 
@@ -47,6 +49,15 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`superpowers/specs/2026-12-09-calcops-design.md`](superpowers/specs/2026-12-09-calcops-design.md)
 - [`superpowers/specs/2026-12-15-auth-multiuser-design.md`](superpowers/specs/2026-12-15-auth-multiuser-design.md)
 - [`superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md`](superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md)
+
+Für Authentifizierung, Rollen und per-User-Historie ist die Hauptspezifikation
+von 2026-12-06 nicht mehr maßgeblich: Sie führt „Authentifizierung“ noch als
+Nicht-Ziel. Maßgeblich sind stattdessen die neuere
+[`2026-12-15-auth-multiuser-design.md`](superpowers/specs/2026-12-15-auth-multiuser-design.md)
+sowie [ADR-009](adr/ADR-009-lokale-session-auth-und-token-aussteller.md),
+[ADR-010](adr/ADR-010-session-store-postgresql.md) und
+[ADR-011](adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md)
+(Zusammenfassung in [`auth.md`](auth.md)).
 
 Die Spezifikation ist die führende Quelle für fachliche und technische Details.
 Bei Widersprüchen gilt die Spezifikation, sofern keine neuere ADR-Entscheidung

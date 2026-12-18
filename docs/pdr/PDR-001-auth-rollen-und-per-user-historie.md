@@ -19,7 +19,7 @@ Dieses PDR hält die Produktentscheidung fest. Die technische Umsetzung steht in
 4. **Einzelabruf:** Der eigene Eintrag ist für den Eigentümer lesbar. Fremde `done`/`error`-Einträge sind nur für `admin` lesbar. Fremde `timeout`-Einträge sind auch für `admin` nicht lesbar. Jeder Fehlschlag (nicht vorhanden, fremd, verborgen) antwortet mit derselben `404`, ohne die Existenz offenzulegen. Die Prüfung erfolgt serverseitig.
 5. **Rollenwechsel / Deaktivierung:** Rollenwechsel und Deaktivierung zerstören aktive Sessions des betroffenen Nutzers; eine Neuanmeldung ist erforderlich.
 6. **Alt-Einträge (Migration):** Herrenlose Alt-Einträge ohne Eigentümer werden dem `admin` zugeordnet. Nichts wird gelöscht oder verborgen. Danach gelten die Anzeige- und Retention-Regeln.
-7. **Retention:** Die Begrenzung „neueste 10“ gilt für die Anzeige pro `user`. Einträge von `admin` werden nicht automatisch getrimmt (Admin-Grace). Ob zusätzlich eine automatische Lösch-Retention für `user`-Einträge erfolgt, wird in TASK-27.3 festgelegt.
+7. **Retention:** Die Begrenzung „neueste 10“ gilt für die Anzeige pro `user`. Einträge von `admin` werden nicht automatisch getrimmt (Admin-Grace). Eine automatische Lösch-Retention für `user`-Einträge ist in Phase 1 bewusst **nicht** umgesetzt (entschieden mit Abschluss von TASK-27.3; der Code enthält keine automatische Löschung): Die Historie bleibt bis zu einer manuellen Löschung erhalten.
 
 ## Begründung
 
@@ -34,7 +34,7 @@ Die Regeln trennen eigene und fremde Daten eindeutig und verhindern Existenz-Lea
 ## Konsequenzen
 
 - **Positiv:** Klare, testbare Sichtbarkeitsregeln; keine Existenz-Offenbarung; bestehende Daten bleiben erhalten.
-- **Negativ:** Admin-Historie ist auf 30 Zeilen begrenzt (kein vollständiges Audit-Log). Einträge von `admin` können unbegrenzt wachsen, solange keine Retention implementiert ist.
+- **Negativ:** Admin-Historie ist auf 30 Zeilen begrenzt (kein vollständiges Audit-Log). Einträge von `admin` können unbegrenzt wachsen, da in Phase 1 bewusst keine Retention implementiert ist.
 - **Risiko:** Fehlerhafte serverseitige Eigentümerprüfung würde Daten leaken; daher Unit-/Integrations-/E2E-Negativtests verpflichtend (Spezifikation Abschnitt 9).
 
 ## Referenzen

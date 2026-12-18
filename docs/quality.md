@@ -74,6 +74,7 @@ Haupt-Checkout als auch in verlinkten Worktrees.
 shellcheck scripts/*.sh .githooks/autohook.sh .githooks/hooks/*/*
 taplo check pyproject.toml
 bats tests/unit/test_doctor_and_hooks.bats
+bats tests/unit/test_stack_up_secrets.bats
 scripts/doctor.sh
 ```
 
@@ -96,15 +97,17 @@ Repo `mc-chaos/Verteiltertaschenrechner-Python`, lesend geprüft (2026-12-17):
   `required_approving_review_count=0`, `required_conversation_resolution=false`,
   keine Signaturpflicht; Force-Push und Löschen blockiert.
 - Secret Scanning + Push Protection aktiv; Dependabot Security Updates aktiv;
-  Code Scanning nicht eingerichtet (HTTP 404, keine Analyse).
-- Kein `.github/` im Repo, keine eingecheckten CI-Workflows, keine Releases;
-  Community-Profil 57 % (README und GPL-3.0 vorhanden; CODE_OF_CONDUCT,
-  CONTRIBUTING, Issue-/PR-Templates fehlen).
+  Code Scanning war zuletzt ohne Analyse (HTTP 404); der CodeQL-Workflow ist
+  inzwischen eingecheckt (siehe „Umgesetzt").
+- `.github/` mit Dependabot sowie CodeQL- und Dependency-Review-Workflows ist
+  eingecheckt; keine Releases; Community-Profil 57 % (README und GPL-3.0
+  vorhanden; CODE_OF_CONDUCT, CONTRIBUTING, Issue-/PR-Templates fehlen).
 
 Abweichungen, priorisiert:
 
-- hoch: Code Scanning fehlt; Branch-Schutz zu locker (`enforce_admins=false`,
-  0 Required Approvals).
+- hoch: Branch-Schutz zu locker (`enforce_admins=false`, 0 Required
+  Approvals); Code Scanning: Workflow eingecheckt, aber noch keine Analyse in
+  den Repo-Einstellungen.
 - mittel: Community-Dateien fehlen; keine Commit-Signaturpflicht; Conversation
   Resolution aus.
 - niedrig: Wiki/Discussions aus, keine Releases.

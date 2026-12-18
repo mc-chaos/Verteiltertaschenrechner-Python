@@ -5,8 +5,8 @@
 Dieses Projekt ist ein praxisnahes Referenz- und Testprojekt für
 `oh-my-opencode-slim`: Multi-Agent-Orchestrierung mit Spezifikation, isolierten
 Git-Worktrees, Spec-Driven Development und TDD. Fachlich entsteht ein verteilter
-Taschenrechner für anonyme Nutzer, dessen Komponenten in getrennten Containern
-laufen.
+Taschenrechner mit Multi-User-Anmeldung und per-User-Historie, dessen
+Komponenten in getrennten Containern laufen.
 
 ## Ziele
 
@@ -32,7 +32,9 @@ laufen.
 
 ## Nicht-Ziele
 
-- Authentifizierung, Benutzerkonten oder mandantenfähige Historien.
+- Externer Identity Provider, SSO, Self-Service-Registrierung,
+  Passwort-Reset per E-Mail oder Mehr-Faktor-Authentifizierung (Phase 1,
+  siehe [`auth.md`](auth.md)).
 - Freitext-Formelparser mit Klammern oder Operator-Präzedenz.
 - Externe CI-Runner, Cloud- oder Kubernetes-Deployment.
 
@@ -46,7 +48,7 @@ Veröffentlichung, kein Integrationspfad (siehe
 - `shellcheck`, `taplo`, `yamllint`, `ruff`, `pyright`, `pytest` und `bats` laufen
   grün.
 - `main` ist technisch gegen direkte Pushes geschützt.
-- Die spätere E2E-Suite prüft den einzigen exponierten Port, die horizontale
+- Die E2E-Suite prüft den einzigen exponierten Port, die horizontale
   Zweiteilung und eine fehlerfreie Telemetrie-Zustellung (`accepted_spans > 0`,
   `failed_spans == 0`).
 

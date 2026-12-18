@@ -8,7 +8,7 @@ kurzlebige Bearer-Tokens für die internen Dienstaufrufe. Es fasst die
 [ADR-009](adr/ADR-009-lokale-session-auth-und-token-aussteller.md),
 [ADR-010](adr/ADR-010-session-store-postgresql.md) und
 [ADR-011](adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md) zusammen und trennt
-ausdrücklich zwischen bereits umgesetztem Verhalten und geplanten Schritten
+ausdrücklich zwischen bereits umgesetztem Verhalten und offenen Punkten
 (siehe [Umsetzungsstand](#umsetzungsstand)). Die allgemeinen
 Sicherheitsregeln des Stacks stehen in [`security.md`](security.md).
 
@@ -74,6 +74,10 @@ Client-Angabe.
   Jeder Fehlschlag — nicht vorhanden, fremd oder verborgen — antwortet mit
   derselben `404` in gleicher Struktur, sodass die Existenz fremder
   Einträge nicht offengelegt wird. Die Prüfung erfolgt serverseitig.
+- **Retention:** Die Anzeigegrenzen begrenzen nur die Darstellung. Eine
+  automatische Lösch-Retention ist in Phase 1 bewusst nicht umgesetzt
+  (Entscheidung mit TASK-27.3): Einträge bleiben erhalten, auch jenseits der
+  neuesten 10; eine Löschung über die Anwendung ist nicht vorgesehen.
 
 Herrenlose Alt-Einträge ohne Eigentümer werden per Migration dem Platzhalter
 `admin` zugeordnet (Migrationen 001 und 003); nichts wird dabei gelöscht
@@ -132,17 +136,18 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
   Ziel), `typ=at+jwt`, `iat`, `exp` (Lebensdauer standardmäßig 60 s),
   optional `scope` sowie die nicht-autorisierenden Anzeige-Claims `name`
   und `role`.
-- **Selbstprüfung der Empfänger:** Backend (und geplant: calcops) prüfen
+- **Selbstprüfung der Empfänger:** Backend und calcops prüfen
   Signatur über JWKS, `iss`, `exp`, `aud`, `typ` und gegebenenfalls
   `scope` selbst und schlagen bei fehlender Konfiguration fehl (**fail
   closed**), statt offen zu werden. Das Backend lädt die JWKS bei unbekanntem
   `kid` einmalig neu; ist der Aussteller nicht erreichbar, wird das Token
   abgewiesen.
 - **Kein Passthrough:** Ein Token gilt nur für seine eine Audience; ein
-  `aud=backend`-Token ist für calcops oder den OTLP-Eingang ungültig. Für
-  den noch offenen Aufruf Backend → calcops ist ein RFC-8693-Token-Exchange
-  am BFF vorgesehen (`POST /auth/token-exchange`), kein Durchreichen des
-  Backend-Tokens.
+  `aud=backend`-Token ist für calcops oder den OTLP-Eingang ungültig. Der
+  Aufruf Backend → calcops tauscht das Backend-Subjekt-Token per
+  RFC-8693-Token-Exchange am BFF (`POST /auth/token-exchange`) gegen ein
+  verengtes calcops-Token (`aud=calcops`, `scope=invoke`); das
+  Backend-Token wird nicht durchgereicht.
 
 ## Architektur
 
@@ -150,11 +155,11 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
 
 | Komponente | Rolle im Auth-Modell |
 |---|---|
-| `webui` (nginx) | Statische SPA und Reverse-Proxy; keine Token-Prüfung, keine Session-Kenntnis. Reicht `/api/*` und `/otel/*` an `frontend` weiter. |
+| `webui` (nginx) | Statische SPA und Reverse-Proxy; keine Token-Prüfung, keine Session-Kenntnis. Reicht `/api/*` und die OTLP-Pfade `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs` an `frontend` weiter; alle anderen `/otel/`-Pfade antworten `404` (`services/webui/nginx.conf`). |
 | `frontend` (BFF) | Session-Inhaber und lokaler Token-Aussteller. Prüft Browser-Sessions und CSRF, setzt den Eigentümer aus der Session, stellt JWKS bereit und ruft Backend und OTLP-Eingang mit dienst-internen Tokens auf. |
 | `backend` | Prüft Bearer-Tokens mit `aud=backend` selbst, leitet `owner_sub`/`owner_name` aus dem verifizierten Token ab, validiert Eingaben, persistiert und publiziert. |
-| `calcops` (`calc-add` usw.) | Reine Rechenfunktion ohne Benutzerkontext. Die Bearer-Prüfung mit `aud=calcops` und Scope `invoke` ist geplant; aktuell ist `/compute` im `core_net` noch ohne Token-Prüfung erreichbar. |
-| OTLP-Eingang | Das Frontend proxyt den Browser-OTLP-Pfad nur nach gültiger Session und leitet ihn mit einem `aud=otlp-collector`-Token an den Collector weiter. Die Sender (`frontend`/`backend`/`calcops`) holen sich Workload-Tokens per Client-Credentials vom Frontend. Der Collector prüft die Eingänge (gRPC 4317, HTTP 4318) per OIDC-Authenticator (Issuer Frontend, `aud=otlp-collector`); die Stack-Verifikation läuft noch. `pg_otel` bleibt eine offene Ausnahme (siehe [Restrisiken und offene Punkte](#restrisiken-und-offene-punkte)). |
+| `calcops` (`calc-add` usw.) | Reine Rechenfunktion ohne Benutzerkontext. `/compute` verlangt ein Bearer-Token mit `aud=calcops` und Scope `invoke` und prüft es selbst (fail closed). |
+| OTLP-Eingang | Das Frontend proxyt den Browser-OTLP-Pfad nur nach gültiger Session und leitet ihn mit einem `aud=otlp-collector`-Token an den Collector weiter. Die Sender (`frontend`/`backend`/`calcops`) holen sich Workload-Tokens per Client-Credentials vom Frontend. Der Collector prüft die Eingänge (gRPC 4317, HTTP 4318) über TLS per OIDC-Authenticator (Issuer Frontend, `aud=otlp-collector`); die Stack-Verifikation ist erfolgt (ohne Bearer `401`, mit gültigem Token `200`). `pg_otel` nutzt die Ausnahme `otlp/pg` (Port 4319, unauthentifiziert, nie am Host veröffentlicht, erreichbar aus `core_net` und – wegen des Scraping-Zugangs – technisch auch aus `edge_net`) und bleibt offen; für die Nginx-Telemetrie gilt analog die Ausnahme `otlp/nginx` (gRPC-Port 4320, unauthentifiziert, nur Traces, nie am Host veröffentlicht), wobei die Nginx-Seite an das Klartext-Relay des Frontends auf 4317 sendet. Das Restrisiko ist in [`security.md`](security.md) und [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md) dokumentiert (siehe [Restrisiken und offene Punkte](#restrisiken-und-offene-punkte)). |
 | `db` (PostgreSQL) | Speichert `users`, `sessions` und `calculations`; die native DB-Auth mit getrennten DB-Rollen bleibt bestehen. |
 | `mq` (Redis) | Unverändert; kein Benutzerkontext im Stream-Payload außer dem bereits serverseitig gesetzten Eigentümer im Berechnungsdatensatz. |
 
@@ -172,7 +177,7 @@ proxied) und antworten JSON. Zustandsändernde Requests erfordern
 
 | Methode/Pfad | Auth | Zweck |
 |---|---|---|
-| `POST /api/login` | keine (Spezifikation: rate-limitiert) | Anmeldung; setzt Session- und CSRF-Cookie, liefert `{"user":{"name":"…","role":"…"}}` |
+| `POST /api/login` | keine (rate-limitiert: 5 Versuche je 60 s pro Client-Adresse und Benutzername, `429` mit `Retry-After`) | Anmeldung; setzt Session- und CSRF-Cookie, liefert `{"user":{"name":"…","role":"…"}}` |
 | `POST /api/logout` | Session + CSRF | Beendet die aktuelle Session, löscht beide Cookies (`204`) |
 | `GET /api/session` | Session | Aktuelle Identität/Rolle für die UI-Initialisierung |
 | `POST /api/calculate` | Session + CSRF | Berechnung wie bisher; Eigentümer aus der Session |
@@ -214,13 +219,13 @@ Namen bleiben unverändert (`ON CONFLICT DO NOTHING`).
 | Aufruf | Auth-Vertrag |
 |---|---|
 | `frontend` → `backend`, SOAP `POST /ws/calculator` | `Authorization: Bearer <jwt>` mit `aud=backend`, `typ=at+jwt`; Identität (`sub`, `name`) reist im Token, der SOAP-Body erhält kein Client-`owner`-Feld |
-| `backend` → `calcops`, `POST /compute` | *Geplant:* `Authorization: Bearer <jwt>` mit `aud=calcops`, `scope=invoke`, `typ=at+jwt`; der bestehende JSON-Vertrag (`operand_a`, `operand_b`) bleibt unverändert |
+| `backend` → `calcops`, `POST /compute` | `Authorization: Bearer <jwt>` mit `aud=calcops`, `scope=invoke`, `typ=at+jwt`; das Token stammt aus dem RFC-8693-Token-Exchange am BFF. Der bestehende JSON-Vertrag (`operand_a`, `operand_b`) bleibt unverändert |
 | `frontend` → OTLP-Collector | `Authorization: Bearer <jwt>` mit `aud=otlp-collector`, `typ=at+jwt` |
-| Sender (`frontend`/`backend`/`calcops`) → OTLP-Collector | Kurzlebige Workload-Tokens (`aud=otlp-collector`) per Client-Credentials über `POST /auth/workload-token` am Frontend; Konfiguration über `credentials_from_env` (`OTLP_TOKEN_URL`, `OTLP_CLIENT_ID`, `OTLP_CLIENT_SECRET`), ohne Konfiguration unauthentifiziert (lokale Entwicklung) |
+| Sender (`frontend`/`backend`/`calcops`) → OTLP-Collector | Kurzlebige Workload-Tokens (`aud=otlp-collector`) per Client-Credentials über `POST /auth/workload-token` am Frontend; Konfiguration über `credentials_from_env` (`OTLP_TOKEN_URL`, `OTLP_CLIENT_ID`, `OTLP_CLIENT_SECRET`, CA über `OTLP_CA_CERT_FILE`). Ohne diese Konfiguration baut der Sender einen ungesicherten Kanal ohne Token auf; gegen die TLS+OIDC-Eingänge schlägt der Export fehl |
 
 Token-Fluss für eine Berechnung: Browser (Session-Cookie) → Frontend
 (Bearer, `aud=backend`) → Backend → (RFC-8693-Token-Exchange am BFF,
-`POST /auth/token-exchange`; vorgesehen) → calcops-Token (`aud=calcops`,
+`POST /auth/token-exchange`) → calcops-Token (`aud=calcops`,
 `scope=invoke`) → calcops. Sender → Collector: Workload-Token
 (`aud=otlp-collector`).
 
@@ -300,21 +305,26 @@ Die Tabellen entstehen über die Migrationen in
 | XSS im Browser liest Tokens aus | Session-Cookie ist `HttpOnly`; Access-Tokens erscheinen nicht in JavaScript, `localStorage`/`sessionStorage` oder URLs. Skript aus fremdem Kontext kommt an die Session-ID nicht heran. |
 | CSRF: angesteuerte zustandsändernde Requests mit fremdem Cookie | `SameSite=Lax` auf beiden Cookies plus Double-Submit: `X-CSRF-Token`-Header wird mit dem serverseitigen Session-Secret verglichen; beide Werte entstehen bei jedem Login neu. |
 | Session-Diebstahl / DB-Leak von Sessions | In der DB steht nur der SHA-256-Hash der Session-ID; absolute Lebensdauer (12 h) und Inaktivitätsgrenze (30 min) werden serverseitig erzwungen; Logout sowie Rollenwechsel, Deaktivierung und Passwortänderung über die Admin-Endpunkte invalidieren serverseitig. |
-| Missbrauch gestohlener oder fremder Dienst-Tokens | RS256-Signatur über JWKS, Prüfung von `iss`, `exp`, `aud`, `typ=at+jwt` durch jeden Empfänger selbst, kurze TTL (60 s), genau eine Audience je Token; calcops wird zusätzlich `scope=invoke` verlangen. Kein Token für einen Empfänger gilt bei einem anderen. |
+| Missbrauch gestohlener oder fremder Dienst-Tokens | RS256-Signatur über JWKS, Prüfung von `iss`, `exp`, `aud`, `typ=at+jwt` durch jeden Empfänger selbst, kurze TTL (60 s), genau eine Audience je Token; calcops verlangt zusätzlich `scope=invoke`. Kein Token für einen Empfänger gilt bei einem anderen. |
 | Passwort-Diebstahl (DB-Leak) | Argon2id-Hash mit OWASP-Richtwert (`time_cost=3`, `memory_cost=65536` KiB, `parallelism=4`), zufälliges Salt je Passwort; Klartext verlässt die Hashfunktion nie. |
 | Leaks über Logs und Fehlermeldungen | Logs enthalten keine Passwörter, Session-IDs, Bearer-Tokens, CSRF-Secrets oder Signierschlüssel; erlaubt sind pseudonyme Felder (`user_id`/`owner_sub`, Rolle, Request-ID, Ergebniscode). Fehlermeldungen sind deutsch, knapp und einheitlich (`401` beim Login, `404` beim Einzelabruf). Das OTLP-Minting ist pro Nutzer rate-limitiert (30 Anfragen je 60-s-Fenster, `429` mit `Retry-After`); für `/api/` greift zusätzlich das allgemeine Gateway-Limit aus [`security.md`](security.md). |
 | Existenzprobe über Fehlercodes | Fremde, verborgene und nicht vorhandene Einträge antworten identisch mit `404`; Login-Fehler sind unabhängig von der Ursache einheitlich. |
 
 ### Restrisiken und offene Punkte
 
-- **Direktaufruf im `core_net`:** Solange calcops keine Token-Prüfung hat,
-  kann ein Akteur mit Netz-Zugang im `core_net` diesen Dienst ohne Token
-  erreichen. Die Schutzmaßnahme ist geplant (Umsetzungsstand). Der
-  Collector prüft die OTLP-Eingänge per OIDC-Authenticator; die
+- **Direktaufruf im `core_net`:** calcops verlangt ein Bearer-Token mit
+  `aud=calcops` und Scope `invoke`; ohne gültiges Token antwortet
+  `/compute` mit `401`, bei unzureichendem Scope mit `403`. Ein Akteur mit
+  Netz-Zugang im `core_net` kann den Dienst damit nicht mehr ohne Token
+  aufrufen. Der Collector prüft die OTLP-Eingänge per OIDC-Authenticator; die
   DB-Telemetrie über `pg_otel` (OTLP/HTTP) bleibt eine offene Ausnahme:
   Belegt ist nur die GUC `otel.otlp_headers` (nur Superuser) für statische
   Header, ohne Token-Refresh/OIDC-Client-Flow. Die Collector-Prüfung wird
-  dafür nicht global abgeschaltet; die Stack-Verifikation läuft noch.
+  dafür nicht global abgeschaltet; die Stack-Verifikation der Eingänge
+  4317/4318 ist erfolgt (ohne Bearer `401`, mit gültigem Token `200`, TLS).
+  Für Nginx-Traces gilt analog die unauthentifizierte Ausnahme `otlp/nginx`
+  auf Port 4320 (nur Traces, nie am Host veröffentlicht), erreichbar über das
+  Klartext-Relay des Frontends auf 4317.
 - **Kein TLS-Zwang lokal:** Ohne TLS fehlt das `Secure`-Attribut am Cookie;
   ein Netz-Angreifer außerhalb des Stacks könnte Session-Cookies im
   Klartext abfangen. Für gehärteten Betrieb ist eine TLS-Terminierung
@@ -322,11 +332,12 @@ Die Tabellen entstehen über die Migrationen in
 - **Replay innerhalb der TTL:** Ein gestohlenes kurzlebiges Token ist bis
   zu seiner Ablaufzeit (60 s) gültig; es gibt keine Replay-Sperre (etwa
   per `jti`). Die kurze Lebensdauer begrenzt das Fenster.
-- **Kein dediziertes Login-Rate-Limit in der Anwendung:** Die Spezifikation
-  sieht ein Rate-Limit für `POST /api/login` vor; im Frontend-Code gibt es
-  dafür keinen eigenen Limiter (es greift nur das allgemeine Gateway-Limit
-  für `/api/` aus [`security.md`](security.md)). Brute-Force-Schutz auf
-  Kontoebene ist offen.
+- **Login-Rate-Limit, aber keine Kontosperre:** `POST /api/login` ist in der
+  Anwendung rate-limitiert: 5 Versuche je 60 s pro Client-Adresse und
+  normalisiertem Benutzernamen, danach `429` mit `Retry-After`; nach einem
+  erfolgreichen Login wird der Zähler zurückgesetzt. Zusätzlich greift das
+  allgemeine Gateway-Limit für `/api/` aus [`security.md`](security.md).
+  Eine Kontosperre oder ein exponentieller Backoff auf Kontoebene ist offen.
 - **Schlüsselrotation:** Eine Instanz veröffentlicht genau einen Schlüssel;
   Rotation mit mehreren aktiven `kid`s ist vorgesehen, in Phase 1 aber
   manuell über die Laufzeit-Erzeugung bzw. ein geladenes PEM.
@@ -349,8 +360,8 @@ Die Tabellen entstehen über die Migrationen in
   `False` statt einer Ausnahme.
 - **Token-Aussteller und JWKS:** Das Frontend stellt RS256-Tokens mit
   `typ=at+jwt` und je einer Audience aus (`aud=backend`,
-  `aud=otlp-collector`; `scope` ist im Aussteller bereits unterstützt) und
-  veröffentlicht die öffentliche JWKS unter `GET /auth/jwks`.
+  `aud=otlp-collector`, `aud=calcops` über den Token-Exchange; `scope` wird
+  unterstützt) und veröffentlicht die öffentliche JWKS unter `GET /auth/jwks`.
 - **Backend-Bearer-Prüfung:** `POST /ws/calculator` verlangt ein
   `aud=backend`-Token, prüft Signatur/Claims selbst (JWKS-Abruf mit
   einmaligem Reload bei unbekanntem `kid`, fail closed), verlangt eine
@@ -377,27 +388,50 @@ Die Tabellen entstehen über die Migrationen in
   (30/60 s, `429` mit `Retry-After`). Der Endpunkt `GET /api/otlp/token`
   aus der Spezifikation ist dafür nicht vorhanden; der Proxy-Pfad ist die
   gewählte Variante bei gleichem Token-Vertrag.
+- **Collector-OIDC-Prüfung:** Die OTLP-Eingänge (gRPC 4317, HTTP 4318) sind
+  per TLS und OIDC-Authenticator geschützt (Issuer Frontend,
+  `aud=otlp-collector`, JWKS über
+  `GET /.well-known/openid-configuration`). Die Stack-Verifikation ist
+  erfolgt: ohne Bearer `401`, mit gültigem Token `200`, TLS end-to-end
+  belegt.
+- **calcops-Prüfung und Token-Exchange:** `POST /compute` verlangt
+  `aud=calcops` mit Scope `invoke` und prüft das Token selbst (fail
+  closed; `401` ohne gültiges Token, `403` bei unzureichendem Scope). Der
+  Worker tauscht das geprüfte Backend-Subjekt-Token per RFC-8693 am BFF
+  (`POST /auth/token-exchange`) gegen ein verengtes calcops-Token; kein
+  Passthrough des Backend-Tokens.
+- **Tests:** Unit-, Integrations-, Playwright-E2E- und Negativtests gemäß
+  der Teststrategie der Spezifikation (Abschnitt 9) sind vorhanden
+  (`tests/unit/`, `tests/integration/`, `tests/e2e/`; TASK-27.10,
+  TASK-27.10.1 und TASK-27.10.2 sind abgeschlossen).
 
 ### Geplant / offen
 
-- **calcops-Prüfung und Token-Exchange:** `POST /compute` soll
-  `aud=calcops` mit `scope=invoke` verlangen (fail closed). Dafür ist ein
-  RFC-8693-Token-Exchange am BFF vorgesehen (`POST /auth/token-exchange`),
-  kein Passthrough des Backend-Tokens. Aktuell sendet der Backend-Client
-  kein `Authorization`-Header und calcops prüft keines.
-- **Collector-seitige Prüfung:** Der Collector ist mit einem
-  OIDC-Authenticator für die OTLP-Eingänge (gRPC 4317, HTTP 4318)
-  konfiguriert (Issuer Frontend, `aud=otlp-collector`, JWKS über
-  `GET /.well-known/openid-configuration`); die Stack-Verifikation
-  (Auth end-to-end) läuft noch. Die `pg_otel`-DB-Telemetrie bleibt eine
-  offene Ausnahme (nur statische Header per `otel.otlp_headers`, kein
-  Token-Refresh/OIDC-Client-Flow) — Details in
+- **`pg_otel`-Ausnahme:** Die DB-Telemetrie sendet an den Receiver
+  `otlp/pg` (Port 4319, unauthentifiziert, nie am Host veröffentlicht,
+  erreichbar aus `core_net` und – wegen des Scraping-Zugangs – technisch
+  auch aus `edge_net`), weil `pg_otel` keine kurzlebigen OIDC-Tokens
+  erneuern kann. Das Restrisiko ist in
+  [`security.md`](security.md) und
+  [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md) dokumentiert.
+  Belegt sind nur statische Header per `otel.otlp_headers` (Superuser),
+  ohne Token-Refresh/OIDC-Client-Flow; die Prüfung der Eingänge
+  4317/4318 bleibt davon unberührt. Details in
   [Observability](observability.md).
-- **Integration- und E2E-Tests:** Die Unit-Tests der Auth-Module
-  (Passwörter, Sessions, Token, Backend-Prüfung, Historien-Leseregeln,
-  OTLP-Pfad) sind vorhanden; die in der Spezifikation (Abschnitt 9)
-  vorgesehenen Integrations-, Playwright- und Negativtests gegen den
-  laufenden Stack stehen noch aus.
+
+### Nachweise (historisch)
+
+Die folgenden Nachweisdateien unter [`nachweise/`](nachweise/) stammen aus
+einem Lauf vom 2026-12-16 (Git-HEAD `97bc9ad`) und belegen den Stand genau
+dieses Laufs, nicht den aktuellen Stand:
+
+- [`nachweise/auth-unit-tests.txt`](nachweise/auth-unit-tests.txt) (`470 passed`)
+- [`nachweise/auth-integration-test.txt`](nachweise/auth-integration-test.txt) (`11 passed`)
+- [`nachweise/auth-ruff.txt`](nachweise/auth-ruff.txt) (`All checks passed!`)
+- [`nachweise/auth-pyright.txt`](nachweise/auth-pyright.txt) (`0 errors, 0 warnings, 0 informations`)
+
+Der Testbestand ist seither gewachsen (zuletzt 588 Unit-Tests); für die
+Abnahme zählt der aktuelle `main`-Stand, nicht diese Dateien.
 
 ## Quellen
 

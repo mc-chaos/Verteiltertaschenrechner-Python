@@ -1,7 +1,7 @@
 # Design-Spezifikation: Authentifizierung, Rollen und per-User-Historie
 
 - **Datum:** 2026-12-15
-- **Status:** Entwurf (freigabebedürftig)
+- **Status:** Umgesetzt (Phase 1, akzeptiert)
 - **Geltungsbereich:** Ergänzung der bestehenden Spezifikation `2026-12-06-verteilter-taschenrechner-design.md` und `2026-12-09-calcops-design.md`.
 - **Referenzen (Schwesterprojekte, nur gelesen):** `Verteilter-Taschenrechner-rust/docs/` (`design-auth.md`, `fine-concept-auth.md`, `pdr-0002-auth-rollen-und-per-user-historie.md`, `adr-0002-auth-idp-tls.md`, `SPECS.md` §15, `security.md`, `threat-model.md`) sowie `Verteilter-Taschenrechner-Java/docs/` (SPECS.md, ADR-001..009, PDR-README, `nachweise/`). Die dort beschriebenen Auth-Muster (Rauthy/OIDC, BFF-Session, Rollen `admin`/`user`, `owner_sub`/`owner_name`/`status`, Token-Exchange, OTLP-Audience) sind die Vorlage; die bewussten Abweichungen stehen in Abschnitt 11.
 
@@ -182,7 +182,7 @@ CREATE INDEX IF NOT EXISTS idx_calculations_owner_created
 - `owner_name`: nur Anzeige, keine Berechtigungsquelle.
 - `status`: `done` (Ergebnis vorhanden), `error` (berechnet/persistiert als Fehlerfall gemäß Vertrag), `timeout` (kein Stream-Ergebnis im Wartefenster; Eintrag für den Eigentümer sichtbar).
 - **Migration Alt-Daten:** bestehende Einträge ohne Eigentümer werden `admin` zugeordnet (`owner_sub`/`owner_name` des Admin-Kontos). Nichts wird gelöscht oder verborgen. Danach gelten die Anzeige- und Retention-Regeln.
-- **Retention (Phase-1-Regel, konsistent mit PDR):** die Begrenzung „neueste 10“ gilt für die Anzeige pro `user`; ob eine automatische Lösch-Retention zusätzlich läuft, wird in TASK-27.3 konkretisiert. Einträge von `admin` werden nicht automatisch getrimmt.
+- **Retention (Phase-1-Regel, konsistent mit PDR):** die Begrenzung „neueste 10“ gilt für die Anzeige pro `user`. Eine automatische Lösch-Retention ist in Phase 1 bewusst **nicht** umgesetzt (TASK-27.3 ist abgeschlossen; der Code enthält keine automatische Löschung): Einträge bleiben bis zu einer manuellen Löschung erhalten. Einträge von `admin` werden nicht automatisch getrimmt.
 
 ## 7. Sicherheitsanforderungen
 
@@ -244,9 +244,9 @@ Die Phasen bauen aufeinander auf (Datenmodell zuerst). Schnittstellen werden üb
 
 - Konkrete Argon2id-Parameter (Memory/Iterationen/Parallelismus) werden in TASK-27.6 anhand der Laufzeitumgebung festgelegt und im Code als Konstanten dokumentiert.
 - Ob OTLP in Phase 1 per Frontend-Proxy mit Session-Prüfung oder per gemintetem Browser-Token umgesetzt wird, entscheidet die Implementierung in TASK-27.9 bei gleichem Prüfvertrag.
-- Ob eine automatische DB-Retention (Löschen alter `user`-Einträge jenseits der neuesten 10) zusätzlich zur Anzeigegrenze erfolgt, wird in TASK-27.3 festgelegt.
+- Automatische DB-Retention: entschieden – in Phase 1 **keine** automatische Löschung alter `user`-Einträge jenseits der neuesten 10 (nur Anzeigegrenze; TASK-27.3 abgeschlossen, Code ohne Retention-Löschung). Die Historie bleibt bis zu einer manuellen Löschung erhalten.
 - Schlüsselrotation für den lokalen Aussteller (mehrere aktive `kid`s) ist vorgesehen, aber operativ in Phase 1 manuell.
 
 ---
 
-*Status: Entwurf. Umsetzung erst nach Freigabe gemäß Workflow.*
+*Status: Umgesetzt (Phase 1, akzeptiert). Referenziert von ADR-009, ADR-010 und ADR-011; Umsetzungsstand siehe [`docs/auth.md`](../../auth.md).*
