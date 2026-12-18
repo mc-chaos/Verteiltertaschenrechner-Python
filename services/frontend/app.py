@@ -75,6 +75,7 @@ from services.frontend.otel_gateway import (
     OtelGateway,
     OtelGatewayProtocol,
     OtelGatewayUnavailableError,
+    build_otel_http_client,
 )
 from services.frontend.recent_records import (
     DatabasePool,
@@ -609,7 +610,10 @@ async def _start_runtime(
             )
 
     if services.otel_gateway is None:
-        otel_http = httpx.AsyncClient(timeout=settings.otel_request_timeout)
+        otel_http = build_otel_http_client(
+            timeout=settings.otel_request_timeout,
+            ca_cert_file=settings.otlp_ca_cert_file,
+        )
         services.otel_gateway = OtelGateway(
             otel_http,
             traces_url=settings.otel_traces_url,

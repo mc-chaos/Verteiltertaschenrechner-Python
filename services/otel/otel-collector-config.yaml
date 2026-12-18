@@ -1,6 +1,7 @@
 # OpenTelemetry-Collector-Konfiguration (contrib 0.114.0).
-# Der Collector laeuft ausschliesslich im internen core_net und exportiert
-# Traces, Metriken und Logs an otel-tui. Zugangsdaten kommen aus der Umgebung.
+# Der Collector laeuft in core_net und edge_net (letzteres nur zum Scrapen von
+# webui:8081/stub_status; kein Host-Port) und exportiert Traces, Metriken und
+# Logs an otel-tui. Zugangsdaten kommen aus der Umgebung.
 receivers:
   # OTLP-Eingang nur mit gueltigem RS256-Token des Frontends (aud=otlp-collector).
   # Hinweis: Browser-OTLP kommt ueber den Frontend-Proxy mit gemintetem Token,
@@ -25,12 +26,22 @@ receivers:
   # pg_otel exportiert per OTLP/HTTP, kann aber keine kurzlebigen OIDC-Tokens
   # erneuern (kein Token-Refresh). Deshalb dieser eigene HTTP-Port OHNE auth.
   # Der Haupt-Eingang 4317/4318 bleibt OIDC-geschuetzt; 4319 ist
-  # ausschliesslich fuer pg_otel im internen core_net gedacht und wird nur im
-  # Compose-Netz veroeffentlicht, nie am Host.
+  # unauthentifiziert, nicht am Host veroeffentlicht und erreichbar aus core_net
+  # und (wegen des Scraping-Zugangs) auch aus edge_net; Restrisiko dokumentiert
+  # in docs/security.md/ADR-012.
   otlp/pg:
     protocols:
       http:
         endpoint: 0.0.0.0:4319
+  # Bewusste, dokumentierte Ausnahme fuer die Nginx-Telemetrie: der OTel-
+  # Exporter der Nginx-Seite kann weder TLS noch kurzlebige OIDC-Tokens
+  # erneuern. Deshalb dieser eigene gRPC-Port OHNE auth und OHNE tls, nur in
+  # der traces-Pipeline. 4320 ist nicht am Host veroeffentlicht; erreichbar
+  # aus core_net/edge_net; Restrisiko dokumentiert in docs/security.md/ADR-012.
+  otlp/nginx:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4320
   postgresql:
     endpoint: db:5432
     transport: tcp
@@ -84,7 +95,8 @@ extensions:
   # stehen direkt unter oidc; eine providers-Liste kennt der Authenticator
   # nicht ("invalid keys: providers").
   # pg_otel kann keine OIDC-Tokens erneuern; fuer die DB-Telemetrie gibt es
-  # deshalb den unauthentifizierten Receiver otlp/pg (nur core_net, s. o.).
+  # deshalb den unauthentifizierten Receiver otlp/pg (nicht am Host
+  # veroeffentlicht; erreichbar aus core_net und edge_net, s. o.).
   oidc:
     issuer_url: ${env:OTEL_OIDC_ISSUER_URL}
     audience: otlp-collector
@@ -124,6 +136,7 @@ service:
       receivers:
         - otlp
         - otlp/pg
+        - otlp/nginx
       processors:
         - memory_limiter
         - filter/drop_healthz
