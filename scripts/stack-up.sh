@@ -220,7 +220,10 @@ EOF
   chmod 644 "${ca_crt}" "${server_crt}"
 
   # Nur diese Kopien werden gemountet: Sender sehen ausschliesslich ca.crt,
-  # der Collector nur Server-Zertifikat und -Schluessel.
+  # der Collector nur Server-Zertifikat und -Schluessel. Alte Kopien zuerst
+  # entfernen: nach dem chown auf UID 10001 darf der Host-User sie nicht mehr
+  # ueberschreiben.
+  rm -f "${ca_dir}"/* "${server_dir}"/*
   install -m 644 "${ca_crt}" "${ca_dir}/"
   install -m 644 "${server_crt}" "${server_dir}/"
   install -m 600 "${server_key}" "${server_dir}/"
@@ -233,6 +236,19 @@ grant_otlp_tls_access() {
   local ca_dir="${tls_dir}/ca"
   local server_dir="${tls_dir}/server"
 
+  # Zuerst labeln, dann chown: nach dem chown gehoeren die Dateien dem
+  # Collector-User und chcon als Host-User scheitert mit EPERM.
+  if command -v chcon >/dev/null 2>&1; then
+    if ! chcon -t container_file_t "${ca_dir}" "${server_dir}" \
+      "${ca_dir}"/* "${server_dir}"/*; then
+      printf 'WARNUNG: SELinux-Label container_file_t fuer %s oder %s konnte nicht gesetzt werden; ohne passendes Label kann der Container die Dateien evtl. nicht lesen.\n' \
+        "${ca_dir}" "${server_dir}" >&2
+    fi
+  else
+    printf 'WARNUNG: chcon fehlt; SELinux-Label fuer %s und %s nicht gesetzt.\n' \
+      "${ca_dir}" "${server_dir}" >&2
+  fi
+
   if command -v podman >/dev/null 2>&1; then
     if ! podman unshare chown 10001:10001 "${server_dir}"/*; then
       printf 'WARNUNG: podman unshare chown fuer %s fehlgeschlagen; der Collector kann die TLS-Dateien evtl. nicht lesen.\n' \
@@ -241,16 +257,6 @@ grant_otlp_tls_access() {
   else
     printf 'WARNUNG: podman fehlt; Besitzer der TLS-Dateien unter %s nicht gesetzt.\n' \
       "${server_dir}" >&2
-  fi
-
-  if command -v chcon >/dev/null 2>&1; then
-    if ! chcon -t container_file_t "${ca_dir}"/* "${server_dir}"/*; then
-      printf 'WARNUNG: SELinux-Label container_file_t fuer %s oder %s konnte nicht gesetzt werden.\n' \
-        "${ca_dir}" "${server_dir}" >&2
-    fi
-  else
-    printf 'WARNUNG: chcon fehlt; SELinux-Label fuer %s und %s nicht gesetzt.\n' \
-      "${ca_dir}" "${server_dir}" >&2
   fi
 }
 
