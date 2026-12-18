@@ -153,7 +153,7 @@ bash .githooks/autohook.sh install
 
 Details und Prüfungen: [`quality.md`](quality.md).
 
-## 7. Schreibhoheit
+## Schreibhoheit
 
 Die folgende Tabelle ist für dieses Projekt verbindlich.
 

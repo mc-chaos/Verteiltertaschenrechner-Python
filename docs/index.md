@@ -45,10 +45,10 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 
 ## Spezifikation und Plan
 
-- [`superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md)
+- [`superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md) (historisch, 2026-12-06)
 - [`superpowers/specs/2026-12-09-calcops-design.md`](superpowers/specs/2026-12-09-calcops-design.md)
 - [`superpowers/specs/2026-12-15-auth-multiuser-design.md`](superpowers/specs/2026-12-15-auth-multiuser-design.md)
-- [`superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md`](superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md)
+- [`superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md`](superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md) (historisch, 2026-12-06)
 
 Für Authentifizierung, Rollen und per-User-Historie ist die Hauptspezifikation
 von 2026-12-06 nicht mehr maßgeblich: Sie führt „Authentifizierung“ noch als

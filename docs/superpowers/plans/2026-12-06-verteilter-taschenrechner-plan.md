@@ -1,5 +1,8 @@
 # Verteilter Taschenrechner (Python) Implementation Plan
 
+> **Hinweis:** Historischer Plan vom 2026-12-06; die aktuelle Architektur steht
+> in [`architecture.md`](../../architecture.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Baue einen vollständig containerisierten, selbstgeschlossenen verteilten Taschenrechner (`webui`, `frontend`, `backend`, `db`, `mq` + `otel-collector`, `oteltui`) mit SOAP-1.1-Backend-Kommunikation, Single-Port-Isolierung (`edge_net`/`core_net`), durchgängigem OpenTelemetry-Tracing bis `otel-tui` und lückenloser Testpyramide (Unit, Integration, Playwright-E2E).

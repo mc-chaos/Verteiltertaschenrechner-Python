@@ -22,7 +22,6 @@ backlog task edit TASK-1 -s "Done"
 
 ## Status
 
-- **Draft:** Idee, noch nicht bereit.
 - **To Do:** spezifiziert und umsetzbar.
 - **In Progress:** aktiv in Bearbeitung.
 - **Done:** abgeschlossen, getestet, integriert.

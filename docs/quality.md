@@ -72,7 +72,7 @@ Haupt-Checkout als auch in verlinkten Worktrees.
 .venv/bin/pyright
 .venv/bin/pytest tests/unit -v
 shellcheck scripts/*.sh .githooks/autohook.sh .githooks/hooks/*/*
-taplo check pyproject.toml
+taplo check pyproject.toml uv.toml
 bats tests/unit/test_doctor_and_hooks.bats
 bats tests/unit/test_stack_up_secrets.bats
 scripts/doctor.sh
@@ -122,10 +122,10 @@ Dependabot-Major-Bumps werden bewusst selbst migriert statt blind gemergt.
 
 Umgesetzt:
 
-- `.github/dependabot.yml`: `uv` wöchentlich (Gruppen `opentelemetry-*` und
-  `dev-dependencies`), `github-actions` wöchentlich; `docker` bewusst nicht, weil
-  Dependabot nur Dockerfile-artige Dateien erkennt und die Images `Containerfile`
-  heißen.
+- `.github/dependabot.yml`: `uv` wöchentlich (Gruppe `opentelemetry` mit Muster
+  `opentelemetry-*` und Gruppe `dev-dependencies`), `github-actions` wöchentlich;
+  `docker` bewusst nicht, weil Dependabot nur Dockerfile-artige Dateien erkennt
+  und die Images `Containerfile` heißen.
 - `.github/workflows/codeql.yml`: Python, `security-extended`, PR + Push auf
   `main` + wöchentlich, Actions SHA-gepinnt.
 - `.github/workflows/dependency-review.yml`: nur Pull Requests,

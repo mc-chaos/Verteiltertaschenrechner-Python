@@ -1,8 +1,8 @@
 # Design-Spezifikation: Verteilter Taschenrechner (Python)
 
 - **Datum:** 2026-12-06
-- **Status:** Freigegeben (inkl. Update 5.1 Zero-Collector-Expose & Update 5.4 SOAP Frontend→Backend, rein lokaler Git-Workflow)
-- **Projektpfad:** `/home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python`
+- **Status:** Historisch; aktuelle Architektur in [`architecture.md`](../../architecture.md), [ADR-006](../../adr/ADR-006-berechnungs-microservices.md) und [ADR-012](../../adr/ADR-012-collector-edge-net-and-otlp-tls.md). Ursprünglich freigegeben (inkl. Update 5.1 Zero-Collector-Expose & Update 5.4 SOAP Frontend→Backend, rein lokaler Git-Workflow)
+- **Projektpfad:** `<git-root>`
 
 ---
 

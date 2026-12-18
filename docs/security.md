@@ -2,8 +2,10 @@
 
 ## Leitlinien
 
-1. **Minimale Exposition:** Einziger zum Host exponierter Port ist die WebUI auf
-   Loopback (`http://localhost:8080`). `frontend`, `backend`, `calc-add`,
+1. **Minimale Exposition:** Einziger vom Compose-Stack exponierter Port ist die
+   WebUI auf Loopback (`http://localhost:8080`); der optionale Debug-Port `4319`
+   des `otel-mcp` ist separat dokumentiert
+   ([ADR-004](adr/ADR-004-otel-mcp-debug-exporter.md)). `frontend`, `backend`, `calc-add`,
    `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und
    `oteltui` sind nur intern erreichbar. Die vier calcops-Dienste erhalten
    keinen Host-Port.
@@ -24,7 +26,7 @@
    oh-my-opencode-Konfiguration versioniert (`.opencode/oh-my-opencode-slim.json`
    und `.opencode/oh-my-opencode-slim/`); alle übrigen Inhalte bleiben
    ignoriert. Die Schreibhoheit liegt bei `warden`
-   ([workflow.md](workflow.md#7-schreibhoheit)).
+   ([workflow.md](workflow.md#schreibhoheit)).
 
 Der `stub_status` ist ausschließlich im internen Netz erreichbar: `webui`
 liefert ihn auf dem zweiten Listener `8081` unter `location = /stub_status`;
@@ -70,8 +72,8 @@ explizit mit `user: "10001:10001"` gestartet.
 Das Nginx-Gateway begrenzt Anfragen an `/api/` pro Client-Adresse auf
 `30r/s`; ein Burst von 60 Anfragen wird ohne Verzögerung weitergeleitet
 (`burst=60 nodelay`). Überschreitungen erhalten HTTP `429`. Dieses Limit
-verwendet eine eigene Zone und gilt zusätzlich zum separaten Limit für
-`/otel/v1/traces`.
+verwendet eine eigene Zone und gilt zusätzlich zum separaten Limit für alle
+OTLP-Ingest-Pfade `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs`.
 
 ## Gehärteter OTLP-Pfad
 
