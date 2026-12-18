@@ -119,6 +119,15 @@ def _cookie_header(response: httpx.Response, name: str) -> str:
     return matches[0]
 
 
+def _cookie_attributes(header: str) -> set[str]:
+    """Liefert die Attributnamen eines ``Set-Cookie``-Headers in Kleinschreibung."""
+    return {
+        attribute.split("=", 1)[0].strip().lower()
+        for attribute in header.split(";")[1:]
+        if attribute.strip()
+    }
+
+
 class FakeUserRepository:
     """Ersatz für ``UserRepository`` mit aufgezeichneten Zugriffen."""
 
@@ -276,6 +285,52 @@ async def test_login_sets_session_and_csrf_cookies_for_valid_credentials() -> No
     assert "httponly" not in csrf_cookie
     assert "samesite=lax" in csrf_cookie
     assert "path=/" in csrf_cookie
+
+
+async def test_login_sets_secure_cookies_for_forwarded_https() -> None:
+    """``X-Forwarded-Proto: https`` des vertrauenswürdigen Proxys setzt ``Secure``.
+
+    Hinter einer TLS-terminierenden Nginx ist das Request-Scheme ``http``; nur
+    das Proxy-Signal zeigt, dass der Browser über HTTPS spricht.
+    """
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/login",
+            headers={"X-Forwarded-Proto": "https"},
+            json={"username": "ada", "password": "geheim123"},
+        )
+
+    assert response.status_code == 200
+    for name in (_SESSION_COOKIE, _CSRF_COOKIE):
+        attributes = _cookie_attributes(_cookie_header(response, name))
+        assert "path" in attributes, f"Kein Cookie-Attribut geparst für {name}: {attributes}"
+        assert "secure" in attributes, f"Secure fehlt für {name}: {attributes}"
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-Forwarded-Proto": "http"}])
+async def test_login_cookies_stay_insecure_without_forwarded_https(
+    headers: dict[str, str],
+) -> None:
+    """Ohne https-Signal bleibt ``Secure`` weg, damit lokales HTTP weiter funktioniert."""
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/login",
+            headers=headers,
+            json={"username": "ada", "password": "geheim123"},
+        )
+
+    assert response.status_code == 200
+    for name in (_SESSION_COOKIE, _CSRF_COOKIE):
+        attributes = _cookie_attributes(_cookie_header(response, name))
+        assert "path" in attributes, f"Kein Cookie-Attribut geparst für {name}: {attributes}"
+        assert "secure" not in attributes, f"Secure unerwartet für {name}: {attributes}"
+    assert "httponly" in _cookie_attributes(_cookie_header(response, _SESSION_COOKIE))
 
 
 async def test_login_rejects_unknown_wrong_and_disabled_uniformly() -> None:
