@@ -262,6 +262,6 @@ erfüllt sind.
   Kommentare in `TASK-26` festgehalten.
 - [x] `TASK-26` wird erst nach der menschlichen Entscheidung
   von der zuständigen Lane geschlossen.
-- [ ] Der Stack ist bei Bedarf mit `scripts/stack-down.sh`
+- [x] Der Stack ist bei Bedarf mit `scripts/stack-down.sh`
   heruntergefahren (inkl. `--volumes` für einen sauberen
   Abbau).
