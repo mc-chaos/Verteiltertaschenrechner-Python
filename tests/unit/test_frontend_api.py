@@ -372,7 +372,7 @@ def _default_identity() -> SessionIdentity:
 
 def _make_app(
     *,
-    soap: FakeSoapClient | None = None,
+    soap: FakeSoapClient | BackendSoapClient | None = None,
     mq: FakeMqReader | None = None,
     recent: FakeRecentReader | None = None,
     otel: FakeOtelGateway | None = None,
@@ -710,6 +710,32 @@ async def test_calculate_maps_soap_envelope_error_to_502() -> None:
         )
 
     assert response.status_code == 502
+
+
+async def test_calculate_maps_backend_overload_to_503_with_retry_after() -> None:
+    """Ein HTTP-503 des Backends wird auf 503 mit Retry-After abgebildet, nicht 502."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503,
+            content=build_soap_fault_xml("soapenv:Server", "Backend überlastet."),
+            headers={"content-type": "text/xml", "retry-after": "7"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        app = _make_app(soap=soap)
+
+        async with _client(app) as client:
+            response = await client.post(
+                "/api/calculate",
+                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+            )
+
+    assert response.status_code == 503
+    assert "retry-after" in response.headers
+    assert response.headers["retry-after"].isdigit()
+    assert int(response.headers["retry-after"]) >= 1
 
 
 async def test_calculate_maps_backend_computation_error_to_502() -> None:
