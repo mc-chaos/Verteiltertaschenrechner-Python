@@ -347,6 +347,7 @@ services:
       - ./tmp/otlp-tls:/certs:ro
     networks:
       - core_net
+      - edge_net
     read_only: true
     cap_drop:
       - ALL
