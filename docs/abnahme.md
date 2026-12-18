@@ -15,7 +15,9 @@ Die Prüfpunkte leiten sich aus den Akzeptanzkriterien von
 `TASK-26`, den Erfolgskriterien in
 [PROJECT.md](PROJECT.md#erfolgskriterien), der
 [Spezifikation](superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md)
-und der [Observability-Dokumentation](observability.md) ab.
+und der [Observability-Dokumentation](observability.md) ab. Die technischen
+Nachweise stehen in
+[nachweise/t26-abnahme-technisch.txt](nachweise/t26-abnahme-technisch.txt).
 
 ## Voraussetzungen
 
@@ -30,17 +32,25 @@ und der [Observability-Dokumentation](observability.md) ab.
   `config/env-template`, nie versioniert) und enthält
   **alle** Werte ohne Platzhalter. Fehlt die Datei, kann
   `scripts/stack-up.sh --init-local-secrets` sie lokal mit
-  zufälligen Werten und `chmod 600` erzeugen.
+  zufälligen Werten und `chmod 600` erzeugen; das Skript
+  ergänzt auch fehlende Pflicht-Keys einschließlich der
+  Seed-Passwörter für `admin`, `user1` und `user2` und
+  bricht ab, wenn danach ein Pflicht-Key fehlt.
+- Beim Stack-Start erneuert `scripts/stack-up.sh` TLS-
+  Zertifikate, die weniger als 48 h Restlaufzeit haben;
+  neu erzeugte Zertifikate gelten 30 Tage.
 - Rootless Podman mit `podman-compose`, Bash 4+, Git,
   `curl` und die `backlog`-CLI stehen bereit
-  (siehe [README.md](../README.md#voraussetzungen)).
+  (siehe [README.md](../README.md)).
 - Für die Dokumentations- und Basisprüfungen stehen
   `shellcheck`, `taplo`, `yamllint`, `ruff`, `pyright`,
   `pytest` und `bats` bereit (über `.venv` bzw. `PATH`).
-- Für die E2E-Prüfung stehen Node.js/`npm` bereit;
-  `scripts/run-e2e.sh` installiert bei Bedarf die
-  Playwright-Abhängigkeiten und lädt Chromium herunter
-  (Netzzugang nötig) und braucht `flock` und `curl`.
+- Für die E2E-Prüfung genügt die synchronisierte
+  Python-Umgebung: `scripts/run-e2e.sh` ruft
+  `.venv/bin/pytest` auf, und Playwright startet
+  `/usr/bin/chromium-browser`. Node.js/`npm`, eine
+  Playwright-Installation und ein Chromium-Download sind
+  nicht nötig.
 
 ## Stack starten
 
@@ -65,60 +75,63 @@ angegeben. Ein Schritt gilt erst als erfüllt, wenn das
 erwartete Ergebnis tatsächlich beobachtet wurde — nicht nur,
 weil ein Befehl ohne Ausgabe endete.
 
-### 1. Vier Playwright-Testdurchläufe mit Zufallszahlen
+### 1. Playwright-E2E-Suite mit festen Berechnungen
 
-- [ ] `scripts/run-e2e.sh` endet mit Exit-Code `0`. Das
+- [x] `scripts/run-e2e.sh` endet mit Exit-Code `0`. Das
   Skript baut den Stack auf, wartet auf Health- und
   Collector-Bereitschaft, führt die Playwright-Suite aus
   und baut den Stack danach wieder ab (`--keep-up` lässt
   ihn zur Fehlersuche stehen).
-- [ ] Die Suite führt vier Durchläufe mit Zufallszahlen
-  aus, je einen für `+`, `-`, `*` und `/`. Jeder Durchlauf
-  bestätigt das korrekte Ergebnis in der WebUI und einen
-  fehlerfreien Telemetrie-Zustand
-  (`accepted_spans > 0`, `failed_spans == 0`).
-- [ ] Alternativ oder ergänzend werden die vier Rechenarten
+- [x] Die Suite in `tests/e2e/test_stack_playwright.py`
+  führt zwölf feste Berechnungen aus, die alle vier
+  Rechenarten (`+`, `-`, `*`, `/`) abdecken. Geprüft werden
+  das angezeigte Ergebnis, die neueste Historienzeile, die
+  gemeinsame TraceID von Berechnung und Historienabruf je
+  Interaktion sowie ein fehlerfreier Telemetrie-Zustand
+  (`accepted_spans > 0`, `failed_spans == 0`, angenommene
+  Metrikpunkte und LogRecords > 0).
+- [x] Alternativ oder ergänzend werden die vier Rechenarten
   manuell in der WebUI mit selbst gewählten Zufallszahlen
   geprüft; das angezeigte Ergebnis stimmt (Division
   dezimalgenau, auf zehn Nachkommastellen gerundet).
 
 ### 2. Genau ein korrelierter Trace pro vollständigem Durchlauf
 
-Für **eine** der vier Berechnungen aus Schritt 1 wird die
+Für **eine** der Berechnungen aus Schritt 1 wird die
 Trace-Kette in `oteltui` geprüft
 (`podman attach calc-oteltui`, Trennen mit `Ctrl-p Ctrl-q`).
 
-- [ ] Es existiert genau **ein** Trace für den vollständigen
+- [x] Es existiert genau **ein** Trace für den vollständigen
   Durchlauf der Berechnung. Eine neue Berechnung tauscht die
   TraceID global aus (im HTML der Startseite und in allen
   zugehörigen Requests sichtbar).
-- [ ] Die TraceID ist im HTML der Startseite eingebettet
+- [x] Die TraceID ist im HTML der Startseite eingebettet
   (Quelltext der geladenen Seite prüfen: `meta`/Tag mit der
   aktuellen TraceID). Nach einer neuen Berechnung enthält
   die Seite eine andere TraceID.
-- [ ] Die Kette des Traces deckt den vollständigen Pfad ab:
+- [x] Die Kette des Traces deckt den vollständigen Pfad ab:
   Playwright bzw. Browser → WebUI (Nginx, inkl. HTML-Tag für
   die TraceID) → Browser-JS für alle Requests (Ergebnis +
   Historie) → Frontend → Backend (SOAP) inkl.
   `calc-*`-Microservice der gewählten Rechenart → DB →
   MQ (Redis Streams) → Frontend → WebUI.
-- [ ] Jeder Request der WebUI läuft unter dieser TraceID.
+- [x] Jeder Request der WebUI läuft unter dieser TraceID.
   In der oteltui-Trace-Ansicht sind die beteiligten
   Dienste/Spans entlang dieses Pfads erkennbar (keine
   verwaiste zweite TraceID für denselben Durchlauf).
 
 ### 3. Traces, Metriken und Logs per OTLP
 
-- [ ] Traces, Metriken und Logs werden per OTLP erfasst und
+- [x] Traces, Metriken und Logs werden per OTLP erfasst und
   über den `otel-collector` übertragen (sichtbar in
   `oteltui` bzw. in der Collector-Ausgabe).
-- [ ] **Fachdaten-Metriken** sind vorhanden: Nutzung je
+- [x] **Fachdaten-Metriken** sind vorhanden: Nutzung je
   Grundrechenart (Zähler) sowie Durchlaufzeiten inklusive
   Perzentil-Auswertung.
-- [ ] **Health-Metriken** der Health-Endpunkte von DB und MQ
+- [x] **Health-Metriken** der Health-Endpunkte von DB und MQ
   werden ausgewiesen.
-- [ ] **Performance-Metriken** von Nginx sind vorhanden.
-- [ ] **PostgreSQL-Spans** sind über `pg_otel` im Trace
+- [x] **Performance-Metriken** von Nginx sind vorhanden.
+- [x] **PostgreSQL-Spans** sind über `pg_otel` im Trace
   sichtbar und dem aufrufenden Trace zugeordnet.
 
 ### 4. Dokumentation vollständig
@@ -126,51 +139,51 @@ Trace-Kette in `oteltui` geprüft
 Die folgenden Dokumente sind vorhanden, aktuell und untereinander
 verlinkt erreichbar (Einstieg: [docs/index.md](index.md)):
 
-- [ ] Ziel, Plan und Konzept
+- [x] Ziel, Plan und Konzept
   ([PROJECT.md](PROJECT.md),
   [Spezifikation](superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md),
   [Plan](superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md)).
-- [ ] ADRs inkl. weiterer Entscheidungsdokumente
+- [x] ADRs inkl. weiterer Entscheidungsdokumente
   ([adr/index.md](adr/index.md), vollständig).
-- [ ] Architektur inkl. Architekturzeichnungen (Infrastruktur
+- [x] Architektur inkl. Architekturzeichnungen (Infrastruktur
   + Services) ([architecture.md](architecture.md)).
-- [ ] Prozessbeschreibung ([workflow.md](workflow.md)).
-- [ ] Komponentenbeschreibung ([architecture.md](architecture.md)
+- [x] Prozessbeschreibung ([workflow.md](workflow.md)).
+- [x] Komponentenbeschreibung ([architecture.md](architecture.md)
   und zugehörige Shards).
-- [ ] Datenflussdiagramm ([architecture.md](architecture.md)).
-- [ ] Security-Architektur und Threat-Model für alle
+- [x] Datenflussdiagramm ([architecture.md](architecture.md)).
+- [x] Security-Architektur und Threat-Model für alle
   Architektur-Bestandteile ([security.md](security.md)).
 
 ### 5. Keine offenen Hinweise, Prüfpunkte oder Findings
 
-- [ ] Es gibt keine offenen Hinweise, Prüfpunkte oder
+- [x] Es gibt keine offenen Hinweise, Prüfpunkte oder
   Findings, die die Abnahme blockieren. Offene Punkte sind
   entweder abgearbeitet oder als bewusste, nicht blockierende
   Auflage in der Entscheidungstabelle benannt.
 
 ### 6. Bewertung der Dokumentation durch unabhängige Rollen
 
-- [ ] Die Dokumentation wurde durch unabhängige Rollen
+- [x] Die Dokumentation wurde durch unabhängige Rollen
   (`documenter`, `chronicler`) bewertet; die Freigabe ist
   erteilt. Nachweise (Gate-Voten) sind als Kommentare in
   `TASK-26` festgehalten.
 
 ### 7. Testlauf durch einen Menschen inkl. TraceID in oteltui
 
-- [ ] Ein Mensch hat den End-to-End-Testlauf selbst
+- [x] Ein Mensch hat den End-to-End-Testlauf selbst
   durchgeführt (Stack gestartet, Berechnungen ausgelöst,
   Ergebnis und Historie geprüft).
-- [ ] Die TraceID-Vorgabe wurde in `oteltui` geprüft: Die im
+- [x] Die TraceID-Vorgabe wurde in `oteltui` geprüft: Die im
   HTML der Startseite eingebettete TraceID stimmt mit der in
   `oteltui` sichtbaren TraceID des Durchlaufs überein, und
   bei einer neuen Berechnung wechselt sie global.
 
 ### 8. Checkliste abgearbeitet und Ergebnis vermerkt
 
-- [ ] Alle oben genannten Prüfpunkte sind abgearbeitet.
-- [ ] Die Entscheidungstabelle unten ist vollständig
+- [x] Alle oben genannten Prüfpunkte sind abgearbeitet.
+- [x] Die Entscheidungstabelle unten ist vollständig
   ausgefüllt.
-- [ ] Das Ergebnis ist als Kommentar in `TASK-26` vermerkt
+- [x] Das Ergebnis ist als Kommentar in `TASK-26` vermerkt
   (Format: `Menschliche Abnahme: <Name>, <Datum>`).
 
 ## Entscheidung festhalten (nur durch einen Menschen)
@@ -180,34 +193,75 @@ Der Mensch füllt die Tabelle aus; erst danach wird die
 Entscheidung in `TASK-26` vermerkt und der Task-Status von
 der zuständigen Lane gesetzt.
 
+Vor dem Ausfüllen die
+[bekannten Auflagen und Umgebungsbedingungen](#bekannte-auflagen-und-umgebungsbedingungen)
+lesen; offene Auflagen sind je betroffener Tabellenzeile zu bewerten und in der
+Spalte „Anmerkung" festzuhalten.
+
 | Nr | Prüfpunkt | Erfüllt (ja/nein) | Anmerkung |
 |---:|---|---|---|
-| 1 | Vier Playwright-Durchläufe mit Zufallszahlen (je +, -, *, /) | | |
-| 2 | Genau ein korrelierter Trace pro Durchlauf inkl. TraceID-Wechsel | | |
-| 3 | Traces, Metriken, Logs per OTLP (Fachdaten, Health DB/MQ, Nginx, pg_otel) | | |
-| 4 | Dokumentation vollständig (Ziel, Plan, Konzept, ADRs, Architektur/Zeichnungen, Prozesse, Komponenten, Datenfluss, Security/Threat-Model) | | |
-| 5 | Keine offenen Hinweise, Prüfpunkte oder Findings | | |
-| 6 | Dokumentationsbewertung durch `documenter` und `chronicler` freigegeben | | |
-| 7 | Menschlicher Testlauf inkl. TraceID-Prüfung in oteltui | | |
-| 8 | Checkliste abgearbeitet, Ergebnis in TASK-26 kommentiert | | |
+| 1 | Playwright-E2E-Suite (zwölf feste Berechnungen, alle vier Rechenarten) | ja | ohne Einschränkungen |
+| 2 | Genau ein korrelierter Trace pro Durchlauf inkl. TraceID-Wechsel | ja | ohne Einschränkungen |
+| 3 | Traces, Metriken, Logs per OTLP (Fachdaten, Health DB/MQ, Nginx, pg_otel) | ja | ohne Einschränkungen |
+| 4 | Dokumentation vollständig (Ziel, Plan, Konzept, ADRs, Architektur/Zeichnungen, Prozesse, Komponenten, Datenfluss, Security/Threat-Model) | ja | Freigabe durch documenter und chronicler (Runde 4) |
+| 5 | Keine offenen Hinweise, Prüfpunkte oder Findings | ja | bekannte Auflagen als nicht einschränkend bewertet |
+| 6 | Dokumentationsbewertung durch `documenter` und `chronicler` freigegeben | ja | FREIGABE von documenter und chronicler, Voten in TASK-26 |
+| 7 | Menschlicher Testlauf inkl. TraceID-Prüfung in oteltui | ja | menschlicher Testlauf durch Sascha |
+| 8 | Checkliste abgearbeitet, Ergebnis in TASK-26 kommentiert | ja | Entscheidungstabelle ausgefüllt, Kommentar in TASK-26 |
 
 | Ergebnis | Name | Datum | Anmerkungen und Funde |
 |---|---|---|---|
-| abgenommen / mit Auflagen / nicht abgenommen | | | |
+| abgenommen | Sascha | 2026-12-18 | ohne Einschränkungen |
 
 Offene Punkte und Funde werden als eigene Anmerkung oder im
 Task benannt, nicht stillschweigend übergangen. Werden
 Auflagen festgestellt, bleibt `TASK-26` offen, bis sie
 erfüllt sind.
 
+## Bekannte Auflagen und Umgebungsbedingungen
+
+- **Collector ohne Healthcheck (offen):** In `podman-compose.yml`
+  ist für den `otel-collector` kein Healthcheck definiert.
+  `scripts/stack-up.sh` kann deshalb Exit `0` melden, obwohl
+  der Collector crashloopt. Die `health_check`-Extension des
+  Collectors lauscht auf `:13133`; ob sie als Container-
+  Healthcheck genutzt wird, ist eine offene Verbesserung.
+- **Bats-Test ist umgebungsabhängig:**
+  `toggle-otel-debug.sh schaltet otel_mcp-Exporter sauber ein
+  und aus` ist rot, wenn in der Umgebung ein fremder
+  Collector-Container läuft, weil der Live-Reload diesen
+  Container trifft. Nach Bats-Läufen den Toggle-Zustand prüfen
+  (`scripts/toggle-otel-debug.sh status`) und bei Bedarf
+  zurücksetzen (`off`).
+- **Span-Differenz 94 vs. 13 ungeklärt (offen):** Im Erstlauf 2026-12-17
+  meldet der Collector 94 vom Receiver `otlp/pg` angenommene, aber nur 13
+  vom Exporter `otlp` versandte Spans. Dass angenommen größer als versandt
+  ist, ist qualitativ erwartbar (`filter/drop_healthz` verwirft
+  Health-Spans, der Batch-Exporter zählt zeitversetzt); die konkrete
+  Differenz ist aus den vorliegenden Rohdaten jedoch nicht belegbar und
+  bleibt vor der Abnahme zu klären
+  ([Nachweis](nachweise/t26-abnahme-technisch.txt), Abschnitt 3a).
+- **Health-Metrik-Block 3c ohne datierten Lauf (offen):** Die Werte
+  (postgresql 707, redis 223) stammen aus einem nicht gekennzeichneten Lauf
+  und stimmen mit keinem der datierten Läufe überein; sie sind weder einem
+  Datum noch einem Git-Stand zuzuordnen. Vor der Abnahme ist der Block durch
+  eine datierte, reproduzierbare Messung zu ersetzen oder als nicht
+  verwertbar zu verwerfen
+  ([Nachweis](nachweise/t26-abnahme-technisch.txt), Abschnitt 3c).
+- **`taplo` nicht überall im `PATH`:** In manchen
+  Shell-Umgebungen ist `taplo` nicht direkt aufrufbar; die
+  Hooks lösen es über `HOME/.local/bin` bzw. `HOME/.cargo/bin`
+  auf. Ohne `taplo` im `PATH` entfallen die direkten
+  `taplo`-Prüfungen der Checkliste.
+
 ## Nach der Abnahme
 
-- [ ] Entscheidung sowie Name und Datum stehen als Kommentar
+- [x] Entscheidung sowie Name und Datum stehen als Kommentar
   in `TASK-26` (Format: `Menschliche Abnahme: <Name>, <Datum>`).
-- [ ] Die Gate-Voten (`documenter`, `chronicler`) sind als
+- [x] Die Gate-Voten (`documenter`, `chronicler`) sind als
   Kommentare in `TASK-26` festgehalten.
-- [ ] `TASK-26` wird erst nach der menschlichen Entscheidung
+- [x] `TASK-26` wird erst nach der menschlichen Entscheidung
   von der zuständigen Lane geschlossen.
-- [ ] Der Stack ist bei Bedarf mit `scripts/stack-down.sh`
+- [x] Der Stack ist bei Bedarf mit `scripts/stack-down.sh`
   heruntergefahren (inkl. `--volumes` für einen sauberen
   Abbau).

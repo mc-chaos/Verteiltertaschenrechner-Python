@@ -1,7 +1,7 @@
 ---
 id: TASK-26.1.2
 title: Stack starten und Health pruefen
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:08'
 labels: []
@@ -18,5 +18,5 @@ Unteraufgabe von TASK-26.1 (Vorbereitung der Abnahmeumgebung).
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 scripts/stack-up.sh Exit 0, WebUI und oteltui erreichbar.
+- [x] #1 scripts/stack-up.sh Exit 0, WebUI und oteltui erreichbar.
 <!-- AC:END -->

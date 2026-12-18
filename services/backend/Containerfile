@@ -12,12 +12,15 @@ COPY pyproject.toml ./pyproject.toml
 COPY services/__init__.py ./services/__init__.py
 COPY services/shared/ ./services/shared/
 COPY services/backend/ ./services/backend/
+# ensure_schema liest die SQL-Migrationen relativ zu services/shared/.
+COPY services/db/migrations/ ./services/db/migrations/
 
 # Alle Versionen sind exakt auf die in uv.lock gepinnten Versionen abgestimmt.
 RUN pip install --no-cache-dir \
     fastapi==0.165.2 \
     "uvicorn[standard]==0.55.0" \
     pydantic==2.14.4 \
+    "pyjwt[crypto]==2.15.1" \
     httpx==0.29.0 \
     defusedxml==0.7.1 \
     asyncpg==0.32.0 \

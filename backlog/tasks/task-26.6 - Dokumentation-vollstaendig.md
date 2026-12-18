@@ -1,7 +1,7 @@
 ---
 id: TASK-26.6
 title: Dokumentation vollstaendig
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:07'
 labels: []
@@ -18,5 +18,5 @@ Alle in TASK-26 geforderten Dokumentklassen pruefen.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Ziel, Plan, Konzept, ADRs, Architektur inkl. Zeichnungen, Prozess-, Komponenten- und Datenflussbeschreibung, Security-Architektur und Threat-Model sind vorhanden, aktuell und ab docs/index.md verlinkt.
+- [x] #1 Ziel, Plan, Konzept, ADRs, Architektur inkl. Zeichnungen, Prozess-, Komponenten- und Datenflussbeschreibung, Security-Architektur und Threat-Model sind vorhanden, aktuell und ab docs/index.md verlinkt.
 <!-- AC:END -->

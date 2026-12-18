@@ -16,6 +16,7 @@ sichtbar.
 """
 
 import asyncio
+import hmac
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from uuid import UUID
 import httpx
 import pytest
 from defusedxml import ElementTree as DefusedElementTree
+from jwt.algorithms import RSAAlgorithm
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import AsyncOpenTelemetryTransport
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
@@ -38,15 +40,20 @@ from services.backend.app import create_backend_app
 from services.backend.calc_client import HttpCalculationClient
 from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisher
+from services.backend.token_exchange import TokenExchangeClient
 from services.backend.worker import CalculationWorker
 from services.calcops.app import create_calcops_app
 from services.calcops.config import CalcopsSettings
-from services.frontend.app import create_frontend_app
+from services.frontend.app import MintRateLimiter, create_frontend_app
+from services.frontend.auth.sessions import SessionIdentity
+from services.frontend.auth.tokens import TokenIssuer
+from services.frontend.auth.users import UserRecord
 from services.frontend.config import FrontendSettings
 from services.frontend.mq_reader import ResultStreamReader
 from services.frontend.otel_gateway import CollectorStatus
 from services.frontend.recent_records import RecentCalculationsReader
 from services.frontend.soap_client import BackendSoapClient
+from services.shared.bearer_auth import BearerTokenValidator, StaticKeyResolver
 from services.shared.models import Operator, SubmitCalculationCommand
 from services.shared.soap_protocol import CALC_NAMESPACE
 
@@ -55,6 +62,11 @@ WSDL_NAMESPACE = "http://schemas.xmlsoap.org/wsdl/"
 BACKEND_BASE_URL = "http://backend:8001"
 SOAP_ENDPOINT = f"{BACKEND_BASE_URL}/ws/calculator"
 CALC_ADD_HEALTH_URL = "http://calc-add:8002/healthz"
+_SESSION_COOKIE = "calc_session"
+_SESSION_RAW_ID = "raw-session"
+_CSRF_TOKEN = "csrf-secret"
+_TEST_USER_ID = 7
+_TEST_USERNAME = "ada"
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _CALC_SERVICE_NAMES: dict[Operator, str] = {
     "+": "calculator-add",
@@ -137,6 +149,61 @@ class InMemoryRepository:
         if self._fail:
             raise RuntimeError("Datenbank nicht erreichbar")
         return self._store.insert(cmd, result)
+
+
+class InMemoryUserRepository:
+    """Nutzer-Repository-Ersatz mit genau einem aktiven Testnutzer."""
+
+    def __init__(self, record: UserRecord) -> None:
+        """Speichert den einzigen Nutzer.
+
+        Args:
+            record: Datensatz, den ``get_by_id`` und ``get_by_username`` liefern.
+        """
+        self._record = record
+        self.id_calls: list[int] = []
+
+    async def get_by_id(self, user_id: int) -> UserRecord | None:
+        """Liefert den Testnutzer bei passender ID, sonst ``None``."""
+        self.id_calls.append(user_id)
+        return self._record if self._record.user_id == user_id else None
+
+    async def get_by_username(self, username: str) -> UserRecord | None:
+        """Liefert den Testnutzer bei passendem Namen, sonst ``None``."""
+        return self._record if self._record.username == username else None
+
+
+class InMemorySessionStore:
+    """Session-Store-Ersatz, der genau eine feste Identität liefert."""
+
+    def __init__(self, identity: SessionIdentity) -> None:
+        """Speichert die Identität, die ``get`` zurückliefert.
+
+        Args:
+            identity: Gültige Session des Testnutzers.
+        """
+        self._identity = identity
+        self.get_calls: list[str] = []
+
+    async def create(self, user_id: int, role: str) -> tuple[str, str]:
+        """Liefert feste Cookie-Werte; in diesen Tests wird nie eingeloggt."""
+        del user_id, role
+        return _SESSION_RAW_ID, _CSRF_TOKEN
+
+    async def get(self, raw_id: str) -> SessionIdentity | None:
+        """Zeichnet den Cookie-Wert auf und liefert die feste Identität."""
+        self.get_calls.append(raw_id)
+        return self._identity
+
+    async def delete(self, raw_id: str) -> None:
+        """Löscht nichts; Logout wird in diesen Tests nicht genutzt."""
+        del raw_id
+
+    def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
+        """Vergleicht den CSRF-Header mit dem Secret der Session."""
+        if not header_value:
+            return False
+        return hmac.compare_digest(header_value, session.csrf_secret)
 
 
 class InMemoryStreamBroker:
@@ -343,6 +410,7 @@ class Harness:
     backend_app: Any
     _frontend_app: Any
     _soap_http: httpx.AsyncClient
+    _exchange_http: httpx.AsyncClient
 
     async def drain(self) -> None:
         """Wartet alle Hintergrund-Tasks des Backend-Workers ab."""
@@ -354,6 +422,7 @@ class Harness:
         await self.frontend.aclose()
         await self.backend.aclose()
         await self._soap_http.aclose()
+        await self._exchange_http.aclose()
         await self.calc_http.aclose()
         FastAPIInstrumentor.uninstrument_app(self._frontend_app)
         FastAPIInstrumentor.uninstrument_app(self.backend_app)
@@ -395,6 +464,28 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
         repository = InMemoryRepository(store, fail=self._fail_repository)
         publisher = ResultStreamPublisher(cast(Any, broker))
         backend_settings = BackendSettings()
+        token_issuer = TokenIssuer(issuer=backend_settings.auth_issuer, ttl_seconds=60)
+        jwks_keys = cast(list[dict[str, Any]], token_issuer.jwks()["keys"])
+        public_key = RSAAlgorithm.from_jwk(jwks_keys[0])
+        token_validator = BearerTokenValidator(
+            StaticKeyResolver({token_issuer.kid: public_key}),
+            issuer=backend_settings.auth_issuer,
+        )
+        session_identity = SessionIdentity(
+            user_id=_TEST_USER_ID,
+            role="user",
+            csrf_secret=_CSRF_TOKEN,
+        )
+        session_store = InMemorySessionStore(session_identity)
+        user_repository = InMemoryUserRepository(
+            UserRecord(
+                user_id=_TEST_USER_ID,
+                username=_TEST_USERNAME,
+                role="user",
+                password_hash="",
+                disabled=False,
+            )
+        )
         endpoints: dict[Operator, str] = {
             "+": backend_settings.calc_service_add_url,
             "-": backend_settings.calc_service_sub_url,
@@ -405,6 +496,7 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             httpx.URL(endpoints[operator]).host: create_calcops_app(
                 settings=CalcopsSettings(operator=operator, service_name=service_name),
                 tracer_provider=provider,
+                token_validator=token_validator,
             )
             for operator, service_name in _CALC_SERVICE_NAMES.items()
         }
@@ -424,18 +516,8 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             settings=backend_settings,
             repository=repository,
             publisher=publisher,
+            token_validator=token_validator,
             tracer_provider=provider,
-        )
-        backend_app.state.worker = CalculationWorker(
-            repository,
-            publisher,
-            backend_app.state.tracer,
-            backend_app.state.worker_tasks,
-            max_concurrency=backend_settings.worker_max_concurrency,
-            max_pending=backend_settings.worker_max_pending,
-            meter_provider=backend_app.state.meter_provider,
-            logger=backend_app.state.logger,
-            calc_client=calc_client,
         )
         soap_transport = AsyncOpenTelemetryTransport(
             httpx.ASGITransport(app=backend_app),
@@ -464,6 +546,10 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             mq_reader=mq_reader,
             recent_reader=recent_reader,
             otel_gateway=otel,
+            user_repository=user_repository,
+            session_store=session_store,
+            token_issuer=token_issuer,
+            otlp_rate_limiter=MintRateLimiter(),
             tracer_provider=provider,
         )
         FastAPIInstrumentor.instrument_app(
@@ -473,9 +559,31 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             exclude_spans=_EXCLUDE_SPANS,
         )
 
+        exchange_http = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=frontend_app),
+            base_url="http://webui",
+        )
+        backend_app.state.worker = CalculationWorker(
+            repository,
+            publisher,
+            backend_app.state.tracer,
+            backend_app.state.worker_tasks,
+            max_concurrency=backend_settings.worker_max_concurrency,
+            max_pending=backend_settings.worker_max_pending,
+            meter_provider=backend_app.state.meter_provider,
+            logger=backend_app.state.logger,
+            calc_client=calc_client,
+            token_exchanger=TokenExchangeClient(
+                "http://webui/auth/token-exchange",
+                client=exchange_http,
+            ),
+        )
+
         frontend = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=frontend_app),
             base_url="http://webui",
+            cookies={_SESSION_COOKIE: _SESSION_RAW_ID},
+            headers={"X-CSRF-Token": _CSRF_TOKEN},
         )
         backend = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=backend_app),
@@ -494,6 +602,7 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             backend_app=backend_app,
             _frontend_app=frontend_app,
             _soap_http=soap_http,
+            _exchange_http=exchange_http,
         )
         return self._harness
 

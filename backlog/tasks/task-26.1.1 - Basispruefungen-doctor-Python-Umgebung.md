@@ -1,7 +1,7 @@
 ---
 id: TASK-26.1.1
 title: 'Basispruefungen (doctor, Python-Umgebung)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:08'
 labels: []
@@ -18,5 +18,5 @@ Unteraufgabe von TASK-26.1 (Vorbereitung der Abnahmeumgebung).
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 scripts/doctor.sh Exit 0 und .venv/bin/python zeigt Python 3.12.
+- [x] #1 scripts/doctor.sh Exit 0 und .venv/bin/python zeigt Python 3.12.
 <!-- AC:END -->

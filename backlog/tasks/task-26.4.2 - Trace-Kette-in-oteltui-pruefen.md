@@ -1,7 +1,7 @@
 ---
 id: TASK-26.4.2
 title: Trace-Kette in oteltui pruefen
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:08'
 labels: []
@@ -18,5 +18,5 @@ Unteraufgabe von TASK-26.4 (Trace-Korrelation pro Durchlauf).
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Die beteiligten Spans entlang des vollstaendigen Pfads sind in oteltui sichtbar, ohne verwaiste zweite TraceID.
+- [x] #1 Die beteiligten Spans entlang des vollstaendigen Pfads sind in oteltui sichtbar, ohne verwaiste zweite TraceID.
 <!-- AC:END -->

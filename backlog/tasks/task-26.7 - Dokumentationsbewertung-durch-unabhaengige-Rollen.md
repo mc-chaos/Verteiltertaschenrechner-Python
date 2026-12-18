@@ -1,7 +1,7 @@
 ---
 id: TASK-26.7
 title: Dokumentationsbewertung durch unabhaengige Rollen
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:07'
 labels: []
@@ -18,5 +18,5 @@ Bewertung und Freigabe der Dokumentation einholen.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 documenter und chronicler haben die Dokumentation bewertet und die Freigabe als Kommentar in TASK-26 festgehalten.
+- [x] #1 documenter und chronicler haben die Dokumentation bewertet und die Freigabe als Kommentar in TASK-26 festgehalten.
 <!-- AC:END -->

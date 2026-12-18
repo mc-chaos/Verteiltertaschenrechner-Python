@@ -16,9 +16,9 @@ from services.frontend.auth.seed import SeedAccount
 
 _DEFAULT_SOAP_URL = "http://backend:8001/ws/calculator"
 _DEFAULT_OTLP_ENDPOINT = "http://otel-collector:4317"
-_DEFAULT_TRACES_URL = "http://otel-collector:4318/v1/traces"
-_DEFAULT_OTLP_METRICS_URL = "http://otel-collector:4318/v1/metrics"
-_DEFAULT_OTLP_LOGS_URL = "http://otel-collector:4318/v1/logs"
+_DEFAULT_TRACES_URL = "https://otel-collector:4318/v1/traces"
+_DEFAULT_OTLP_METRICS_URL = "https://otel-collector:4318/v1/metrics"
+_DEFAULT_OTLP_LOGS_URL = "https://otel-collector:4318/v1/logs"
 _DEFAULT_HEALTH_URL = "http://otel-collector:13133/"
 _DEFAULT_METRICS_URL = "http://otel-collector:8888/metrics"
 
@@ -95,6 +95,7 @@ class FrontendSettings:
     otel_logs_export_url: str = _DEFAULT_OTLP_LOGS_URL
     otel_health_url: str = _DEFAULT_HEALTH_URL
     otel_metrics_url: str = _DEFAULT_METRICS_URL
+    otlp_ca_cert_file: str | None = None
     otel_request_timeout: float = 5.0
     max_otel_payload_bytes: int = 262_144
 
@@ -107,11 +108,14 @@ class FrontendSettings:
     relay_listen_host: str = "0.0.0.0"
     relay_listen_port: int = 4317
     collector_grpc_host: str = "otel-collector"
-    collector_grpc_port: int = 4317
+    collector_grpc_port: int = 4320
 
     seed_admin_password: str | None = None
     seed_user1_password: str | None = None
     seed_user2_password: str | None = None
+
+    otlp_client_id: str | None = None
+    otlp_client_secret: str | None = None
 
     @classmethod
     def from_env(cls) -> "FrontendSettings":
@@ -146,6 +150,7 @@ class FrontendSettings:
             ),
             otel_health_url=_env("OTEL_HEALTH_URL", _DEFAULT_HEALTH_URL),
             otel_metrics_url=_env("OTEL_METRICS_URL", _DEFAULT_METRICS_URL),
+            otlp_ca_cert_file=os.environ.get("OTLP_CA_CERT_FILE") or None,
             otel_request_timeout=_env_float("OTEL_REQUEST_TIMEOUT", 5.0),
             max_otel_payload_bytes=_env_int("OTEL_MAX_PAYLOAD_BYTES", 262_144),
             otlp_grpc_endpoint=_env("OTEL_EXPORTER_OTLP_ENDPOINT", _DEFAULT_OTLP_ENDPOINT),
@@ -156,10 +161,12 @@ class FrontendSettings:
             relay_listen_host=_env("OTEL_RELAY_LISTEN_HOST", "0.0.0.0"),
             relay_listen_port=_env_int("OTEL_RELAY_LISTEN_PORT", 4317),
             collector_grpc_host=_env("OTEL_COLLECTOR_HOST", "otel-collector"),
-            collector_grpc_port=_env_int("OTEL_COLLECTOR_GRPC_PORT", 4317),
+            collector_grpc_port=_env_int("OTEL_COLLECTOR_GRPC_PORT", 4320),
             seed_admin_password=os.environ.get("SEED_ADMIN_PASSWORD") or None,
             seed_user1_password=os.environ.get("SEED_USER1_PASSWORD") or None,
             seed_user2_password=os.environ.get("SEED_USER2_PASSWORD") or None,
+            otlp_client_id=os.environ.get("OTLP_CLIENT_ID") or None,
+            otlp_client_secret=os.environ.get("OTLP_CLIENT_SECRET") or None,
         )
 
     def redis_url(self) -> str:

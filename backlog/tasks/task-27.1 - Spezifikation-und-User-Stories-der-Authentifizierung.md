@@ -1,9 +1,10 @@
 ---
 id: TASK-27.1
 title: Spezifikation und User Stories der Authentifizierung
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:09'
+updated_date: '2026-12-17 20:03'
 labels: []
 dependencies: []
 parent_task_id: TASK-27
@@ -18,6 +19,12 @@ Ziel, Umfang, User Stories, API-Vertrag, Datenmodell und Sicherheitsanforderunge
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Spezifikation unter docs/superpowers/specs/ mit Zielen, User Stories, API-Vertrag, Datenmodell und Sicherheitsanforderungen.
-- [ ] #2 Die Abweichungen zu den Schwesterprojekten sind begruendet.
+- [x] #1 Spezifikation unter docs/superpowers/specs/ mit Zielen, User Stories, API-Vertrag, Datenmodell und Sicherheitsanforderungen.
+- [x] #2 Die Abweichungen zu den Schwesterprojekten sind begruendet.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Abschluss (Backlog-Lane): Beleg vorhanden unter docs/superpowers/specs/2026-12-15-auth-multiuser-design.md (Ziele/User Stories/API-Vertrag/Datenmodell/Sicherheit; Abweichungen zu Rust/Java in Abschnitt 11). AC 1-2 anhand Repo-Beleg abgehakt.
+<!-- SECTION:NOTES:END -->

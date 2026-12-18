@@ -1,7 +1,7 @@
 ---
 id: TASK-26.9
 title: Checkliste und Entscheidungstabelle abschliessen
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 18:07'
 labels: []
@@ -18,6 +18,6 @@ Die Abnahme dokumentieren.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 docs/abnahme.md ist vollstaendig abgearbeitet und die Entscheidungstabelle ausgefuellt.
-- [ ] #2 Das Ergebnis (Name, Datum) ist als Kommentar in TASK-26 vermerkt (Format: Menschliche Abnahme: <Name>, <Datum>).
+- [x] #1 docs/abnahme.md ist vollstaendig abgearbeitet und die Entscheidungstabelle ausgefuellt.
+- [x] #2 Das Ergebnis (Name, Datum) ist als Kommentar in TASK-26 vermerkt (Format: Menschliche Abnahme: <Name>, <Datum>).
 <!-- AC:END -->

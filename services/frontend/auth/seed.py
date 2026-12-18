@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from services.frontend.auth.passwords import hash_password
 from services.frontend.auth.users import UserCreatorProtocol
+from services.shared.migrations import MigrationConnection, ensure_schema
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,3 +78,28 @@ async def seed_users(
             created.append(record.username)
             log.info("Startnutzer angelegt: %s", record.username)
     return created
+
+
+async def ensure_schema_and_seed(
+    migration_connection: MigrationConnection,
+    repository: UserCreatorProtocol,
+    accounts: Sequence[SeedAccount],
+    logger: logging.Logger | None = None,
+) -> list[str]:
+    """Bringt zuerst das Schema auf Stand und legt danach fehlende Konten an.
+
+    Damit läuft der Seed nie gegen eine noch fehlende ``users``-Tabelle. Ein
+    Fehler der Migration propagiert: ohne gültiges Schema wird nichts angelegt.
+    Fehler einzelner Konten behandelt :func:`seed_users` tolerant.
+
+    Args:
+        migration_connection: Verbindung für die idempotenten SQL-Migrationen.
+        repository: Nutzer-Repository mit idempotentem ``create``.
+        accounts: Konfigurierte Konten in deterministischer Reihenfolge.
+        logger: Optionaler Logger; ohne Angabe der Modul-Logger.
+
+    Returns:
+        Namen der tatsächlich neu angelegten Konten in Eingabereihenfolge.
+    """
+    await ensure_schema(migration_connection)
+    return await seed_users(repository, accounts, logger)

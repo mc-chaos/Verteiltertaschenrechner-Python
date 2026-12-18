@@ -165,8 +165,14 @@ class FakeSessionStore:
         return self.create_result
 
     async def get(self, raw_id: str) -> SessionIdentity | None:
-        """Zeichnet den Cookie-Wert auf und liefert die vorbereitete Identität."""
+        """Zeichnet den Cookie-Wert auf und liefert die vorbereitete Identität.
+
+        Eine bereits gelöschte Session gilt als ungültig; so wird ein Replay des
+        alten Cookies nach dem Logout realistisch abgewiesen.
+        """
         self.get_calls.append(raw_id)
+        if raw_id in self.deleted:
+            return None
         return self.identity
 
     async def delete(self, raw_id: str) -> None:
@@ -314,6 +320,41 @@ async def test_login_rejects_unknown_wrong_and_disabled_uniformly() -> None:
     assert len(auth_headers) == 1
     assert None not in auth_headers
     assert store.created == []
+
+
+@pytest.mark.parametrize(
+    ("username", "password"),
+    [
+        ("admin' OR '1'='1", "x' OR '1'='1"),
+        ("ada'; DROP TABLE users; --", "geheim123"),
+    ],
+)
+async def test_login_rejects_sql_injection_like_credentials_uniformly(
+    username: str,
+    password: str,
+) -> None:
+    """SQL-Injection-artige Eingaben antworten wie unbekannte Zugangsdaten: 401 ohne Hinweis."""
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    repository = FakeUserRepository([user])
+    store = FakeSessionStore()
+    app = _make_app(repository, store, FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        injected = await client.post(
+            "/api/login",
+            json={"username": username, "password": password},
+        )
+        unknown = await client.post(
+            "/api/login",
+            json={"username": "zoe", "password": "geheim123"},
+        )
+
+    assert injected.status_code == 401
+    assert _set_cookie_headers(injected) == []
+    assert injected.json() == unknown.json()
+    assert _LOGIN_FAILED in str(injected.json())
+    assert store.created == []
+    assert repository.username_calls == [username, "zoe"]
 
 
 @pytest.mark.parametrize(
@@ -730,3 +771,26 @@ async def test_logout_with_valid_csrf_deletes_session_and_cookies() -> None:
     for name in (_SESSION_COOKIE, _CSRF_COOKIE):
         header = _cookie_header(response, name).lower()
         assert "max-age=0" in header or "1970" in header
+
+
+async def test_session_cookie_replay_after_logout_is_rejected() -> None:
+    """Nach Logout ist die alte Session-ID ungültig; ein Replay des Cookies ergibt 401."""
+    repository = FakeUserRepository([_user_record(user_id=7)])
+    store = FakeSessionStore(identity=_identity(user_id=7, csrf_secret="csrf-secret"))
+    app = _make_app(repository, store)
+
+    async with _client(app) as client:
+        before = await client.get("/api/session", cookies={_SESSION_COOKIE: "raw-session"})
+        logout = await client.post(
+            "/api/logout",
+            headers={"X-CSRF-Token": "csrf-secret"},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+        replay = await client.get("/api/session", cookies={_SESSION_COOKIE: "raw-session"})
+
+    assert before.status_code == 200
+    assert logout.status_code == 204
+    assert store.deleted == ["raw-session"]
+    assert replay.status_code == 401
+    assert replay.headers.get("www-authenticate")
+    assert store.get_calls == ["raw-session", "raw-session", "raw-session"]

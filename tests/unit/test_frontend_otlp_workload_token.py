@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+# Linting: ruff check tests/unit/test_frontend_otlp_workload_token.py
+# Testing: pytest tests/unit/test_frontend_otlp_workload_token.py
+# Frameworks: ruff, pytest
+"""Unit-Tests für ``POST /auth/workload-token`` des Frontend-BFF.
+
+Der Endpunkt stellt kurzlebigen OTLP-Sendern Workload-Tokens aus. Die Tests
+beschreiben ihn bewusst vor seiner Implementierung (RED): Sie injizieren
+Settings aus einer kontrollierten Umgebung und einen echten ``TokenIssuer``;
+es gibt keinen Netzwerkzugriff.
+"""
+
+from __future__ import annotations
+
+from functools import cache
+from typing import Any, cast
+
+import httpx
+import jwt
+import pytest
+from fastapi import FastAPI
+from jwt.algorithms import RSAAlgorithm
+
+from services.frontend.app import create_frontend_app
+from services.frontend.auth.tokens import TokenIssuer
+from services.frontend.config import FrontendSettings
+
+_ENDPOINT = "/auth/workload-token"
+_ISSUER = "http://frontend:8000"
+_CLIENT_ID = "otlp-sender"
+_CLIENT_CREDENTIAL = "otlp-super-secret"
+_COLLECTOR_AUDIENCE = "otlp-collector"
+_EXPORT_SCOPE = "otlp.export"
+_GRANT_TYPE = "client_credentials"
+
+_INVALID_CREDENTIAL_CASES: list[dict[str, str | None]] = [
+    {"client_id": "falsche-client-id"},
+    {"client_secret": "falsches-secret"},
+    {"client_secret": None},
+    {"client_id": None},
+    {"client_secret": ""},
+]
+
+
+@cache
+def _token_issuer() -> TokenIssuer:
+    """Erzeugt einmalig den echten Aussteller mit festem Schlüssel der Sitzung."""
+    return TokenIssuer(issuer=_ISSUER, ttl_seconds=60)
+
+
+class RecordingTokenIssuer:
+    """Delegiert an den echten Aussteller und protokolliert jede Ausstellung."""
+
+    def __init__(self, delegate: TokenIssuer) -> None:
+        """Speichert den Aussteller und initialisiert das Protokoll."""
+        self._delegate = delegate
+        self.issued: list[dict[str, Any]] = []
+
+    def issue(
+        self,
+        *,
+        subject: str,
+        name: str,
+        role: str,
+        audience: str,
+        scope: str | None = None,
+    ) -> str:
+        """Zeichnet die Parameter auf und stellt das echte Token aus."""
+        self.issued.append(
+            {
+                "subject": subject,
+                "name": name,
+                "role": role,
+                "audience": audience,
+                "scope": scope,
+            }
+        )
+        return self._delegate.issue(
+            subject=subject,
+            name=name,
+            role=role,
+            audience=audience,
+            scope=scope,
+        )
+
+    def jwks(self) -> dict[str, Any]:
+        """Liefert die JWKS des echten Ausstellers."""
+        return self._delegate.jwks()
+
+
+def _settings(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    configured: bool = True,
+) -> FrontendSettings:
+    """Baut Settings aus kontrollierter Umgebung ohne Relay, Export und Instrumentierung."""
+    monkeypatch.setenv("OTEL_GRPC_RELAY", "0")
+    monkeypatch.setenv("OTEL_TRACE_EXPORT", "0")
+    monkeypatch.setenv("OTEL_INSTRUMENTATION", "0")
+    if configured:
+        monkeypatch.setenv("OTLP_CLIENT_ID", _CLIENT_ID)
+        monkeypatch.setenv("OTLP_CLIENT_SECRET", _CLIENT_CREDENTIAL)
+    else:
+        monkeypatch.delenv("OTLP_CLIENT_ID", raising=False)
+        monkeypatch.delenv("OTLP_CLIENT_SECRET", raising=False)
+    return FrontendSettings.from_env()
+
+
+def _make_app(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    configured: bool = True,
+) -> tuple[FastAPI, RecordingTokenIssuer]:
+    """Baut eine App mit Umgebungs-Settings und einem protokollierenden Aussteller."""
+    issuer = RecordingTokenIssuer(_token_issuer())
+    app = create_frontend_app(
+        settings=_settings(monkeypatch, configured=configured),
+        token_issuer=issuer,
+    )
+    return app, issuer
+
+
+def _client(app: FastAPI) -> httpx.AsyncClient:
+    """Erzeugt einen ASGI-Client ohne echten Netzwerk-Socket."""
+    transport = httpx.ASGITransport(app=app)
+    return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+
+
+def _form(**overrides: str | None) -> dict[str, str]:
+    """Baut den Form-Body; ``None`` entfernt ein Feld, der Rest überschreibt es."""
+    fields: dict[str, str | None] = {
+        "grant_type": _GRANT_TYPE,
+        "client_id": _CLIENT_ID,
+        "client_secret": _CLIENT_CREDENTIAL,
+    }
+    fields.update(overrides)
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+def _json_body(response: httpx.Response) -> dict[str, Any]:
+    """Liefert den JSON-Body als Objekt."""
+    return cast(dict[str, Any], response.json())
+
+
+def _error_detail(response: httpx.Response) -> str:
+    """Liefert die nicht-leere deutsche Fehlermeldung einer Fehlerantwort."""
+    body = _json_body(response)
+    detail = body.get("detail")
+    assert isinstance(detail, str) and detail.strip(), f"Erwartet deutsche Fehlermeldung: {body}"
+    return detail
+
+
+def _public_key(jwks: dict[str, Any], kid: str) -> Any:
+    """Baut den öffentlichen Prüfschlüssel für einen ``kid`` aus der JWKS."""
+    keys = cast(list[dict[str, Any]], jwks["keys"])
+    matching = [key for key in keys if key.get("kid") == kid]
+    assert len(matching) == 1, "Die JWKS muss genau einen Schlüssel zum kid enthalten."
+    return RSAAlgorithm.from_jwk(matching[0])
+
+
+async def test_workload_token_returns_verifiable_collector_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gültige Client-Credentials liefern ein Bearer-Token mit Collector-Bindung."""
+    app, issuer = _make_app(monkeypatch)
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form())
+        jwks_response = await client.get("/auth/jwks")
+
+    assert response.status_code == 200
+    body = _json_body(response)
+    assert body["token_type"] == "Bearer"
+    expires_in = body["expires_in"]
+    assert isinstance(expires_in, int) and not isinstance(expires_in, bool)
+    assert expires_in > 0
+    token = body["access_token"]
+    assert isinstance(token, str) and token.count(".") == 2
+    assert _CLIENT_CREDENTIAL not in response.text
+    assert len(issuer.issued) == 1
+
+    assert jwks_response.status_code == 200
+    jwks = _json_body(jwks_response)
+    kid = cast(str, jwt.get_unverified_header(token)["kid"])
+    payload = jwt.decode(
+        token,
+        _public_key(jwks, kid),
+        algorithms=["RS256"],
+        audience=_COLLECTOR_AUDIENCE,
+        issuer=_ISSUER,
+    )
+    assert payload["aud"] == _COLLECTOR_AUDIENCE
+    assert payload["scope"] == _EXPORT_SCOPE
+    assert payload["typ"] == "at+jwt"
+    subject = payload["sub"]
+    assert isinstance(subject, str) and _CLIENT_ID in subject
+
+
+async def test_invalid_client_credentials_return_uniform_401_without_leak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Falsche, leere oder fehlende Credentials ergeben 401 mit identischer Meldung."""
+    app, issuer = _make_app(monkeypatch)
+    details: list[str] = []
+
+    async with _client(app) as client:
+        for overrides in _INVALID_CREDENTIAL_CASES:
+            response = await client.post(_ENDPOINT, data=_form(**overrides))
+
+            assert response.status_code == 401, f"Fall {overrides}: {response.text}"
+            assert "access_token" not in _json_body(response)
+            assert _CLIENT_CREDENTIAL not in response.text
+            for value in overrides.values():
+                if value:
+                    assert value not in response.text
+            details.append(_error_detail(response))
+
+    assert len(set(details)) == 1, f"Fehlermeldungen müssen einheitlich sein: {details}"
+    assert issuer.issued == []
+
+
+@pytest.mark.parametrize("grant_type", [None, "password", "authorization_code"])
+async def test_wrong_or_missing_grant_type_returns_400(
+    monkeypatch: pytest.MonkeyPatch,
+    grant_type: str | None,
+) -> None:
+    """Ein falscher oder fehlender ``grant_type`` wird mit 400 abgewiesen."""
+    app, issuer = _make_app(monkeypatch)
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form(grant_type=grant_type))
+
+    assert response.status_code == 400
+    assert "access_token" not in _json_body(response)
+    assert _CLIENT_CREDENTIAL not in response.text
+    assert _error_detail(response)
+    assert issuer.issued == []
+
+
+async def test_unconfigured_client_credentials_fail_closed_with_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne ``OTLP_CLIENT_*`` antwortet der Endpunkt 503 und stellt nie ein Token aus."""
+    app, issuer = _make_app(monkeypatch, configured=False)
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form())
+
+    assert response.status_code == 503
+    assert "access_token" not in _json_body(response)
+    assert _CLIENT_CREDENTIAL not in response.text
+    assert _error_detail(response)
+    assert issuer.issued == []

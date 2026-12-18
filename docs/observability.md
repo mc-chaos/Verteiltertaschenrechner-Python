@@ -13,13 +13,48 @@ Servermetriken werden ebenfalls erfasst.
 
 ## Signale und Endpunkte
 
-- OTLP/gRPC: `otel-collector:4317`
-- OTLP/HTTP: `otel-collector:4318`
+- OTLP/gRPC: `otel-collector:4317` (TLS, OIDC)
+- OTLP/HTTP: `otel-collector:4318` (TLS, OIDC)
+- OTLP/HTTP für `pg_otel`: `otel-collector:4319` (Receiver `otlp/pg`, ohne
+  Authentifizierung, nicht am Host veröffentlicht; erreichbar aus `core_net`
+  und – wegen des Scraping-Zugangs – auch aus `edge_net`)
+- OTLP/gRPC für Nginx: `otel-collector:4320` (Receiver `otlp/nginx`, ohne TLS
+  und Authentifizierung, nur Traces, nicht am Host veröffentlicht)
+- Nginx-OTel-Exporter: `frontend:4317` (transparentes TCP-Relay im Frontend,
+  ohne TLS und Token, Ziel `otel-collector:4320`)
 - Collector-Healthcheck: `otel-collector:13133`
-- interne Prometheus-Metriken: `otel-collector:8888/metrics`
+- interne Prometheus-Metriken: `otel-collector:8888/metrics` (nur
+  Collector-Selbstmetriken; Anwendungs- und Infrastrukturmetriken exportiert der
+  Collector nach `oteltui`)
 - Export-Ziel für Traces, Metriken und Logs: `oteltui:4317`
 
-Der Collector ist ausschließlich im `core_net` erreichbar. Über die WebUI
+Die Eingänge `4317` und `4318` terminieren TLS mit `server.crt`/`server.key`
+unter `/certs`. Compose bindet dafür `./tmp/otlp-tls` schreibgeschützt als
+`/certs` in die OTLP-Sender und den Collector ein; `scripts/stack-up.sh`
+erzeugt fehlende CA- und Server-Zertifikate in diesem Verzeichnis (30 Tage
+Gültigkeit) und erneuert sie, sobald weniger als 48 h Restlaufzeit bleiben.
+Die gRPC-Sender vertrauen der CA über `OTLP_CA_CERT_FILE`; der Wert wird vom
+Stack (`podman-compose.yml`) gesetzt und ist in `config/env-template` deshalb
+nur kommentiert erwähnt. gRPC-CallCredentials erfordern einen sicheren
+Channel. Der `otlp/pg`-Eingang auf
+`4319` ist bewusst ungeschützt und ohne TLS, weil `pg_otel` keine Tokens
+erneuern kann; er ist unauthentifiziert und nicht am Host veröffentlicht.
+Erreichbar ist er aus `core_net` und – weil der Collector auch im `edge_net`
+hängt – technisch auch aus `edge_net`. Das Restrisiko ist in
+[Sicherheit](security.md) und
+[ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md) dokumentiert.
+
+Analog ist `otlp/nginx` auf `4320` ein bewusst ungeschützter gRPC-Eingang ohne
+TLS und Authentifizierung, der ausschließlich Traces in die Traces-Pipeline
+einspeist. Der OTel-Exporter der Nginx-Seite sendet an `frontend:4317`; das
+dortige transparente TCP-Relay leitet die Verbindung ohne TLS und Token an
+`otel-collector:4320` weiter (Listen-Port `4317`, Ziel-Default `4320`). Die
+Eingänge `4317` und `4318` bleiben davon unberührt und verlangen weiterhin TLS
+und OIDC.
+
+Der Collector hängt im `core_net` und zusätzlich im `edge_net`, damit er den nur
+intern erreichbaren Nginx-`stub_status` unter `webui:8081/stub_status` scrapen
+kann; ein Collector-Port wird nicht am Host veröffentlicht. Über die WebUI
 werden die gehärteten Pfade `POST /otel/v1/traces`, `POST /otel/v1/metrics` und
 `POST /otel/v1/logs` angeboten. Für diese Ingest-Pfade sind Nginx-Tracing und
 Trace-Kontext-Verarbeitung abgeschaltet. Andere Pfade unter `/otel/` liefern
@@ -34,7 +69,9 @@ Telemetrie somit keine zusätzlichen Ingest- oder Weiterleitungs-Spans.
 
 ## Pipeline
 
-- **Receiver:** OTLP (gRPC und HTTP), PostgreSQL, Redis.
+- **Receiver:** OTLP (gRPC und HTTP), OTLP für `pg_otel` (`otlp/pg`, Port
+  `4319`, ohne Authentifizierung), OTLP für Nginx (`otlp/nginx`, Port `4320`,
+  ohne Authentifizierung, nur Traces), PostgreSQL, Redis, Nginx.
 - **Prozessoren:** `memory_limiter`, `filter/drop_healthz`, `batch`.
 - **Standard-Exporter:** OTLP nach `oteltui` für Traces, Metriken und Logs.
 - **Optionaler Debug-Exporter:** `otlphttp/otel_mcp` für Traces; standardmäßig
@@ -51,10 +88,52 @@ Die PostgreSQL-Monitoring-Rolle `otel_monitor` hat ausschließlich `pg_monitor`.
 Das Redis-Passwort wird über die Umgebung bereitgestellt und nicht im
 Collector-Konfigurationsfile hinterlegt.
 
+## OTLP-Authentifizierung
+
+- **Sender:** `frontend`, `backend` und `calcops` authentifizieren sich am
+  Collector mit kurzlebigen Workload-Tokens (`aud=otlp-collector`). Gemintet
+  werden sie im Frontend über `POST /auth/workload-token`
+  (Client-Credentials). Die Sender lesen die Konfiguration über
+  `credentials_from_env` (`OTLP_TOKEN_URL`, `OTLP_CLIENT_ID`,
+  `OTLP_CLIENT_SECRET`, CA über `OTLP_CA_CERT_FILE`). Ohne diese
+  Konfiguration baut der Sender einen ungesicherten Kanal ohne Token auf; da
+  die Eingänge `4317`/`4318` TLS und OIDC verlangen, schlägt der Export dann
+  fehl.
+- **Collector:** Der Collector prüft die OTLP-Eingänge (gRPC 4317,
+  HTTP 4318) über TLS per OIDC-Authenticator. Issuer ist das Frontend
+  (`http://frontend:8000`), die Audience lautet `otlp-collector`; die JWKS
+  werden über den Discovery-Endpunkt `GET /.well-known/openid-configuration`
+  gefunden.
+- **PostgreSQL-`pg_otel`:** `pg_otel` sendet OTLP/HTTP an den eigenen,
+  bewusst unauthentifizierten Receiver `otlp/pg` auf Port `4319`. Dieser
+  Eingang ist nie am Host veröffentlicht; erreichbar ist er aus `core_net` und
+  – wegen der `edge_net`-Mitgliedschaft des Collectors – technisch auch aus
+  `edge_net` ([Sicherheit](security.md),
+  [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md)).
+  Belegt ist die GUC `otel.otlp_headers` (nur Superuser) — statische Header
+  sind damit möglich, aber es gibt kein Token-Refresh/OIDC-Client-Flow. Die
+  DB-Telemetrie bleibt daher eine offene Ausnahme; die Collector-Prüfung der
+  Eingänge `4317`/`4318` wird dafür nicht global abgeschaltet.
+- **Nginx-`otlp/nginx`:** Der OTel-Exporter der Nginx-Seite kann weder TLS noch
+  kurzlebige OIDC-Tokens erneuern und sendet deshalb gRPC an das transparente
+  TCP-Relay des Frontends auf `4317`; dieses leitet ohne TLS und Token an den
+  unauthentifizierten Receiver `otlp/nginx` auf `4320` weiter. Der Receiver ist
+  nur in der Traces-Pipeline eingebunden und nie am Host veröffentlicht
+  ([Sicherheit](security.md),
+  [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md)).
+- **Status:** Die Stack-Verifikation (Auth end-to-end) ist erfolgt: ohne
+  Bearer antwortet der Collector mit `401`, mit gültigem Token mit `200`;
+  TLS ist end-to-end belegt (Nachweis:
+  [`nachweise/t26-abnahme-technisch.txt`](nachweise/t26-abnahme-technisch.txt)).
+  Automatisierte Unit-, Integrations-, Playwright-E2E- und Negativtests der
+  Auth-Pfade sind vorhanden (siehe [Auth](auth.md#umsetzungsstand)).
+
 ## Signale und Instrumentierung
 
 - **Traces:** Browser-, Nginx-, Frontend-, Backend- und calcops-Spans sowie
-  SQL-Spans aus PostgreSQL. Das Backend erzeugt `calculator.dispatch`; der
+  SQL-Spans aus PostgreSQL. Nginx-Spans erreichen den Collector über den
+  OTel-Exporter der Nginx-Seite (gRPC an `frontend:4317`, Relay nach
+  `otel-collector:4320`). Das Backend erzeugt `calculator.dispatch`; der
   Rechenservice erzeugt `calculator.compute`. Dessen OpenTelemetry-Service-Name
   ist je nach Operation `calculator-add`, `calculator-sub`, `calculator-mul`
   oder `calculator-div`. Die Browser-Anfrage-Spans verwenden die HTTP-Attribute
@@ -71,11 +150,14 @@ Collector-Konfigurationsfile hinterlegt.
   `calculator.calcops.computations` und
   `calculator.calcops.compute.duration`. Der Browser exportiert
   `webui.interaction.duration_ms`. PostgreSQL und Redis liefern zusätzlich
-  Infrastrukturmetriken.
-- **Logs:** Python-Logs aus `frontend` und `backend` werden bei aktivem
-  Trace-Kontext mit Trace- und Span-ID als OTLP-Logs ausgegeben. Browser-Logs
-  enthalten bei übergebenem Trace-Kontext die IDs der zugehörigen Interaktion;
-  PostgreSQL-Logs werden durch `pg_otel` exportiert.
+  Infrastrukturmetriken. Nginx-Performance-Metriken (`nginx_*`) erfasst der
+  Collector über den `nginx`-Receiver vom internen `stub_status`-Endpunkt
+  `webui:8081/stub_status` (Intervall 30 s); Port `8081` ist nicht am Host
+  veröffentlicht.
+- **Logs:** Python-Logs aus `frontend`, `backend` und `calcops` werden bei
+  aktivem Trace-Kontext mit Trace- und Span-ID als OTLP-Logs ausgegeben.
+  Browser-Logs enthalten bei übergebenem Trace-Kontext die IDs der zugehörigen
+  Interaktion; PostgreSQL-Logs werden durch `pg_otel` exportiert.
 - **SQL-Korrelation:** Repository-Abfragen ergänzen bei aktivem Trace einen
   SQLCommenter-Kommentar im Format
   `/*traceparent='…'*/`. `pg_otel` wertet diesen Kontext aus und verbindet
@@ -178,7 +260,8 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 - `calculator-mul` (mit `calculator.compute`)
 - `calculator-div` (mit `calculator.compute`)
 - `calculator-postgresql` (SQL-Spans und Logs über `pg_otel`)
-- PostgreSQL- und Redis-Metriken sowie korrelierte Anwendungs- und Browser-Logs
+- PostgreSQL-, Redis- und Nginx-Metriken sowie korrelierte Anwendungs- und
+  Browser-Logs
 
 ## Verifikation
 

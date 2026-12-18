@@ -4,17 +4,80 @@
 
 | Dienst | Rolle | Interner Port | Netz |
 |---|---|---|---|
-| `webui` | Nginx mit statischen Assets, einziger Host-Port | `8080` | `edge_net` |
-| `frontend` | FastAPI REST-API, SOAP-Client, OTel-Gateway | `8000`, `4317` | `edge_net`, `core_net` |
+| `webui` | Nginx mit statischen Assets, einziger Host-Port | `8080`, `8081` (intern) | `edge_net` |
+| `frontend` | FastAPI REST-API, SOAP-Client, OTel-Gateway, gRPC-Relay | `8000`, `4317` (Relay) | `edge_net`, `core_net` |
 | `backend` | FastAPI SOAP-1.1-Server und Async-Worker | `8001` | `core_net` |
 | `calc-add` | Addition per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
 | `calc-sub` | Subtraktion per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
 | `calc-mul` | Multiplikation per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
 | `calc-div` | Division per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
-| `db` | PostgreSQL 16.6 mit `pg_otel` und `calculations`-Tabelle | `5432` | `core_net` |
+| `db` | PostgreSQL 16.6 mit `pg_otel`, `calculations`, `users` und `sessions` | `5432` | `core_net` |
 | `mq` | Redis 7 mit Streams | `6379` | `core_net` |
-| `otel-collector` | OTLP-Receiver, Prozessoren, Exporter | `4317`, `4318`, `13133`, `8888` | `core_net` |
+| `otel-collector` | OTLP-Receiver, Prozessoren, Exporter | `4317`, `4318`, `4319` (`otlp/pg`), `4320` (`otlp/nginx`), `13133`, `8888` | `core_net`, `edge_net` |
 | `oteltui` | Terminal-UI für Traces, Metriken und Logs | `4317` | `core_net` |
+
+Der `otel-collector` ist zusätzlich zum `core_net` Mitglied im `edge_net`, um
+den nur intern erreichbaren Nginx-`stub_status` unter
+`webui:8081/stub_status` alle 30 s zu scrapen. Nginx bietet diesen Endpunkt auf
+einem zweiten Listener an; der Port `8081` wird nicht am Host veröffentlicht.
+
+Der Collector bietet vier OTLP-Eingänge: gRPC `4317` und HTTP `4318`
+terminieren TLS und verlangen ein OIDC-Token; der bewusst unauthentifizierte
+HTTP-Eingang `otlp/pg` auf `4319` dient ausschließlich der DB-Telemetrie von
+`pg_otel`, das keine kurzlebigen Tokens erneuern kann. Analog ist `otlp/nginx`
+auf `4320` ein unauthentifizierter gRPC-Eingang ohne TLS, der nur in der
+Traces-Pipeline hängt: Der OTel-Exporter der Nginx-Seite sendet gRPC an
+`frontend:4317`; das Frontend betreibt dort ein transparentes TCP-Relay ohne
+TLS und Token, das die Verbindung an `otel-collector:4320` weiterleitet
+(Listen-Port `4317`, Ziel-Default `4320`; `services/frontend/config.py`,
+`services/shared/otel.py`). `4319` und `4320` sind nie am Host veröffentlicht;
+erreichbar sind sie aus `core_net` und – weil der Collector auch im `edge_net`
+hängt – technisch auch aus `edge_net` ([Sicherheit](security.md),
+[ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md)). Hinzu kommen der
+Healthcheck auf `13133` und die Collector-Selbstmetriken auf `8888`. Details
+stehen in [Observability](observability.md).
+
+## Architekturzeichnungen
+
+Das folgende Diagramm zeigt die Netze, die Dienste und den einzigen Host-Port.
+`frontend` und `otel-collector` sind Mitglied in beiden Netzen; alle übrigen
+Dienste gehören jeweils einem Netz an. Nur `webui` veröffentlicht einen
+Host-Port (`8080` auf Loopback).
+
+```mermaid
+flowchart LR
+    subgraph host["Host"]
+        browser["Browser"]
+    end
+    subgraph edge_net["edge_net"]
+        webui["webui (Nginx)<br/>8080 · 8081 intern"]
+    end
+    subgraph core_net["core_net"]
+        frontend["frontend<br/>8000 · 4317 Relay<br/>(auch edge_net)"]
+        backend["backend<br/>8001"]
+        calcops["calc-add · calc-sub<br/>calc-mul · calc-div<br/>8002"]
+        db["db (PostgreSQL)<br/>5432"]
+        mq["mq (Redis)<br/>6379"]
+        collector["otel-collector<br/>4317/4318 TLS+OIDC<br/>4319 otlp/pg · 4320 otlp/nginx<br/>8888 · 13133<br/>(auch edge_net)"]
+        oteltui["oteltui<br/>4317"]
+    end
+    browser -->|"http://localhost:8080<br/>Loopback, einziger Host-Port"| webui
+    webui -->|"8000"| frontend
+    webui -->|"OTLP/gRPC 4317"| frontend
+    frontend -->|"TCP-Relay 4320"| collector
+    collector -->|"Scrape 8081/stub_status"| webui
+    frontend -->|"SOAP 8001"| backend
+    frontend -->|"Session, Historie"| db
+    frontend -->|"XREAD"| mq
+    backend -->|"HTTP/JSON 8002"| calcops
+    backend -->|"INSERT"| db
+    backend -->|"XADD"| mq
+    db -->|"OTLP/HTTP 4319"| collector
+    frontend -->|"OTLP 4317"| collector
+    backend -->|"OTLP 4317"| collector
+    calcops -->|"OTLP 4317"| collector
+    collector -->|"OTLP 4317"| oteltui
+```
 
 ## Datenfluss
 
@@ -36,8 +99,14 @@
    `XADD` und `EXPIRE` werden gemeinsam in einer Redis-Pipeline ausgeführt.
 6. Das `frontend` wartet mit `XREAD COUNT 1 BLOCK 5000 STREAMS ... 0-0` auf das
    Ergebnis und gibt es an die WebUI zurück.
-7. Für den unteren UI-Bereich liest das `frontend` die letzten zehn Einträge
-   direkt aus PostgreSQL (`ORDER BY created_at DESC, id DESC LIMIT 10`).
+7. Für den unteren UI-Bereich liest das `frontend` die Historie direkt aus
+   PostgreSQL, sortiert nach `created_at DESC, id DESC`. Ein `user` sieht die
+   neuesten zehn eigenen Einträge; ein `admin` sieht die Union der neuesten
+   zehn Einträge je Nutzer, insgesamt höchstens 30 Zeilen. Der Einzelabruf
+   `GET /api/results/{id}` folgt den Eigentümer- und Sichtbarkeitsregeln:
+   Fremde `done`- und `error`-Einträge liest nur `admin`, fremde
+   `timeout`-Einträge auch `admin` nicht. Details:
+   [Auth](auth.md#rollen-und-leseregeln-für-die-historie).
 
 Schlägt die Berechnung oder der Dispatch fehl, wird kein Datensatz angelegt und
 kein Erfolgsereignis veröffentlicht; der Worker schreibt ein
@@ -48,6 +117,39 @@ Berechnung, Datenbank-Insert und danach MQ-Publish.
 
 Ist die Warteschlange des Workers voll, nimmt das `backend` den SOAP-Auftrag
 nicht an und antwortet mit HTTP `503` sowie einem SOAP-`soapenv:Server`-Fault.
+
+### Datenflussdiagramm
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant N as Nginx (webui)
+    participant F as frontend
+    participant K as backend
+    participant C as calc-*
+    participant D as PostgreSQL
+    participant R as Redis Streams
+    B->>N: POST /api/calculate (Session + CSRF)
+    N->>F: POST /api/calculate
+    F->>F: validieren, calculation_id (UUIDv4)
+    F->>K: SOAP SubmitCalculation (Bearer aud=backend)
+    K-->>F: 202 Accepted
+    K->>C: POST /compute (HTTP/JSON)
+    C-->>K: formatierter Ergebnis-String
+    K->>D: INSERT ... RETURNING created_at
+    K->>R: XADD calc:result:&lt;id&gt; + EXPIRE 60 (Pipeline)
+    F->>R: XREAD COUNT 1 BLOCK 5000
+    R-->>F: Ergebnis
+    F-->>N: JSON-Antwort
+    N-->>B: Ergebnis anzeigen
+    B->>N: GET /api/history
+    N->>F: GET /api/history
+    F->>D: SELECT ... rollenabhängig, ORDER BY created_at DESC, id DESC
+    D-->>F: Zeilen
+    F-->>N: JSON
+    N-->>B: Historie rendern
+```
 
 ## SOAP 1.1 (intern)
 
@@ -63,6 +165,11 @@ Ungültige Eingaben liefern einen standardkonformen `<soapenv:Fault>`; das
 
 ## Datenmodell
 
+Das effektive Schema der Historientabelle nach den Migrationen
+(`services/db/01-init.sh`,
+`services/db/migrations/001_calculations_owner_status.sql`,
+`services/db/migrations/003_calculations_owner_not_null.sql`):
+
 ```sql
 CREATE TABLE IF NOT EXISTS calculations (
     id BIGSERIAL PRIMARY KEY,
@@ -72,12 +179,25 @@ CREATE TABLE IF NOT EXISTS calculations (
     operand_b NUMERIC(24, 10) NOT NULL,
     result NUMERIC(36, 10) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_no_div_zero CHECK (NOT (operator = '/' AND operand_b = 0))
+    owner_sub TEXT NOT NULL,
+    owner_name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'done',
+    CONSTRAINT chk_no_div_zero CHECK (NOT (operator = '/' AND operand_b = 0)),
+    CONSTRAINT chk_calculations_status CHECK (status IN ('done', 'error', 'timeout'))
 );
 ```
 
-Ein absteigender Index auf `(created_at DESC, id DESC)` beschleunigt den
-Verlaufsabruf.
+`owner_sub` ist der autoritative Eigentümer, `owner_name` dient der Anzeige;
+`status` unterscheidet `done`, `error` und `timeout`. Zwei absteigende Indizes
+beschleunigen den Verlaufsabruf: `(created_at DESC, id DESC)` für die
+allgemeine Sortierung und `(owner_sub, created_at DESC, id DESC)` für die
+Abfragen je Nutzer.
+
+Die Tabellen `users` (lokaler Benutzer-Store mit Argon2id-Hashes und Rollen
+`admin`/`user`) und `sessions` (nur der Hash der Session-ID, `csrf_secret`,
+`expires_at`, `last_seen`) legt
+`services/db/migrations/002_users_and_sessions.sql` an. Details:
+[Auth](auth.md#datenmodell).
 
 ## Laufzeit und Readiness
 
@@ -98,8 +218,11 @@ Der Browser überträgt die Spans einer UI-Interaktion gemeinsam über einen
 einzigen POST an `POST /otel/v1/traces`; Metriken und trace-korrelierte Logs
 laufen über `POST /otel/v1/metrics` und `POST /otel/v1/logs`. Nginx reicht alle
 drei Signalpfade an das interne Frontend-Gateway weiter, das die OTLP-Payloads
-zum Collector leitet. FastAPI schließt die ASGI-Span-Arten `receive` und `send`
-aus und der Ingest selbst wird nicht instrumentiert.
+zum Collector leitet. Die Nginx-Spans des WebUI selbst nimmt der OTel-Exporter
+der Nginx-Seite per gRPC an `frontend:4317` ab; das Frontend-Relay reicht sie
+transparent an den unauthentifizierten Collector-Receiver `otlp/nginx` auf
+`4320` weiter (nur Traces). FastAPI schließt die ASGI-Span-Arten `receive` und
+`send` aus und der Ingest selbst wird nicht instrumentiert.
 
 Frontend-, Backend- und calcops-Python-Logs übernehmen Trace- und Span-ID des
 aktiven Kontexts. Das Backend erzeugt für die Weiterleitung den Span
@@ -142,3 +265,18 @@ Formatierung und Serialisierung identisch sind.
   Integration und OTLP-Traces, -Metriken und -Logs.
 - [`ADR-006`](adr/ADR-006-berechnungs-microservices.md) —
   Berechnungs-Microservices für die Grundrechenarten.
+- [`ADR-007`](adr/ADR-007-oeffentliches-github-repository.md) — öffentliches
+  GitHub-Repository für die Veröffentlichung.
+- [`ADR-008`](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md) —
+  GitHub-Security-Automatisierung und PR-Veröffentlichung.
+- [`ADR-009`](adr/ADR-009-lokale-session-auth-und-token-aussteller.md) — lokale
+  Session-Auth im BFF und lokaler RS256-Token-Aussteller.
+- [`ADR-010`](adr/ADR-010-session-store-postgresql.md) — Session-Store in
+  PostgreSQL.
+- [`ADR-011`](adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md) — eigene
+  `users`-Tabelle und Admin-Verwaltung.
+- [`ADR-012`](adr/ADR-012-collector-edge-net-and-otlp-tls.md) — Collector in
+  `edge_net`, OTLP mit TLS und OIDC.
+
+Die vollständige Liste mit Status und Datum steht in
+[`adr/index.md`](adr/index.md).

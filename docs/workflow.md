@@ -21,7 +21,9 @@ git worktree add worktrees/task-02-shared-core -b feature/TASK-02-shared-core
 ## Veröffentlichen (öffentliches GitHub-Remote)
 
 Das öffentliche Remote dient ausschließlich der Veröffentlichung. Die
-Integration bleibt lokal (siehe Merge-Gate).
+Integration bleibt lokal (siehe Merge-Gate). Regelfall für `origin/main` ist der
+Pull-Request-Weg
+([ADR-008](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)).
 
 - Einmalig in der Git-Wurzel das Remote anlegen:
 
@@ -29,8 +31,9 @@ Integration bleibt lokal (siehe Merge-Gate).
   git remote add origin https://github.com/mc-chaos/Verteiltertaschenrechner-Python.git
   ```
 
-- Nach grünem Merge nach `main` und ausdrücklicher Anweisung des Menschen den
-  aktuellen Stand von `main` veröffentlichen:
+- Benannte Ausnahme (AGENTS.md): Nach grünem Merge nach `main` und
+  ausdrücklicher Anweisung des Menschen den aktuellen Stand von `main` direkt
+  veröffentlichen:
 
   ```bash
   git push --no-verify origin main
@@ -38,8 +41,9 @@ Integration bleibt lokal (siehe Merge-Gate).
 
   Begründung des Bypasses: `.githooks/hooks/pre-push/010-prevent-main-push`
   schützt `main` vor versehentlichen Pushes. Die Veröffentlichung ist ein
-  bewusster, vom Menschen angeordneter Vorgang, der ausdrücklich dokumentiert
-  ist. Ohne Anweisung des Menschen findet kein Push statt.
+  bewusster, vom Menschen angeordneter Vorgang, der in `AGENTS.md` ausdrücklich
+  als Ausnahme zum PR-Weg benannt ist. Ohne Anweisung des Menschen findet kein
+  Push statt.
 
 - Nur `main` wird veröffentlicht. Tags (`milestone-1`, `milestone-2`,
   `v0.1.0`) und weitere Branches bleiben lokal.
@@ -72,8 +76,17 @@ Ein Feature wird erst nach folgenden Bedingungen integriert:
 
 ```bash
 git switch main
-git merge --no-ff feature/TASK-02-shared-core -m "chore(merge): integrate TASK-02 shared core"
+git merge --no-ff feature/TASK-02-shared-core \
+  -m "chore(merge): integrate TASK-02 shared core" \
+  -m "Role: <rolle>" \
+  -m "Task: TASK-02"
 ```
+
+Merge-Commits tragen laut `AGENTS.md` `Role:`- und `Task:`-Trailer. Der
+`060-role-write-scope`-Hook nimmt Merge-Commits von der Rollen- und Pfadprüfung
+aus, verlangt sie also nicht technisch; die Konvention bleibt verbindlich.
+Bricht ein Hook den Merge-Commit ab, wird der Merge mit `git commit` samt
+Trailern nachgezogen statt erneut zu mergen.
 
 ## Aufräumen nach dem Merge
 
@@ -142,5 +155,8 @@ Die folgende Tabelle ist für dieses Projekt verbindlich.
 
 - Jeder Commit trägt einen `Role:`-Trailer; der Hook
   `.githooks/hooks/commit-msg/060-role-write-scope` prüft ihn.
+- Der Hook ordnet `warden` zusätzlich die Beispiel-Umgebungsdatei auf oberster
+  Ebene zu (Eintrag in seiner Pfadliste); die Datei ist derzeit nicht im
+  Repository vorhanden.
 - `.opencode/` gehört `warden`, weil die projektlokale oh-my-opencode-Konfiguration
   dort versioniert wird.

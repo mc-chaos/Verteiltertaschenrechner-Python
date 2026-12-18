@@ -16,6 +16,36 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   [PDR-001](docs/pdr/PDR-001-auth-rollen-und-per-user-historie.md); siehe
   [Spezifikation](docs/superpowers/specs/2026-12-15-auth-multiuser-design.md).
 
+- Multi-User-Authentifizierung umgesetzt: Login/Session/Logout mit CSRF im
+  Frontend (BFF), Argon2id-Passwort-Hashing, Rollen `admin`/`user` mit
+  per-User-Historie und Admin-Nutzerverwaltung. Das Frontend stellt
+  kurzlebige RS256-Tokens mit je einer Audience aus und veröffentlicht die
+  JWKS unter `GET /auth/jwks`; `backend` und `calcops` prüfen die Tokens als
+  Resource Server, der Aufruf Backend → calcops nutzt einen Token-Exchange.
+  Details: [`docs/auth.md`](docs/auth.md).
+
+- OTLP-Authentifizierung: Die Sender holen Workload-Tokens am Frontend, und
+  der Collector prüft die OTLP-Eingänge per OIDC-Authenticator
+  (`aud=otlp-collector`) und terminiert TLS. Der `otlp/pg`-Eingang für
+  `pg_otel` bleibt als dokumentierte Ausnahme ohne Auth und TLS.
+
+- Nginx-Performance-Metriken (`nginx_*`) über den `nginx`-Receiver am
+  internen `stub_status` (`webui:8081/stub_status`). Dafür ist der
+  `otel-collector` zusätzlich Mitglied im `edge_net`; seine OTLP-Eingänge
+  `4317`/`4318` terminieren TLS und prüfen OIDC-Tokens, der `otlp/pg`-Eingang
+  `4319` bleibt als dokumentierte Ausnahme ohne Auth und TLS. Die Nginx-Spans
+  erreichen den Collector über den unauthentifizierten gRPC-Eingang
+  `otlp/nginx` auf `4320` (nur Traces, nie am Host veröffentlicht); Nginx
+  sendet dafür an das Klartext-Relay des Frontends auf `4317`
+  ([ADR-012](docs/adr/ADR-012-collector-edge-net-and-otlp-tls.md)).
+
+- GitHub-Best-Practices (TASK-25): Dependabot für `uv` und GitHub Actions
+  sowie CodeQL- und Dependency-Review-Workflows unter `.github/`
+  ([ADR-008](docs/adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)).
+
+- Abnahmevorbereitung (TASK-26): Checkliste, Entscheidungstabelle und
+  technische Nachweise in [`docs/abnahme.md`](docs/abnahme.md).
+
 - GPL-3.0-Lizenz und GitHub-Security-Automatisierung mit PR-basiertem
   Schreiben auf `origin/main` (siehe
   [ADR-008](docs/adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)
@@ -51,6 +81,11 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 - TASK-Verweise in README und CHANGELOG verwenden nun die Backlog-IDs; die
   Zuordnung zwischen Branch- und Backlog-IDs ist in
   `docs/task-management.md` dokumentiert.
+- `scripts/stack-up.sh --init-local-secrets` ergänzt fehlende lokale Secrets um
+  die Seed-Passwörter für `admin`, `user1` und `user2` und bricht ab, wenn
+  danach ein Pflicht-Key fehlt. Beim Stack-Start werden TLS-Zertifikate nur bei
+  mindestens 48 h Restlaufzeit wiederverwendet, sonst erneuert; neu erzeugte
+  Zertifikate gelten 30 Tage.
 
 ## [0.1.0] - 2026-12-06 — Milestone 1
 

@@ -25,6 +25,25 @@ class OtelGatewayUnavailableError(RuntimeError):
     """Der OTel-Collector ist über HTTP nicht erreichbar."""
 
 
+def build_otel_http_client(
+    *,
+    timeout: float,
+    ca_cert_file: str | None = None,
+) -> httpx.AsyncClient:
+    """Erzeugt den HTTPX-Client für den OTel-Gateway.
+
+    Args:
+        timeout: Zeitlimit in Sekunden für alle Requests.
+        ca_cert_file: CA-Datei für TLS; ``None`` nutzt die HTTPX-Voreinstellung.
+
+    Returns:
+        Ein nicht verbundener ``httpx.AsyncClient``.
+    """
+    if ca_cert_file:
+        return httpx.AsyncClient(timeout=timeout, verify=ca_cert_file)
+    return httpx.AsyncClient(timeout=timeout)
+
+
 @dataclass(frozen=True, slots=True)
 class CollectorStatus:
     """Health-Status und Signal-Zähler des OTel-Collectors."""

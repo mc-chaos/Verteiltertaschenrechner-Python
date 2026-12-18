@@ -21,6 +21,8 @@ RUN python -m pip install --no-cache-dir \
     "fastapi==0.165.2" \
     "uvicorn[standard]==0.55.0" \
     "pydantic==2.14.4" \
+    "pyjwt[crypto]==2.15.1" \
+    "argon2-cffi==25.1.0" \
     "httpx==0.29.0" \
     "defusedxml==0.7.1" \
     "asyncpg==0.32.0" \
@@ -43,6 +45,8 @@ RUN python -m pip install --no-cache-dir \
 COPY services/__init__.py /app/services/__init__.py
 COPY services/shared/ /app/services/shared/
 COPY services/frontend/ /app/services/frontend/
+# ensure_schema liest die SQL-Migrationen relativ zu services/shared/.
+COPY services/db/migrations/ /app/services/db/migrations/
 
 USER 10001
 

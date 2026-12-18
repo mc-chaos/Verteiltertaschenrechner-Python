@@ -1,23 +1,17 @@
----
-# Vollstaendiger 11-Container-Stack des verteilten Taschenrechners.
-# Einziger Host-Port ist die WebUI auf Loopback; alle anderen Dienste sind
-# ausschliesslich intern ueber edge_net bzw. core_net erreichbar.
 networks:
   edge_net:
     driver: bridge
   core_net:
     driver: bridge
-
 volumes:
-  calc_pgdata:
-
+  calc_pgdata: null
 services:
   webui:
     build:
       context: ./services/webui
       dockerfile: Containerfile
     ports:
-      - "${LOOPBACK_BIND:-127.0.0.1}:${WEBUI_PORT:-8080}:8080"
+      - ${LOOPBACK_BIND:-127.0.0.1}:${WEBUI_PORT:-8080}:8080
     networks:
       - edge_net
     read_only: true
@@ -31,7 +25,6 @@ services:
       frontend:
         condition: service_healthy
     restart: unless-stopped
-
   frontend:
     build:
       context: .
@@ -40,8 +33,10 @@ services:
       - config/local-secrets.conf
     environment:
       OTEL_SERVICE_NAME: calculator-frontend
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
-      BACKEND_SOAP_URL: "http://backend:8001/ws/calculator"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      BACKEND_SOAP_URL: http://backend:8001/ws/calculator
+      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
+      OTLP_CA_CERT_FILE: /certs/ca.crt
     networks:
       - edge_net
       - core_net
@@ -57,7 +52,8 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"
+        - import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz',
+          timeout=2)
       interval: 10s
       timeout: 3s
       retries: 12
@@ -72,7 +68,8 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
-
+    volumes:
+      - ./tmp/otlp-tls:/certs:ro
   backend:
     build:
       context: .
@@ -81,7 +78,9 @@ services:
       - config/local-secrets.conf
     environment:
       OTEL_SERVICE_NAME: calculator-backend
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
+      OTLP_CA_CERT_FILE: /certs/ca.crt
     networks:
       - core_net
     read_only: true
@@ -96,7 +95,8 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz', timeout=2)"
+        - import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz',
+          timeout=2)
       interval: 10s
       timeout: 3s
       retries: 12
@@ -117,7 +117,8 @@ services:
       calc-div:
         condition: service_healthy
     restart: unless-stopped
-
+    volumes:
+      - ./tmp/otlp-tls:/certs:ro
   calc-add:
     build:
       context: .
@@ -125,9 +126,11 @@ services:
     env_file:
       - config/local-secrets.conf
     environment:
-      CALC_OPERATOR: "+"
+      CALC_OPERATOR: +
       OTEL_SERVICE_NAME: calculator-add
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
+      OTLP_CA_CERT_FILE: /certs/ca.crt
     networks:
       - core_net
     read_only: true
@@ -142,7 +145,8 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=2)"
+        - import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz',
+          timeout=2)
       interval: 10s
       timeout: 3s
       retries: 12
@@ -151,7 +155,8 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
-
+    volumes:
+      - ./tmp/otlp-tls:/certs:ro
   calc-sub:
     build:
       context: .
@@ -159,9 +164,11 @@ services:
     env_file:
       - config/local-secrets.conf
     environment:
-      CALC_OPERATOR: "-"
+      CALC_OPERATOR: '-'
       OTEL_SERVICE_NAME: calculator-sub
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
+      OTLP_CA_CERT_FILE: /certs/ca.crt
     networks:
       - core_net
     read_only: true
@@ -176,7 +183,8 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=2)"
+        - import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz',
+          timeout=2)
       interval: 10s
       timeout: 3s
       retries: 12
@@ -185,7 +193,8 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
-
+    volumes:
+      - ./tmp/otlp-tls:/certs:ro
   calc-mul:
     build:
       context: .
@@ -193,9 +202,11 @@ services:
     env_file:
       - config/local-secrets.conf
     environment:
-      CALC_OPERATOR: "*"
+      CALC_OPERATOR: '*'
       OTEL_SERVICE_NAME: calculator-mul
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
+      OTLP_CA_CERT_FILE: /certs/ca.crt
     networks:
       - core_net
     read_only: true
@@ -210,7 +221,8 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=2)"
+        - import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz',
+          timeout=2)
       interval: 10s
       timeout: 3s
       retries: 12
@@ -219,7 +231,8 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
-
+    volumes:
+      - ./tmp/otlp-tls:/certs:ro
   calc-div:
     build:
       context: .
@@ -227,9 +240,11 @@ services:
     env_file:
       - config/local-secrets.conf
     environment:
-      CALC_OPERATOR: "/"
+      CALC_OPERATOR: /
       OTEL_SERVICE_NAME: calculator-div
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
+      OTLP_CA_CERT_FILE: /certs/ca.crt
     networks:
       - core_net
     read_only: true
@@ -244,7 +259,8 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=2)"
+        - import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz',
+          timeout=2)
       interval: 10s
       timeout: 3s
       retries: 12
@@ -253,7 +269,8 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
-
+    volumes:
+      - ./tmp/otlp-tls:/certs:ro
   db:
     build:
       context: ./services/db
@@ -263,7 +280,7 @@ services:
       - -c
       - shared_preload_libraries=pg_otel
       - -c
-      - otel.otlp_endpoint=http://otel-collector:4318
+      - otel.otlp_endpoint=http://otel-collector:4319
       - -c
       - otel.service_name=calculator-postgresql
       - -c
@@ -286,13 +303,12 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 10s
     restart: unless-stopped
-
   mq:
     image: docker.io/library/redis:7.4.1-alpine
     env_file:
@@ -300,7 +316,7 @@ services:
     command:
       - sh
       - -c
-      - 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no'
+      - exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no
     networks:
       - core_net
     read_only: true
@@ -311,24 +327,27 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG'
+        - REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG
       interval: 10s
       timeout: 3s
       retries: 12
       start_period: 5s
     restart: unless-stopped
-
   otel-collector:
     image: docker.io/otel/opentelemetry-collector-contrib:0.114.0
-    user: "10001:10001"
+    user: 10001:10001
     command:
       - --config=/etc/otelcol-contrib/otel-collector-config.yaml
     env_file:
       - config/local-secrets.conf
+    environment:
+      OTEL_OIDC_ISSUER_URL: http://frontend:8000
     volumes:
       - ./services/otel:/etc/otelcol-contrib:ro,Z
+      - ./tmp/otlp-tls:/certs:ro
     networks:
       - core_net
+      - edge_net
     read_only: true
     cap_drop:
       - ALL
@@ -342,7 +361,6 @@ services:
       oteltui:
         condition: service_started
     restart: unless-stopped
-
   oteltui:
     image: docker.io/ymtdzzz/otel-tui:v0.7.6
     container_name: calc-oteltui

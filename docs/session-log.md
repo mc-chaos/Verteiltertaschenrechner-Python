@@ -3,6 +3,34 @@
 Chronologisches Protokoll der Arbeitssitzungen. Neue Einträge werden oben
 ergänzt. Jeder Eintrag nennt Ziel, Ergebnis, Prüfungen und offene Punkte.
 
+## S-004 — 2026-12-18 — Auth-Meilenstein, OTLP-Absicherung und Abnahmevorbereitung
+
+- **Ziel:** Den Auth-Meilenstein (TASK-27) bis zur Abnahme führen, die
+  OTLP-Eingänge am Collector absichern, Nginx-Performance-Metriken erfassen,
+  die GitHub-Best-Practices (TASK-25) umsetzen und die Abnahme (TASK-26)
+  vorbereiten.
+- **Ergebnis:**
+  - Multi-User-Auth umgesetzt: Session/CSRF im Frontend (BFF), lokaler
+    RS256-Token-Aussteller mit JWKS, Token-Exchange, `backend` und `calcops`
+    als Resource Server, Admin-Nutzerverwaltung mit Startnutzer-Seed sowie
+    per-User-Historie; offen ist nur die Abnahme (TASK-27.12).
+  - OTLP-Authentifizierung: Workload-Tokens für die Sender, OIDC-Prüfung der
+    Collector-Eingänge (gRPC 4317, HTTP 4318) gegen den Frontend-Issuer und
+    TLS an diesen Eingängen. Der `otlp/pg`-Eingang auf 4319 bleibt die
+    dokumentierte Ausnahme ohne Auth und TLS, weil `pg_otel` keine Tokens
+    erneuern kann.
+  - Nginx-Performance-Metriken (`nginx_*`) über den `nginx`-Receiver am
+    internen `stub_status` (`webui:8081/stub_status`, Intervall 30 s).
+  - TASK-25: Dependabot-, CodeQL- und Dependency-Review-Konfiguration unter
+    `.github/`.
+  - TASK-26: Abnahme-Checkliste und Entscheidungstabelle in
+    [`abnahme.md`](abnahme.md) sowie technische Nachweise vorbereitet.
+- **Prüfungen:** Auth-Unit- und Negativtests grün; Playwright-Suite zuletzt
+  grün (8 bestanden, TASK-27.10). OTLP-Auth am Collector end-to-end belegt:
+  ohne Bearer HTTP `401`, mit gültigem Token HTTP `200` (TASK-27.9.2).
+- **Offene Punkte:** Abnahme des Auth-Meilensteins (TASK-27.12) und
+  menschliche Gesamt-Abnahme (TASK-26) stehen aus.
+
 ## S-003 — 2026-12-06 — Milestone 1 (`v0.1.0`)
 
 - **Ziel:** Security-Härtung (`@paladin`), einheitliche End-to-End-`traceId`

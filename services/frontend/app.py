@@ -13,6 +13,7 @@ sowie den OTLP/gRPC-Relay. Tests injizieren Fakes und laufen ohne I/O.
 import asyncio
 import logging
 import math
+import secrets
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -20,10 +21,12 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
 from typing import Annotated, Any, Literal, Protocol, Self, cast
+from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
+import jwt
 import redis.asyncio as redis_asyncio
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -41,7 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from services.frontend.auth import passwords as password_tools
 from services.frontend.auth.passwords import verify_password
-from services.frontend.auth.seed import seed_users
+from services.frontend.auth.seed import ensure_schema_and_seed, seed_users
 from services.frontend.auth.sessions import (
     SessionIdentity,
     SessionPolicy,
@@ -49,6 +52,7 @@ from services.frontend.auth.sessions import (
     SessionStore,
     SessionStoreProtocol,
 )
+from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.auth.users import (
     AdminUserRepositoryProtocol,
     UserCreatorProtocol,
@@ -71,6 +75,7 @@ from services.frontend.otel_gateway import (
     OtelGateway,
     OtelGatewayProtocol,
     OtelGatewayUnavailableError,
+    build_otel_http_client,
 )
 from services.frontend.recent_records import (
     DatabasePool,
@@ -83,6 +88,7 @@ from services.frontend.soap_client import (
     SoapTransportError,
 )
 from services.shared.db_pool import reset_stateless_pg_connection
+from services.shared.migrations import MigrationConnection
 from services.shared.models import (
     CalculateApiRequest,
     CalculationRecord,
@@ -107,11 +113,21 @@ _SESSION_COOKIE = "calc_session"
 _CSRF_COOKIE = "calc_csrf"
 _LOGIN_FAILED = "Anmeldung fehlgeschlagen."
 _AUTH_CHALLENGE = {"WWW-Authenticate": "Session"}
+_WORKLOAD_TOKEN_GRANT_TYPE = "client_credentials"
+_WORKLOAD_TOKEN_AUDIENCE = "otlp-collector"
+_WORKLOAD_TOKEN_SCOPE = "otlp.export"
+_WORKLOAD_TOKEN_FAILED = "Client-Anmeldung fehlgeschlagen."
+_WORKLOAD_TOKEN_CHALLENGE = {"WWW-Authenticate": "Bearer"}
+_WORKLOAD_TOKEN_FALLBACK_TTL_SECONDS = 60
 _SESSION_POLICY = SessionPolicy(
     absolute_lifetime=timedelta(hours=12),
     inactivity_timeout=timedelta(minutes=30),
     touch_interval=timedelta(minutes=1),
 )
+_TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"
+_ACCESS_TOKEN_TYPE_URN = "urn:ietf:params:oauth:token-type:access_token"
+_TOKEN_EXCHANGE_AUDIENCE = "calcops"
+_TOKEN_EXCHANGE_SCOPE = "invoke"
 
 
 class LoginRequest(BaseModel):
@@ -193,6 +209,21 @@ def _unauthorized() -> HTTPException:
         detail="Nicht angemeldet.",
         headers=dict(_AUTH_CHALLENGE),
     )
+
+
+def _oauth_error(status_code: int, error: str) -> JSONResponse:
+    """Erzeugt einen einheitlichen OAuth-Fehlerbody ohne Details."""
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": error},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _form_value(fields: dict[str, list[str]], name: str) -> str | None:
+    """Liefert den ersten Wert eines Formularfelds oder ``None``."""
+    values = fields.get(name)
+    return values[0] if values else None
 
 
 def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
@@ -387,6 +418,15 @@ class AccessTokenIssuer(Protocol):
         ...
 
 
+class DiscoveryIssuer(AccessTokenIssuer, Protocol):
+    """Token-Aussteller, der seinen konfigurierten Issuer offenlegt."""
+
+    @property
+    def issuer(self) -> str:
+        """Liefert den konfigurierten ``iss``-Wert unverändert."""
+        ...
+
+
 class SessionInvalidatorProtocol(Protocol):
     """Minimaler Vertrag zum Löschen aller Sessions eines Nutzers."""
 
@@ -408,6 +448,7 @@ class FrontendServices:
     token_issuer: AccessTokenIssuer | None = None
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None
     login_rate_limiter: LoginRateLimiterProtocol | None = None
+    db_pool: asyncpg.Pool | None = None
 
 
 def _require[T](value: T | None, label: str) -> T:
@@ -470,6 +511,37 @@ async def _read_limited_body(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
+async def _urlencoded_form(request: Request) -> dict[str, str]:
+    """Liest einen URL-kodierten Form-Body ohne ``python-multipart``.
+
+    Args:
+        request: Eingehender Request mit ``application/x-www-form-urlencoded``.
+
+    Returns:
+        Feldnamen auf ihren letzten Wert abgebildet; leere Werte bleiben erhalten.
+    """
+    body = await request.body()
+    parsed = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+    return {key: values[-1] for key, values in parsed.items() if values}
+
+
+def _token_lifetime_seconds(token: str) -> int:
+    """Liest die Lebensdauer aus den Claims eines selbst ausgestellten Tokens.
+
+    Args:
+        token: Kompaktes JWT des lokalen Ausstellers.
+
+    Returns:
+        Differenz aus ``exp`` und ``iat``; bei unlesbaren Claims ein Fallback.
+    """
+    try:
+        claims = jwt.decode(token, options={"verify_signature": False})
+        lifetime = int(claims["exp"]) - int(claims["iat"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        return _WORKLOAD_TOKEN_FALLBACK_TTL_SECONDS
+    return lifetime if lifetime > 0 else _WORKLOAD_TOKEN_FALLBACK_TTL_SECONDS
+
+
 async def _start_runtime(
     services: FrontendServices,
     settings: FrontendSettings,
@@ -526,6 +598,7 @@ async def _start_runtime(
             reset=reset_stateless_pg_connection,
         )
         closers.append(db_pool.close)
+        services.db_pool = db_pool
         if services.recent_reader is None:
             services.recent_reader = RecentCalculationsReader(cast(DatabasePool, db_pool))
         if services.user_repository is None:
@@ -537,7 +610,10 @@ async def _start_runtime(
             )
 
     if services.otel_gateway is None:
-        otel_http = httpx.AsyncClient(timeout=settings.otel_request_timeout)
+        otel_http = build_otel_http_client(
+            timeout=settings.otel_request_timeout,
+            ca_cert_file=settings.otlp_ca_cert_file,
+        )
         services.otel_gateway = OtelGateway(
             otel_http,
             traces_url=settings.otel_traces_url,
@@ -549,8 +625,6 @@ async def _start_runtime(
         closers.append(otel_http.aclose)
 
     if services.token_issuer is None:
-        from services.frontend.auth.tokens import TokenIssuer
-
         services.token_issuer = TokenIssuer()
 
     if services.otlp_rate_limiter is None:
@@ -680,11 +754,24 @@ def create_frontend_app(
             repository = services.user_repository
             if repository is not None:
                 try:
-                    await seed_users(
-                        cast(UserCreatorProtocol, repository),
-                        effective_settings.seed_accounts(),
-                        logger,
-                    )
+                    pool = services.db_pool
+                    if pool is not None and hasattr(pool, "acquire"):
+                        # Erst migrieren, dann seeden: der Seed braucht die users-Tabelle.
+                        async with pool.acquire() as connection:  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                            await ensure_schema_and_seed(
+                                cast(MigrationConnection, connection),
+                                cast(UserCreatorProtocol, repository),
+                                effective_settings.seed_accounts(),
+                                logger,
+                            )
+                    else:
+                        # Ohne Pool (z. B. injiziertes Repository) bleibt es beim
+                        # bisherigen Seed-Verhalten ohne Migration.
+                        await seed_users(
+                            cast(UserCreatorProtocol, repository),
+                            effective_settings.seed_accounts(),
+                            logger,
+                        )
                 except Exception:
                     # Ein fehlgeschlagener Seed darf den Start nicht verhindern;
                     # Passwörter und Hashes werden nicht geloggt.
@@ -730,6 +817,135 @@ def create_frontend_app(
         """
         issuer = _require(services.token_issuer, "Token-Aussteller")
         return issuer.jwks()
+
+    @app.get("/.well-known/openid-configuration")
+    async def openid_configuration() -> dict[str, Any]:
+        """Veröffentlicht die OIDC-Discovery-Metadaten des Token-Ausstellers.
+
+        Raises:
+            HTTPException: ``503``, solange kein Aussteller gebunden ist.
+        """
+        issuer = cast(
+            DiscoveryIssuer,
+            _require(services.token_issuer, "Token-Aussteller"),
+        )
+        base = issuer.issuer
+        return {
+            "issuer": base,
+            "jwks_uri": f"{base}/auth/jwks",
+            "token_endpoint": f"{base}/auth/workload-token",
+            "grant_types_supported": [_WORKLOAD_TOKEN_GRANT_TYPE],
+            "id_token_signing_alg_values_supported": ["RS256"],
+        }
+
+    @app.post("/auth/workload-token")
+    async def workload_token(request: Request) -> dict[str, object]:
+        """Stellt OTLP-Sendern per Client-Credentials ein Collector-Token aus.
+
+        Raises:
+            HTTPException: ``503`` ohne konfigurierte Client-Daten, ``400`` bei
+                falschem Grant-Typ, ``401`` bei ungültigen Credentials.
+        """
+        client_id = effective_settings.otlp_client_id
+        client_secret = effective_settings.otlp_client_secret
+        if not client_id or not client_secret:
+            raise HTTPException(
+                status_code=503,
+                detail="Die OTLP-Client-Anmeldung ist nicht konfiguriert.",
+            )
+        fields = await _urlencoded_form(request)
+        if fields.get("grant_type") != _WORKLOAD_TOKEN_GRANT_TYPE:
+            raise HTTPException(
+                status_code=400,
+                detail="Nur der Grant-Typ client_credentials wird unterstützt.",
+            )
+        provided_id = fields.get("client_id", "")
+        provided_secret = fields.get("client_secret", "")
+        id_matches = secrets.compare_digest(provided_id.encode(), client_id.encode())
+        secret_matches = secrets.compare_digest(provided_secret.encode(), client_secret.encode())
+        if not (id_matches and secret_matches):
+            raise HTTPException(
+                status_code=401,
+                detail=_WORKLOAD_TOKEN_FAILED,
+                headers=dict(_WORKLOAD_TOKEN_CHALLENGE),
+            )
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        token = issuer.issue(
+            subject=client_id,
+            name=client_id,
+            role="service",
+            audience=_WORKLOAD_TOKEN_AUDIENCE,
+            scope=_WORKLOAD_TOKEN_SCOPE,
+        )
+        return {
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": _token_lifetime_seconds(token),
+        }
+
+    @app.post("/auth/token-exchange")
+    async def token_exchange(request: Request) -> JSONResponse:
+        """Tauscht ein Backend-Access-Token gegen ein verengtes calcops-Token.
+
+        Args:
+            request: Form-urlencoded RFC-8693-Request.
+
+        Returns:
+            Token-Antwort oder ein einheitlicher OAuth-Fehlerbody.
+
+        Raises:
+            HTTPException: ``503``, wenn der Aussteller Subjekt-Tokens nicht
+                prüfen kann.
+        """
+        try:
+            fields = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
+        except UnicodeDecodeError:
+            return _oauth_error(400, "invalid_request")
+        grant_type = _form_value(fields, "grant_type")
+        if grant_type is None:
+            return _oauth_error(400, "invalid_request")
+        if grant_type != _TOKEN_EXCHANGE_GRANT_TYPE:
+            return _oauth_error(400, "unsupported_grant_type")
+        issuer = _require(services.token_issuer, "Token-Aussteller")
+        if not isinstance(issuer, TokenIssuer):
+            raise HTTPException(
+                status_code=503,
+                detail="Der Token-Aussteller kann Subjekt-Tokens nicht prüfen.",
+            )
+        subject_token = _form_value(fields, "subject_token")
+        claims: dict[str, Any] | None = None
+        if subject_token:
+            try:
+                claims = issuer.verify_access_token(subject_token, audience="backend")
+            except jwt.InvalidTokenError:
+                claims = None
+        if claims is None:
+            return _oauth_error(401, "invalid_token")
+        if _form_value(fields, "subject_token_type") != _ACCESS_TOKEN_TYPE_URN:
+            return _oauth_error(400, "invalid_request")
+        if _form_value(fields, "audience") != _TOKEN_EXCHANGE_AUDIENCE:
+            return _oauth_error(400, "invalid_target")
+        scope = _form_value(fields, "scope") or _TOKEN_EXCHANGE_SCOPE
+        if scope != _TOKEN_EXCHANGE_SCOPE:
+            return _oauth_error(400, "invalid_scope")
+        access_token = issuer.issue(
+            subject=str(claims["sub"]),
+            name=str(claims.get("name", "")),
+            role=str(claims.get("role", "")),
+            audience=_TOKEN_EXCHANGE_AUDIENCE,
+            scope=_TOKEN_EXCHANGE_SCOPE,
+        )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "access_token": access_token,
+                "issued_token_type": _ACCESS_TOKEN_TYPE_URN,
+                "token_type": "Bearer",
+                "expires_in": issuer.ttl_seconds,
+                "scope": _TOKEN_EXCHANGE_SCOPE,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def require_session(request: Request) -> SessionIdentity:
         """Lädt die Session aus dem Cookie oder antwortet mit ``401``.

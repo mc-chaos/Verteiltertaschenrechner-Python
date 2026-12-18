@@ -1,13 +1,47 @@
 # OpenTelemetry-Collector-Konfiguration (contrib 0.114.0).
-# Der Collector laeuft ausschliesslich im internen core_net und exportiert
-# Traces, Metriken und Logs an otel-tui. Zugangsdaten kommen aus der Umgebung.
+# Der Collector laeuft in core_net und edge_net (letzteres nur zum Scrapen von
+# webui:8081/stub_status; kein Host-Port) und exportiert Traces, Metriken und
+# Logs an otel-tui. Zugangsdaten kommen aus der Umgebung.
 receivers:
+  # OTLP-Eingang nur mit gueltigem RS256-Token des Frontends (aud=otlp-collector).
+  # Hinweis: Browser-OTLP kommt ueber den Frontend-Proxy mit gemintetem Token,
+  # nicht direkt an diesen Ports an.
   otlp:
     protocols:
       grpc:
         endpoint: 0.0.0.0:4317
+        auth:
+          authenticator: oidc
+        tls:
+          cert_file: /certs/server.crt
+          key_file: /certs/server.key
       http:
         endpoint: 0.0.0.0:4318
+        auth:
+          authenticator: oidc
+        tls:
+          cert_file: /certs/server.crt
+          key_file: /certs/server.key
+  # Bewusste, dokumentierte Ausnahme NUR fuer die DB-Telemetrie (pg_otel):
+  # pg_otel exportiert per OTLP/HTTP, kann aber keine kurzlebigen OIDC-Tokens
+  # erneuern (kein Token-Refresh). Deshalb dieser eigene HTTP-Port OHNE auth.
+  # Der Haupt-Eingang 4317/4318 bleibt OIDC-geschuetzt; 4319 ist
+  # unauthentifiziert, nicht am Host veroeffentlicht und erreichbar aus core_net
+  # und (wegen des Scraping-Zugangs) auch aus edge_net; Restrisiko dokumentiert
+  # in docs/security.md/ADR-012.
+  otlp/pg:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4319
+  # Bewusste, dokumentierte Ausnahme fuer die Nginx-Telemetrie: der OTel-
+  # Exporter der Nginx-Seite kann weder TLS noch kurzlebige OIDC-Tokens
+  # erneuern. Deshalb dieser eigene gRPC-Port OHNE auth und OHNE tls, nur in
+  # der traces-Pipeline. 4320 ist nicht am Host veroeffentlicht; erreichbar
+  # aus core_net/edge_net; Restrisiko dokumentiert in docs/security.md/ADR-012.
+  otlp/nginx:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4320
   postgresql:
     endpoint: db:5432
     transport: tcp
@@ -22,7 +56,9 @@ receivers:
     endpoint: mq:6379
     password: ${env:REDIS_PASSWORD}
     collection_interval: 30s
-
+  nginx:
+    endpoint: http://webui:8081/stub_status
+    collection_interval: 30s
 processors:
   memory_limiter:
     check_interval: 1s
@@ -32,33 +68,39 @@ processors:
     error_mode: ignore
     traces:
       span:
-        - 'attributes["url.path"] == "/healthz"'
-        - 'attributes["http.target"] == "/healthz"'
-        - 'attributes["http.route"] == "/healthz"'
-        - 'IsMatch(name, ".* /healthz$")'
-        - 'IsMatch(name, ".* /healthz http send$")'
+        - attributes["url.path"] == "/healthz"
+        - attributes["http.target"] == "/healthz"
+        - attributes["http.route"] == "/healthz"
+        - IsMatch(name, ".* /healthz$")
+        - IsMatch(name, ".* /healthz http send$")
         # pg_otel erzeugt fuer Health-Probes (SELECT 1) und die
         # postgresql-Receiver-Scrapes der Rolle otel_monitor eigene SQL-Spans.
         # Diese Probe-Spans haengen an keinem eingehenden traceparent und sind
         # damit Wurzel-Spans; echte INSERT/SELECT-Spans aus dem Rechenpfad
         # erben einen Parent aus der Anwendung und bleiben erhalten.
-        - >-
-          resource.attributes["service.name"] == "calculator-postgresql"
-          and attributes["db.operation.name"] == "SELECT"
-          and parent_span_id == SpanID(0x0000000000000000)
-        - >-
-          resource.attributes["service.name"] == "calculator-postgresql"
-          and attributes["db.user"] == "otel_monitor"
-        - 'attributes["db.statement"] == "SELECT 1"'
-        - 'attributes["db.query.text"] == "SELECT 1"'
+        - resource.attributes["service.name"] == "calculator-postgresql" and attributes["db.operation.name"]
+          == "SELECT" and parent_span_id == SpanID(0x0000000000000000)
+        - resource.attributes["service.name"] == "calculator-postgresql" and attributes["db.user"]
+          == "otel_monitor"
+        - attributes["db.statement"] == "SELECT 1"
+        - attributes["db.query.text"] == "SELECT 1"
   batch:
     timeout: 5s
     send_batch_size: 512
-
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
-
+  # OIDC-Authentifizierung fuer die otlp-Receiver (contrib 0.114.0).
+  # Struktur durch Stack-Lauf belegt: issuer_url, audience und username_claim
+  # stehen direkt unter oidc; eine providers-Liste kennt der Authenticator
+  # nicht ("invalid keys: providers").
+  # pg_otel kann keine OIDC-Tokens erneuern; fuer die DB-Telemetrie gibt es
+  # deshalb den unauthentifizierten Receiver otlp/pg (nicht am Host
+  # veroeffentlicht; erreichbar aus core_net und edge_net, s. o.).
+  oidc:
+    issuer_url: ${env:OTEL_OIDC_ISSUER_URL}
+    audience: otlp-collector
+    username_claim: sub
 exporters:
   otlp:
     endpoint: oteltui:4317
@@ -76,10 +118,10 @@ exporters:
       insecure: true
     retry_on_failure:
       enabled: false
-
 service:
   extensions:
     - health_check
+    - oidc
   telemetry:
     metrics:
       level: detailed
@@ -93,6 +135,8 @@ service:
     traces:
       receivers:
         - otlp
+        - otlp/pg
+        - otlp/nginx
       processors:
         - memory_limiter
         - filter/drop_healthz
@@ -103,8 +147,10 @@ service:
     metrics:
       receivers:
         - otlp
+        - otlp/pg
         - postgresql
         - redis
+        - nginx
       processors:
         - memory_limiter
         - batch
@@ -113,6 +159,7 @@ service:
     logs:
       receivers:
         - otlp
+        - otlp/pg
       processors:
         - memory_limiter
         - batch

@@ -19,3 +19,17 @@ OTEL_MONITOR_PASSWORD=<OTEL_MONITOR_PASSWORD>
 
 # Passwort des Redis-Streams-Brokers (mq).
 REDIS_PASSWORD=<REDIS_PASSWORD>
+
+# Workload-Token fuer OTLP-Exporte an den Collector (RS256, aud=otlp-collector).
+# OTLP_TOKEN_URL und OTLP_CA_CERT_FILE werden vom Stack (podman-compose.yml)
+# gesetzt und sind deshalb hier bewusst nicht als Platzhalter aufgefuehrt.
+# Client-Credentials fuer POST /auth/workload-token. Werte NIE versionieren.
+OTLP_CLIENT_ID=<OTLP_CLIENT_ID>
+OTLP_CLIENT_SECRET=<OTLP_CLIENT_SECRET>
+
+# OTEL_OIDC_ISSUER_URL wird ebenfalls vom Stack gesetzt (kein Platzhalter hier).
+
+# Seed-Passwoerter der initialen Benutzer (admin, user1, user2).
+SEED_ADMIN_PASSWORD=<SEED_ADMIN_PASSWORD>
+SEED_USER1_PASSWORD=<SEED_USER1_PASSWORD>
+SEED_USER2_PASSWORD=<SEED_USER2_PASSWORD>

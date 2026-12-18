@@ -8,6 +8,7 @@ import asyncio
 import logging
 import time
 from decimal import Decimal
+from typing import cast
 
 from opentelemetry import context as otel_context
 from opentelemetry.context import Context
@@ -15,9 +16,13 @@ from opentelemetry.metrics import Counter, Histogram
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.trace import Span, Status, StatusCode, Tracer
 
-from services.backend.calc_client import CalculationClientProtocol
+from services.backend.calc_client import (
+    BearerCalculationClientProtocol,
+    CalculationClientProtocol,
+)
 from services.backend.mq_publisher import ResultStreamPublisherProtocol
 from services.backend.repository import CalculationRepositoryProtocol
+from services.backend.token_exchange import TokenExchangerProtocol
 from services.shared.decimal_math import format_decimal_fixed, format_utc_timestamp
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 from services.shared.otel import current_traceparent
@@ -59,6 +64,7 @@ class CalculationWorker:
         meter_provider: MeterProvider | None = None,
         logger: logging.Logger | None = None,
         calc_client: CalculationClientProtocol | None = None,
+        token_exchanger: TokenExchangerProtocol | None = None,
     ) -> None:
         """Speichert Abhängigkeiten und die Task-Referenzmenge.
 
@@ -72,6 +78,7 @@ class CalculationWorker:
             meter_provider: Optionaler MeterProvider für Custom-Metriken.
             logger: Optionaler Logger; sonst der Modul-Logger.
             calc_client: Optionaler Client für den Dispatch an die calcops-Services.
+            token_exchanger: Optionaler Tausch-Client für das calcops-Token.
         """
         self._repository = repository
         self._publisher = publisher
@@ -81,6 +88,7 @@ class CalculationWorker:
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._logger = logger if logger is not None else _module_logger
         self._calc_client = calc_client
+        self._token_exchanger = token_exchanger
         self._calculations_counter: Counter | None = None
         self._compute_histogram: Histogram | None = None
         if meter_provider is not None:
@@ -94,11 +102,17 @@ class CalculationWorker:
                 unit="ms",
             )
 
-    def schedule(self, cmd: SubmitCalculationCommand) -> None:
+    def schedule(
+        self,
+        cmd: SubmitCalculationCommand,
+        subject_token: str | None = None,
+    ) -> None:
         """Startet die Berechnung und überträgt den aktuellen OTel-Kontext.
 
         Args:
             cmd: Bereits synchron validierter Berechnungsauftrag.
+            subject_token: Optionales geprüftes Bearer-Token des Aufrufers, das
+                vor dem calcops-Aufruf getauscht wird.
 
         Raises:
             WorkerOverloadedError: Wenn die In-Flight-Warteschlange voll ist.
@@ -108,7 +122,7 @@ class CalculationWorker:
                 "Der Berechnungsdienst ist ausgelastet; bitte später erneut versuchen."
             )
         context = otel_context.get_current()
-        task: asyncio.Task[None] = asyncio.create_task(self._run(cmd, context))
+        task: asyncio.Task[None] = asyncio.create_task(self._run(cmd, context, subject_token))
         self._tasks.add(task)
         task.add_done_callback(self._on_task_done)
 
@@ -134,12 +148,18 @@ class CalculationWorker:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _run(self, cmd: SubmitCalculationCommand, context: Context) -> None:
+    async def _run(
+        self,
+        cmd: SubmitCalculationCommand,
+        context: Context,
+        subject_token: str | None,
+    ) -> None:
         """Berechnet, persistiert und veröffentlicht einen Auftrag.
 
         Args:
             cmd: Validierter Berechnungsauftrag.
             context: Beim Scheduling erfasster OTel-Kontext.
+            subject_token: Optionales geprüftes Bearer-Token des Aufrufers.
         """
         token = otel_context.attach(context)
         started = time.perf_counter()
@@ -150,7 +170,7 @@ class CalculationWorker:
                 span.set_attribute("calculation.operator", cmd.operator)
                 span.set_attribute("calculation.service", _SERVICE_BY_OPERATOR[cmd.operator])
                 async with self._semaphore:
-                    succeeded = await self._execute(span, cmd)
+                    succeeded = await self._execute(span, cmd, subject_token)
         finally:
             duration_ms = (time.perf_counter() - started) * 1000
             if self._compute_histogram is not None:
@@ -165,12 +185,18 @@ class CalculationWorker:
                 )
             otel_context.detach(token)
 
-    async def _execute(self, span: Span, cmd: SubmitCalculationCommand) -> bool:
+    async def _execute(
+        self,
+        span: Span,
+        cmd: SubmitCalculationCommand,
+        subject_token: str | None,
+    ) -> bool:
         """Dispatcht, persistiert und veröffentlicht einen Auftrag seriell begrenzt.
 
         Args:
             span: Aktiver ``calculator.dispatch``-Span.
             cmd: Validierter Berechnungsauftrag.
+            subject_token: Optionales geprüftes Bearer-Token des Aufrufers.
 
         Returns:
             ``True`` bei erfolgreichem Dispatch, Persistenz und Veröffentlichung.
@@ -179,11 +205,23 @@ class CalculationWorker:
         try:
             if calc_client is None:
                 raise RuntimeError("Kein Berechnungs-Client konfiguriert.")
-            result = await calc_client.compute(
-                cmd.operator,
-                format_decimal_fixed(cmd.operand_a),
-                format_decimal_fixed(cmd.operand_b),
-            )
+            bearer_token: str | None = None
+            if subject_token is not None and self._token_exchanger is not None:
+                bearer_token = await self._token_exchanger.exchange(subject_token)
+            if bearer_token is None:
+                result = await calc_client.compute(
+                    cmd.operator,
+                    format_decimal_fixed(cmd.operand_a),
+                    format_decimal_fixed(cmd.operand_b),
+                )
+            else:
+                authenticated_client = cast(BearerCalculationClientProtocol, calc_client)
+                result = await authenticated_client.compute(
+                    cmd.operator,
+                    format_decimal_fixed(cmd.operand_a),
+                    format_decimal_fixed(cmd.operand_b),
+                    bearer_token=bearer_token,
+                )
             result_decimal = Decimal(result)
         except Exception as exc:
             await self._fail(span, exc, cmd, "Berechnung fehlgeschlagen.")

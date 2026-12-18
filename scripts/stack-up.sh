@@ -117,13 +117,132 @@ init_local_secrets() {
   printf 'Lokale Konfiguration erzeugt: %s (chmod 600)\n' "${SECRETS_FILE}"
 }
 
+# Ergaenzt einen Key nur, wenn er fehlt; vorhandene Werte bleiben unveraendert.
+ensure_secret_key() {
+  local key="$1"
+  local value="$2"
+  if ! grep -q "^${key}=" "${SECRETS_FILE}"; then
+    printf '%s=%s\n' "${key}" "${value}" >>"${SECRETS_FILE}"
+  fi
+}
+
+complete_local_secrets() {
+  umask 077
+  ensure_secret_key OTLP_CLIENT_ID 'local-dev-otlp-client'
+  ensure_secret_key OTLP_CLIENT_SECRET "$(random_hex)"
+  ensure_secret_key SEED_ADMIN_PASSWORD "$(random_hex)"
+  ensure_secret_key SEED_USER1_PASSWORD "$(random_hex)"
+  ensure_secret_key SEED_USER2_PASSWORD "$(random_hex)"
+  chmod 600 "${SECRETS_FILE}"
+}
+
+# Erzeugt fehlende lokale TLS-Dateien fuer den OTLP-Endpunkt. Vorhandene
+# Zertifikate/Schluessel werden nur behalten, wenn sie noch ausreichend gueltig
+# sind (mindestens 48 h Restlaufzeit); sonst werden sie neu erzeugt. Neue
+# Zertifikate gelten 30 Tage.
+ensure_otlp_tls() {
+  local tls_dir="${TMPDIR}/otlp-tls"
+  local ca_key="${tls_dir}/ca.key"
+  local ca_crt="${tls_dir}/ca.crt"
+  local server_key="${tls_dir}/server.key"
+  local server_crt="${tls_dir}/server.crt"
+  local server_csr="${tls_dir}/server.csr"
+  local ext_file="${tls_dir}/server.ext"
+  local renew_threshold=172800
+  local validity_days=30
+  local ca_changed=false
+  local renew_server=false
+
+  if ! command -v openssl >/dev/null 2>&1; then
+    printf 'WARNUNG: openssl fehlt; TLS-Dateien unter %s wurden nicht erzeugt.\n' \
+      "${tls_dir}" >&2
+    return 0
+  fi
+  mkdir -p "${tls_dir}"
+
+  # CA nur behalten, solange sie noch ausreichend gueltig ist.
+  if [[ -f "${ca_crt}" ]] && ! openssl x509 -in "${ca_crt}" -noout \
+    -checkend "${renew_threshold}" >/dev/null 2>&1; then
+    rm -f "${ca_key}" "${ca_crt}"
+  fi
+
+  if [[ ! -f "${ca_key}" || ! -f "${ca_crt}" ]]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "${validity_days}" \
+      -keyout "${ca_key}" -out "${ca_crt}" \
+      -subj '/CN=calc-local-ca' \
+      -addext 'basicConstraints=critical,CA:TRUE' \
+      -addext 'keyUsage=critical,keyCertSign,cRLSign' >/dev/null 2>&1
+    ca_changed=true
+  fi
+
+  # Server-Zertifikat erneuern, wenn die CA gewechselt hat oder das Zertifikat
+  # bald ablaeuft.
+  if [[ "${ca_changed}" == true ]]; then
+    renew_server=true
+  elif [[ -f "${server_crt}" ]] && ! openssl x509 -in "${server_crt}" -noout \
+    -checkend "${renew_threshold}" >/dev/null 2>&1; then
+    renew_server=true
+  fi
+  if [[ ! -f "${server_key}" || ! -f "${server_crt}" ]]; then
+    renew_server=true
+  fi
+
+  if [[ "${renew_server}" == true ]]; then
+    rm -f "${server_key}" "${server_crt}" "${server_csr}"
+    cat >"${ext_file}" <<'EOF'
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:otel-collector,DNS:frontend,DNS:localhost,IP:127.0.0.1
+EOF
+    openssl req -newkey rsa:2048 -nodes -sha256 \
+      -keyout "${server_key}" -out "${server_csr}" \
+      -subj '/CN=otel-collector' >/dev/null 2>&1
+    openssl x509 -req -sha256 -days "${validity_days}" -in "${server_csr}" \
+      -CA "${ca_crt}" -CAkey "${ca_key}" -CAcreateserial \
+      -out "${server_crt}" -extfile "${ext_file}" >/dev/null 2>&1
+    rm -f "${server_csr}" "${ext_file}"
+  fi
+
+  chmod 600 "${ca_key}" "${server_key}"
+  chmod 644 "${ca_crt}" "${server_crt}"
+}
+
+# Best-effort: Besitz fuer den Collector-User und SELinux-Label setzen.
+# Fehler werden nur gewarnt, damit der lokale Start nicht daran scheitert.
+grant_otlp_tls_access() {
+  local tls_dir="$1"
+
+  if command -v podman >/dev/null 2>&1; then
+    if ! podman unshare chown 10001:10001 "${tls_dir}"/*; then
+      printf 'WARNUNG: podman unshare chown fuer %s fehlgeschlagen; der Collector kann die TLS-Dateien evtl. nicht lesen.\n' \
+        "${tls_dir}" >&2
+    fi
+  else
+    printf 'WARNUNG: podman fehlt; Besitzer der TLS-Dateien unter %s nicht gesetzt.\n' \
+      "${tls_dir}" >&2
+  fi
+
+  if command -v chcon >/dev/null 2>&1; then
+    if ! chcon -t container_file_t "${tls_dir}"/*; then
+      printf 'WARNUNG: SELinux-Label container_file_t fuer %s konnte nicht gesetzt werden.\n' \
+        "${tls_dir}" >&2
+    fi
+  else
+    printf 'WARNUNG: chcon fehlt; SELinux-Label fuer %s nicht gesetzt.\n' \
+      "${tls_dir}" >&2
+  fi
+}
+
 if [[ "${init_secrets}" == true ]]; then
+  mkdir -p "$(dirname "${SECRETS_FILE}")"
   if [[ ! -f "${SECRETS_FILE}" ]] || grep -q '<' "${SECRETS_FILE}"; then
-    mkdir -p "$(dirname "${SECRETS_FILE}")"
     init_local_secrets
   else
-    printf 'Vorhandene lokale Konfiguration bleibt unveraendert: %s\n' "${SECRETS_FILE}"
+    printf 'Vorhandene lokale Konfiguration wird um fehlende Keys ergaenzt: %s\n' \
+      "${SECRETS_FILE}"
   fi
+  complete_local_secrets
 fi
 
 if [[ ! -f "${SECRETS_FILE}" ]]; then
@@ -151,15 +270,27 @@ required_keys=(
   OTEL_MONITOR_USER
   OTEL_MONITOR_PASSWORD
   REDIS_PASSWORD
+  OTLP_CLIENT_ID
+  OTLP_CLIENT_SECRET
+  SEED_USER1_PASSWORD
+  SEED_ADMIN_PASSWORD
+  SEED_USER2_PASSWORD
 )
+missing_keys=()
 for key in "${required_keys[@]}"; do
   if [[ -z "${!key:-}" ]]; then
-    printf 'FEHLER: %s ist in %s nicht gesetzt.\n' "${key}" "${SECRETS_FILE}" >&2
-    exit 1
+    missing_keys+=("${key}")
   fi
 done
+if ((${#missing_keys[@]} > 0)); then
+  printf 'FEHLER: Folgende Pflicht-Keys fehlen in %s: %s\n' \
+    "${SECRETS_FILE}" "${missing_keys[*]}" >&2
+  exit 1
+fi
 
 compose_args=(-f "${COMPOSE_FILE}" -p "${PROJECT_NAME}")
+ensure_otlp_tls
+grant_otlp_tls_access "${TMPDIR}/otlp-tls"
 printf 'Starte Stack mit podman-compose (Projekt %s) ...\n' "${PROJECT_NAME}"
 podman-compose "${compose_args[@]}" up -d --build
 

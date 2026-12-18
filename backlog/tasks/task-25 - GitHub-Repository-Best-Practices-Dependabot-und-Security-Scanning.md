@@ -1,10 +1,10 @@
 ---
 id: TASK-25
 title: 'GitHub-Repository: Best Practices, Dependabot und Security-Scanning'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 17:38'
-updated_date: '2026-12-15 17:38'
+updated_date: '2026-12-17 20:20'
 labels: []
 dependencies: []
 ordinal: 35000
@@ -18,11 +18,17 @@ Das oeffentliche Repository https://github.com/mc-chaos/Verteiltertaschenrechner
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Bestandsaufnahme der GitHub-Einstellungen und des lokalen .github-Verzeichnisses liegt vor
-- [ ] #2 Abweichungen von den Best Practices sind benannt und priorisiert
-- [ ] #3 Schwesternprojekte wurden konsultiert (Bus-Nachricht und direkte Pruefung ihrer .github-Konfiguration)
-- [ ] #4 Dependabot-Konfiguration vorgeschlagen (uv, github-actions, docker)
-- [ ] #5 Security-Scanning vorgeschlagen (Code Scanning, Secret Scanning/Push-Protection, Dependency Review)
-- [ ] #6 Schreibhoheit fuer .github/ ist geklaert, bevor Workflows committet werden
-- [ ] #7 Dokumentation aktualisiert (ADR bzw. docs/quality.md)
+- [x] #1 Bestandsaufnahme der GitHub-Einstellungen und des lokalen .github-Verzeichnisses liegt vor
+- [x] #2 Abweichungen von den Best Practices sind benannt und priorisiert
+- [x] #3 Schwesternprojekte wurden konsultiert (Bus-Nachricht und direkte Pruefung ihrer .github-Konfiguration)
+- [x] #4 Dependabot-Konfiguration vorgeschlagen (uv, github-actions, docker)
+- [x] #5 Security-Scanning vorgeschlagen (Code Scanning, Secret Scanning/Push-Protection, Dependency Review)
+- [x] #6 Schreibhoheit fuer .github/ ist geklaert, bevor Workflows committet werden
+- [x] #7 Dokumentation aktualisiert (ADR bzw. docs/quality.md)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Bestandsaufnahme und Konfigurationen per gh api und Bus-Konsultation (Rust, Java) belegt; docker-Ecosystem bewusst nicht, da Containerfiles; Repo-Settings (Branch-Schutz, Private Vulnerability Reporting, sha_pinning) bleiben beim Menschen.
+<!-- SECTION:NOTES:END -->

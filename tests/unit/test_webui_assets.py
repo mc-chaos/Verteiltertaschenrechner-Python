@@ -386,3 +386,116 @@ def test_containerfile_uses_pinned_unprivileged_otel_image() -> None:
     assert "COPY nginx.conf /etc/nginx/nginx.conf" in containerfile
     assert "COPY static/ /usr/share/nginx/html/" in containerfile
     assert "USER 101" in containerfile
+
+
+LOGIN_DOM_IDS = {
+    "login-view",
+    "login-form",
+    "login-username",
+    "login-password",
+    "login-error",
+    "app-view",
+    "current-user",
+    "logout-btn",
+}
+
+
+def opening_tag_for_id(markup: str, element_id: str) -> str:
+    """Liefert das öffnende Tag des Elements mit der angegebenen ID.
+
+    Args:
+        markup: Vollständiger HTML-Text.
+        element_id: Wert des gesuchten ``id``-Attributs.
+
+    Returns:
+        Öffnendes Tag inklusive aller Attribute.
+    """
+    match = re.search(
+        rf'<[a-zA-Z][a-zA-Z0-9-]*\b[^>]*\bid="{re.escape(element_id)}"[^>]*>',
+        markup,
+    )
+    assert match is not None, f"Element mit id={element_id!r} fehlt"
+    return match.group(0)
+
+
+def test_html_exposes_login_and_app_views() -> None:
+    """Prüft die SPA-Ansichten für Anmeldung und Rechner."""
+    html = read_webui_asset("static/index.html")
+    dom_ids = set(re.findall(r'\bid="([^"]+)"', html))
+
+    assert dom_ids >= LOGIN_DOM_IDS
+
+
+def test_login_view_is_initial_and_app_view_starts_hidden() -> None:
+    """Prüft die Startsichtbarkeit: Login sichtbar, Rechner verborgen."""
+    html = read_webui_asset("static/index.html")
+
+    assert re.search(r"\bhidden\b", opening_tag_for_id(html, "login-view")) is None
+    assert re.search(r"\bhidden\b", opening_tag_for_id(html, "app-view")) is not None
+
+
+def test_login_form_labels_inputs_and_masks_password() -> None:
+    """Prüft Formular, Labels und Passwort-Maskierung der Anmeldung."""
+    html = read_webui_asset("static/index.html")
+
+    assert re.search(r'<form\b[^>]*\bid="login-form"', html)
+    for field_id in ("login-username", "login-password"):
+        assert re.search(rf'<label\b[^>]*\bfor="{field_id}"', html), field_id
+    assert 'type="password"' in opening_tag_for_id(html, "login-password")
+
+
+def test_app_js_bootstraps_session_and_authenticates() -> None:
+    """Prüft Session-Initialisierung sowie Login- und Logout-Aufrufe."""
+    app = read_webui_asset("static/app.js")
+
+    for endpoint in ("/api/session", "/api/login", "/api/logout"):
+        assert endpoint in app, endpoint
+    assert re.search(r"\busername\b", app)
+    assert re.search(r"\bpassword\b", app)
+
+
+def test_app_js_reads_csrf_cookie_and_sends_csrf_header() -> None:
+    """Prüft Double-Submit: CSRF-Cookie lesen und als Header senden."""
+    app = read_webui_asset("static/app.js")
+
+    assert "calc_csrf" in app
+    assert "document.cookie" in app
+    assert "X-CSRF-Token" in app
+
+
+def test_app_js_handles_unauthorized_responses() -> None:
+    """Prüft die Rückleitung zur Anmeldung bei 401."""
+    app = read_webui_asset("static/app.js")
+
+    assert re.search(r"status\s*===?\s*401", app), "keine 401-Behandlung gefunden"
+
+
+def test_app_js_wires_login_and_app_view_elements() -> None:
+    """Prüft, dass das Skript beide Ansichten und ihre Bedienelemente kennt."""
+    app = read_webui_asset("static/app.js")
+
+    for element_id in (
+        "login-view",
+        "app-view",
+        "login-form",
+        "login-error",
+        "current-user",
+        "logout-btn",
+    ):
+        assert element_id in app, element_id
+
+
+def test_styles_define_login_or_app_view_layout() -> None:
+    """Prüft, dass die neuen Ansichten im Stylesheet berücksichtigt sind."""
+    styles = read_webui_asset("static/styles.css")
+
+    assert re.search(r"#login-view|#app-view|\.login-", styles)
+
+
+def test_calculator_js_no_longer_claims_login_free_access() -> None:
+    """Prüft, dass das Rechner-JS keine login-freie Bedienung mehr behauptet."""
+    app = read_webui_asset("static/app.js")
+
+    for marker in ("kein Login", "ohne Login", "keine Anmeldung", "no login"):
+        assert marker not in app, marker
+    assert "/api/session" in app

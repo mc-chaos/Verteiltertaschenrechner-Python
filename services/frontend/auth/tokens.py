@@ -26,6 +26,9 @@ _DEFAULT_ISSUER = "http://frontend:8000"
 _DEFAULT_TTL_SECONDS = 60
 _KID_LENGTH = 12
 _ACCESS_TOKEN_TYPE = "at+jwt"
+# Der Prüfpfad bleibt bewusst streng auf at+jwt, auch wenn der Typ bei der
+# Ausstellung (etwa in Tests) verändert wird.
+_EXPECTED_SUBJECT_TOKEN_TYPE = "at+jwt"
 
 
 def _base64url(data: bytes) -> str:
@@ -87,9 +90,48 @@ class TokenIssuer:
         return _base64url(hashlib.sha256(public_der).digest())[:_KID_LENGTH]
 
     @property
+    def issuer(self) -> str:
+        """Liefert den konfigurierten ``iss``-Wert unverändert."""
+        return self._issuer
+
+    @property
     def kid(self) -> str:
         """Liefert die Schlüssel-ID des veröffentlichten Schlüssels."""
         return self._kid
+
+    @property
+    def ttl_seconds(self) -> int:
+        """Liefert die Lebensdauer neu ausgestellter Tokens in Sekunden."""
+        return self._ttl_seconds
+
+    def verify_access_token(self, token: str, *, audience: str) -> dict[str, Any]:
+        """Prüft ein Access-Token dieses Ausstellers und liefert seine Claims.
+
+        Signatur, Aussteller, Audience und Ablauf werden geprüft; akzeptiert
+        wird ausschließlich ``typ=at+jwt``.
+
+        Args:
+            token: Kompaktes JWT.
+            audience: Erwarteter ``aud``-Claim.
+
+        Returns:
+            Die geprüften Claims.
+
+        Raises:
+            jwt.InvalidTokenError: Bei ungültiger Signatur, falschem Aussteller,
+                falscher Audience, abgelaufenem Token oder fremdem Token-Typ.
+        """
+        claims: dict[str, Any] = jwt.decode(
+            token,
+            self._public_key,
+            algorithms=["RS256"],
+            audience=audience,
+            issuer=self._issuer,
+            options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+        )
+        if claims.get("typ") != _EXPECTED_SUBJECT_TOKEN_TYPE:
+            raise jwt.InvalidTokenError("Unerwarteter Token-Typ im Subjekt-Token.")
+        return claims
 
     def issue(
         self,

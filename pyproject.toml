@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Verteilter Taschenrechner mit FastAPI, SOAP 1.1, PostgreSQL, Redis Streams und durchgängigem OpenTelemetry-Tracing."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-license = { text = "Proprietary" }
+license = "GPL-3.0-only"
 authors = [{ name = "Verteilter-Taschenrechner-Team" }]
 dependencies = [
   "fastapi>=0.115.0",

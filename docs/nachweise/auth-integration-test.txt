@@ -1,0 +1,9 @@
+Datum: 2026-12-16T02:20:32+01:00
+Git-HEAD: 97bc9ad
+Befehl: .venv/bin/pytest tests/integration/test_distributed_flow_and_otel.py -q
+
+--- AUSGABE ---
+...........                                                              [100%]
+11 passed in 1.24s
+--- ENDE AUSGABE ---
+Exit-Code: 0
