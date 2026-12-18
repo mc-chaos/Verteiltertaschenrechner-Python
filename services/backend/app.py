@@ -226,7 +226,7 @@ def create_backend_app(
         current_settings = cast(BackendSettings, application.state.settings)
         pool = cast(asyncpg.Pool | None, application.state.pool)
         redis_client = cast(Redis | None, application.state.redis)
-        http_client = cast(httpx.AsyncClient | None, application.state.http_client)
+        http_client: httpx.AsyncClient | None = None
         repository_instance = cast(
             CalculationRepositoryProtocol | None,
             application.state.repository,
@@ -325,12 +325,10 @@ def create_backend_app(
     app.state.logger_provider = resolved_logger_provider
     app.state.tracer = tracer
     app.state.logger = logger
-    app.state.calculations_counter = calculations_counter
     app.state.repository = repository
     app.state.publisher = publisher
     app.state.pool = None
     app.state.redis = None
-    app.state.http_client = None
     app.state.worker_tasks = worker_tasks
     app.state.worker = worker
 
