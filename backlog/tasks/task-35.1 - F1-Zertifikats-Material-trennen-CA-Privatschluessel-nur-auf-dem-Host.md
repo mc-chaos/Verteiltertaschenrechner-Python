@@ -4,7 +4,7 @@ title: 'F1: Zertifikats-Material trennen - CA-Privatschluessel nur auf dem Host'
 status: In Progress
 assignee: []
 created_date: '2026-12-18 19:17'
-updated_date: '2026-12-18 19:55'
+updated_date: '2026-12-19 00:25'
 labels:
   - sicherheit
   - threat-model
@@ -31,5 +31,5 @@ Mittel: Das Zertifikatsverzeichnis wird samt CA- und Server-Privatschluessel in 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Mount-Trennung umgesetzt und committet (05e7631, SELinux-Fix 641860c): Sender nur ca.crt, Collector nur server.crt/key, CA-Key host-only. Live-TLS-Nachweis blockiert: config/local-secrets.conf fehlen OTLP_CLIENT_ID/OTLP_CLIENT_SECRET. Aktuelles Layout: tmp/otlp-tls/ca, tmp/otlp-tls/server, tmp/otlp-tls-private.
+Live nachgewiesen (Stack up/down Exit 0): Sender /certs nur ca.crt, Collector nur server.crt/key (UID 10001), CA-Key host-only 700/600. Collector zaehlte accepted spans/metrics/logs > 0, refused == 0, keine TLS-Fehler. stack-up.sh-Fix committet.
 <!-- SECTION:NOTES:END -->
