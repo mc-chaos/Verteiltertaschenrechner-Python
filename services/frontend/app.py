@@ -347,6 +347,51 @@ def _prune_expired(
         del windows[key]
 
 
+class OtlpTokenCache:
+    """Begrenzter Cache für OTLP-Collector-Tokens mit Ablauf-Marge.
+
+    Ein Eintrag gilt bis ``Ablagezeit + TTL - Sicherheitsmarge``. Die Marge
+    verhindert, dass ein Token kurz vor seinem Ablauf noch verwendet wird.
+    Bei voller Kapazität werden zuerst abgelaufene Einträge entfernt, danach
+    der älteste Eintrag verdrängt, damit der Speicher begrenzt bleibt.
+    """
+
+    def __init__(
+        self,
+        max_entries: int = _MAX_TRACKED_KEYS,
+        refresh_skew_seconds: float = 10.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Speichert Kapazität, Sicherheitsmarge und die injizierbare Uhr."""
+        self._max_entries = max_entries
+        self._refresh_skew_seconds = refresh_skew_seconds
+        self._clock = clock
+        self._entries: dict[str, tuple[str, float]] = {}
+
+    def get(self, key: str) -> str | None:
+        """Liefert ein noch gültiges Token oder ``None`` und räumt Abgelaufenes ab."""
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        token, expires_at = entry
+        if self._clock() >= expires_at:
+            del self._entries[key]
+            return None
+        return token
+
+    def put(self, key: str, token: str, ttl_seconds: float) -> None:
+        """Legt ein Token mit TTL ab und hält die Einträgezahl unter der Kapazität."""
+        now = self._clock()
+        expires_at = now + ttl_seconds - self._refresh_skew_seconds
+        if key not in self._entries and len(self._entries) >= self._max_entries:
+            expired = [stored for stored, (_, expiry) in self._entries.items() if now >= expiry]
+            for stored in expired:
+                del self._entries[stored]
+            while len(self._entries) >= self._max_entries:
+                del self._entries[next(iter(self._entries))]
+        self._entries[key] = (token, expires_at)
+
+
 class OtlpRateLimiterProtocol(Protocol):
     """Minimaler Vertrag des Limiters für OTLP-Token-Minting."""
 
@@ -525,6 +570,7 @@ class FrontendServices:
     session_store: SessionStoreProtocol | None = None
     token_issuer: AccessTokenIssuer | None = None
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None
+    otlp_token_cache: OtlpTokenCache | None = None
     login_rate_limiter: LoginRateLimiterProtocol | None = None
     token_exchange_rate_limiter: OtlpRateLimiterProtocol | None = None
     db_pool: asyncpg.Pool | None = None
@@ -1454,8 +1500,13 @@ async def _otlp_bearer_token(request: Request, session: SessionIdentity) -> str:
             gebundenen Dienst.
     """
     services = _services_of(request)
+    cache = _require(services.otlp_token_cache, "OTLP-Token-Cache")
+    key = str(session.user_id)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
     limiter = _require(services.otlp_rate_limiter, "OTLP-Rate-Limiter")
-    retry_after = limiter.allow(str(session.user_id))
+    retry_after = limiter.allow(key)
     if retry_after is not None:
         raise HTTPException(
             status_code=429,
@@ -1463,12 +1514,14 @@ async def _otlp_bearer_token(request: Request, session: SessionIdentity) -> str:
             headers={"Retry-After": str(max(1, retry_after))},
         )
     issuer = _require(services.token_issuer, "Token-Aussteller")
-    return issuer.issue(
-        subject=str(session.user_id),
+    token = issuer.issue(
+        subject=key,
         name=session.username,
         role=session.role,
         audience="otlp-collector",
     )
+    cache.put(key, token, ttl_seconds=issuer.ttl_seconds)
+    return token
 
 
 async def _proxy_otlp(
@@ -1780,6 +1833,7 @@ def create_frontend_app(
     session_store: SessionStoreProtocol | None = None,
     token_issuer: AccessTokenIssuer | None = None,
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None,
+    otlp_token_cache: OtlpTokenCache | None = None,
     login_rate_limiter: LoginRateLimiterProtocol | None = None,
     token_exchange_rate_limiter: OtlpRateLimiterProtocol | None = None,
     tracer_provider: TracerProvider | None = None,
@@ -1800,6 +1854,9 @@ def create_frontend_app(
             er beim Start der Laufzeit erzeugt.
         otlp_rate_limiter: Optionaler Minting-Limiter (Test-Injektion); sonst
             wird er beim Start der Laufzeit erzeugt.
+        otlp_token_cache: Optionaler Cache für Collector-Tokens
+            (Test-Injektion); ohne Angabe wird sofort ein begrenzter Cache mit
+            monotoner Uhr und Sicherheitsmarge erzeugt.
         login_rate_limiter: Optionaler Login-Limiter (Test-Injektion); sonst
             wird er beim Start der Laufzeit erzeugt.
         token_exchange_rate_limiter: Optionaler Limiter für Token-Austausche
@@ -1829,6 +1886,7 @@ def create_frontend_app(
         session_store=session_store,
         token_issuer=token_issuer,
         otlp_rate_limiter=otlp_rate_limiter,
+        otlp_token_cache=otlp_token_cache or OtlpTokenCache(),
         login_rate_limiter=login_rate_limiter,
         token_exchange_rate_limiter=token_exchange_rate_limiter or MintRateLimiter(),
     )
