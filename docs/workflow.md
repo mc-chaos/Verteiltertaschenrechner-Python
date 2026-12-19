@@ -179,18 +179,16 @@ werden in diesem Abschnitt dokumentiert.
 
 - Jeder Commit trägt einen `Role:`-Trailer; der Hook
   `.githooks/hooks/commit-msg/060-role-write-scope` prüft ihn.
-- Tabelle und Commit-Hook weichen derzeit um genau einen Eintrag voneinander
-  ab: Der Hook nennt zusätzlich die Beispiel-Vorlage der Umgebungsdatei in der
-  `warden`-Pfadliste, die Tabelle nicht. Die Beispiel-Vorlage ist derzeit nicht
-  im Repository versioniert (versioniert ist `config/env-template` unter
-  `config/`). Die Angleichung in beide Richtungen — Eintrag in die Tabelle
-  aufnehmen oder aus dem Hook entfernen — ist derzeit durch den
-  Security-Sentinel blockiert, weil jeder Edit den Dateinamen im Payload
-  enthält; dafür ist eine Ausnahme in der Sentinel-Allowlist nötig (außerhalb
-  des Repositories, nur durch den Menschen pflegbar). Unverändert erlauben die
-  Laufzeit-Berechtigungen in `.opencode/oh-my-opencode-slim.json` dem `warden`
-  jede `*.example`-Datei; die echte lokale Secrets-Datei bleibt git-ignoriert
-  und ist für Agenten read-denied.
+- Tabelle und Commit-Hook nennen dieselbe Pfadmenge: Die Tabelle ist die Quelle
+  der Wahrheit, der Hook setzt sie durch.
+- Die Beispiel-Vorlage der Umgebungsdatei ist derzeit nicht im Repository
+  versioniert (versioniert ist `config/env-template` unter `config/`); deshalb
+  führt der Hook sie nicht. Die Laufzeit-Berechtigungen in
+  `.opencode/oh-my-opencode-slim.json` erlauben dem `warden` weiterhin jede
+  `*.example`-Datei; bei künftiger Versionierung wird der Eintrag in Tabelle und
+  Hook ergänzt.
+- Die echte lokale Secrets-Datei bleibt git-ignoriert und ist für Agenten
+  read-denied.
 - `.opencode/` gehört `warden`, weil die projektlokale oh-my-opencode-Konfiguration
   dort versioniert wird.
 - Offene Abweichungen zwischen Hook und Laufzeit-Sicht:
