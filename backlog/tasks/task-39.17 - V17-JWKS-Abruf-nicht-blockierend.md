@@ -1,9 +1,10 @@
 ---
 id: TASK-39.17
 title: 'V17: JWKS-Abruf nicht blockierend'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 04:08'
 labels:
   - vereinfachung
   - laufzeit
