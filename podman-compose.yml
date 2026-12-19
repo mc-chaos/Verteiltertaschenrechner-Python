@@ -29,14 +29,22 @@ services:
     build:
       context: .
       dockerfile: services/frontend/Containerfile
-    env_file:
-      - config/local-secrets.conf
     environment:
       OTEL_SERVICE_NAME: calculator-frontend
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       BACKEND_SOAP_URL: http://backend:8001/ws/calculator
       OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
       OTLP_CA_CERT_FILE: /certs/ca.crt
+      # Nur die vom Frontend tatsaechlich gelesenen Secrets (TASK-33.5).
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      OTLP_CLIENT_ID: ${OTLP_CLIENT_ID}
+      OTLP_CLIENT_SECRET: ${OTLP_CLIENT_SECRET}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+      SEED_USER1_PASSWORD: ${SEED_USER1_PASSWORD}
+      SEED_USER2_PASSWORD: ${SEED_USER2_PASSWORD}
     networks:
       - edge_net
       - core_net
@@ -71,18 +79,23 @@ services:
     cpus: 1.0
     pids_limit: 128
     volumes:
-      - ./tmp/otlp-tls/ca:/certs:ro
+      - "${OTLP_TLS_DIR:-./tmp/otlp-tls}/ca:/certs:ro"
   backend:
     build:
       context: .
       dockerfile: services/backend/Containerfile
-    env_file:
-      - config/local-secrets.conf
     environment:
       OTEL_SERVICE_NAME: calculator-backend
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
       OTLP_CA_CERT_FILE: /certs/ca.crt
+      # Nur die vom Backend tatsaechlich gelesenen Secrets (TASK-33.5).
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      OTLP_CLIENT_ID: ${OTLP_CLIENT_ID}
+      OTLP_CLIENT_SECRET: ${OTLP_CLIENT_SECRET}
     networks:
       - core_net
     read_only: true
@@ -125,19 +138,20 @@ services:
     cpus: 1.0
     pids_limit: 128
     volumes:
-      - ./tmp/otlp-tls/ca:/certs:ro
+      - "${OTLP_TLS_DIR:-./tmp/otlp-tls}/ca:/certs:ro"
   calc-add:
     build:
       context: .
       dockerfile: services/calcops/Containerfile
-    env_file:
-      - config/local-secrets.conf
     environment:
       CALC_OPERATOR: +
       OTEL_SERVICE_NAME: calculator-add
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
       OTLP_CA_CERT_FILE: /certs/ca.crt
+      # Nur die fuer den OTLP-Export gelesenen Secrets (TASK-33.5).
+      OTLP_CLIENT_ID: ${OTLP_CLIENT_ID}
+      OTLP_CLIENT_SECRET: ${OTLP_CLIENT_SECRET}
     networks:
       - core_net
     read_only: true
@@ -164,19 +178,20 @@ services:
     cpus: 0.5
     pids_limit: 64
     volumes:
-      - ./tmp/otlp-tls/ca:/certs:ro
+      - "${OTLP_TLS_DIR:-./tmp/otlp-tls}/ca:/certs:ro"
   calc-sub:
     build:
       context: .
       dockerfile: services/calcops/Containerfile
-    env_file:
-      - config/local-secrets.conf
     environment:
       CALC_OPERATOR: '-'
       OTEL_SERVICE_NAME: calculator-sub
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
       OTLP_CA_CERT_FILE: /certs/ca.crt
+      # Nur die fuer den OTLP-Export gelesenen Secrets (TASK-33.5).
+      OTLP_CLIENT_ID: ${OTLP_CLIENT_ID}
+      OTLP_CLIENT_SECRET: ${OTLP_CLIENT_SECRET}
     networks:
       - core_net
     read_only: true
@@ -203,19 +218,20 @@ services:
     cpus: 0.5
     pids_limit: 64
     volumes:
-      - ./tmp/otlp-tls/ca:/certs:ro
+      - "${OTLP_TLS_DIR:-./tmp/otlp-tls}/ca:/certs:ro"
   calc-mul:
     build:
       context: .
       dockerfile: services/calcops/Containerfile
-    env_file:
-      - config/local-secrets.conf
     environment:
       CALC_OPERATOR: '*'
       OTEL_SERVICE_NAME: calculator-mul
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
       OTLP_CA_CERT_FILE: /certs/ca.crt
+      # Nur die fuer den OTLP-Export gelesenen Secrets (TASK-33.5).
+      OTLP_CLIENT_ID: ${OTLP_CLIENT_ID}
+      OTLP_CLIENT_SECRET: ${OTLP_CLIENT_SECRET}
     networks:
       - core_net
     read_only: true
@@ -242,19 +258,20 @@ services:
     cpus: 0.5
     pids_limit: 64
     volumes:
-      - ./tmp/otlp-tls/ca:/certs:ro
+      - "${OTLP_TLS_DIR:-./tmp/otlp-tls}/ca:/certs:ro"
   calc-div:
     build:
       context: .
       dockerfile: services/calcops/Containerfile
-    env_file:
-      - config/local-secrets.conf
     environment:
       CALC_OPERATOR: /
       OTEL_SERVICE_NAME: calculator-div
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
       OTLP_CA_CERT_FILE: /certs/ca.crt
+      # Nur die fuer den OTLP-Export gelesenen Secrets (TASK-33.5).
+      OTLP_CLIENT_ID: ${OTLP_CLIENT_ID}
+      OTLP_CLIENT_SECRET: ${OTLP_CLIENT_SECRET}
     networks:
       - core_net
     read_only: true
@@ -281,7 +298,7 @@ services:
     cpus: 0.5
     pids_limit: 64
     volumes:
-      - ./tmp/otlp-tls/ca:/certs:ro
+      - "${OTLP_TLS_DIR:-./tmp/otlp-tls}/ca:/certs:ro"
   db:
     build:
       context: ./services/db
@@ -302,8 +319,13 @@ services:
       - otel.sqlcommenter=on
       - -c
       - otel.otlp_batch_max_delay=1000
-    env_file:
-      - config/local-secrets.conf
+    environment:
+      # Nur die von Postgres und 01-init.sh gelesenen Secrets (TASK-33.5).
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      OTEL_MONITOR_USER: ${OTEL_MONITOR_USER}
+      OTEL_MONITOR_PASSWORD: ${OTEL_MONITOR_PASSWORD}
     volumes:
       - calc_pgdata:/var/lib/postgresql/data
       - ./services/db/01-init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro,Z
@@ -332,8 +354,9 @@ services:
   mq:
     # TASK-33.4: per Digest gepinnt (Multi-Arch-Manifest des Tags 7.4.1-alpine).
     image: docker.io/library/redis:7.4.1-alpine@sha256:c1e88455c85225310bbea54816e9c3f4b5295815e6dbf80c34d40afc6df28275
-    env_file:
-      - config/local-secrets.conf
+    environment:
+      # Nur das von redis-server und dem Healthcheck gelesene Secret (TASK-33.5).
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
     command:
       - sh
       - -c
@@ -371,13 +394,16 @@ services:
     user: 10001:10001
     command:
       - --config=/etc/otelcol-contrib/otel-collector-config.yaml
-    env_file:
-      - config/local-secrets.conf
     environment:
       OTEL_OIDC_ISSUER_URL: http://frontend:8000
+      # Nur die von der Collector-Konfiguration gelesenen Secrets (TASK-33.5).
+      OTEL_MONITOR_USER: ${OTEL_MONITOR_USER}
+      OTEL_MONITOR_PASSWORD: ${OTEL_MONITOR_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
     volumes:
       - ./services/otel:/etc/otelcol-contrib:ro,Z
-      - ./tmp/otlp-tls/server:/certs:ro
+      - "${OTLP_TLS_DIR:-./tmp/otlp-tls}/server:/certs:ro"
     networks:
       - core_net
       - edge_net

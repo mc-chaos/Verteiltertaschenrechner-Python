@@ -141,10 +141,11 @@ complete_local_secrets() {
 # sind (mindestens 48 h Restlaufzeit); sonst werden sie neu erzeugt. Neue
 # Zertifikate gelten 30 Tage. Der CA-Schluessel bleibt host-only unter
 # tmp/otlp-tls-private; gemountet werden nur ca.crt (Sender) bzw. das
-# Server-Zertifikat samt Schluessel (Collector) aus tmp/otlp-tls/ca und
-# tmp/otlp-tls/server.
+# Server-Zertifikat samt Schluessel (Collector) unter ${OTLP_TLS_DIR}/ca bzw.
+# ${OTLP_TLS_DIR}/server. OTLP_TLS_DIR wird an podman-compose exportiert, damit
+# die Mounts auch aus einem verlinkten Worktree auf das Haupt-Checkout zeigen.
 ensure_otlp_tls() {
-  local tls_dir="${TMPDIR}/otlp-tls"
+  local tls_dir="${OTLP_TLS_DIR}"
   local ca_dir="${tls_dir}/ca"
   local server_dir="${tls_dir}/server"
   local private_dir="${TMPDIR}/otlp-tls-private"
@@ -314,9 +315,14 @@ if ((${#missing_keys[@]} > 0)); then
   exit 1
 fi
 
+# Die TLS-Dateien entstehen unter MAIN_ROOT/tmp, nicht unter dem Worktree.
+# Compose loest relative Mounts aber gegen das Verzeichnis der Compose-Datei
+# auf; der absolute Pfad vereinheitlicht beide Wurzeln.
+export OTLP_TLS_DIR="${TMPDIR}/otlp-tls"
+
 compose_args=(-f "${COMPOSE_FILE}" -p "${PROJECT_NAME}")
 ensure_otlp_tls
-grant_otlp_tls_access "${TMPDIR}/otlp-tls"
+grant_otlp_tls_access "${OTLP_TLS_DIR}"
 printf 'Starte Stack mit podman-compose (Projekt %s) ...\n' "${PROJECT_NAME}"
 podman-compose "${compose_args[@]}" up -d --build
 
