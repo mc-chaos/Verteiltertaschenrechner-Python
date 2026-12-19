@@ -603,7 +603,7 @@ async def test_result_stream_publisher_writes_success_and_error_payloads() -> No
         "traceparent": traceparent,
     }
     assert stub.expire_calls == [(expected_key, 60), (expected_key, 60)]
-    assert stub.pipeline_calls == [False, False]
+    assert stub.pipeline_calls == [True, True]
     assert stub.execute_calls == 2
 
 
