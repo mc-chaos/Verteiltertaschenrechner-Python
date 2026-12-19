@@ -1,9 +1,10 @@
 ---
 id: TASK-39.2
 title: 'V2: Basisklasse fuer Mint- und Login-RateLimiter'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 00:36'
 labels:
   - vereinfachung
   - code
