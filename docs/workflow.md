@@ -207,7 +207,7 @@ durchgesetzt, nicht durch `bash`. `bash` ist deshalb eine eigene Grenze, die
 separat gehärtet wird.
 
 Seit TASK-33.2 (Variante C, Schritt 1) verbieten die Rollen-Blöcke mit
-`"*": "allow"` (`judge`, `smith`, `prover`, `warden`) in
+`"*": "allow"` (`smith`, `prover`, `warden`) in
 `.opencode/oh-my-opencode-slim.json` zusätzlich Umgehungsmuster:
 
 - verschachtelte git-Schreibbefehle (`*git commit*` und weitere),
@@ -218,11 +218,28 @@ Seit TASK-33.2 (Variante C, Schritt 1) verbieten die Rollen-Blöcke mit
 
 Der `orchestrator`-Block ist bereits Default-Deny mit Allowlist.
 
+Mit Schritt 2 ist `judge` als erste Rolle auf Default-Deny mit expliziter
+Allowlist umgestellt: erlaubt sind nur die git- und backlog-Ansicht sowie
+`pytest`, `ruff`, `pyright`, `shellcheck`, `bats`, `yamllint` und `taplo`. Die
+übrigen Rollen mit `"*": "allow"` (`smith`, `prover`, `warden`) bleiben im
+B-Modus, bis sie migriert sind.
+
 Ehrlich benannte Restlücken (Grund für Schritt 2, das volle Allowlist pro
 Rolle): Interpreter-Einzeiler, Projekt-Skripte (`scripts/*.sh` kann intern
 committen), `git config`-Aliasse, `podman exec` und Heredocs. Die
-Migrationsreihenfolge beginnt bei Rollen mit geringem Bash-Bedarf (`judge`,
-`documenter`) und endet bei `warden`/`fast-generic`.
+Migrationsreihenfolge: `judge` ist erledigt; als Nächstes folgen `prover`, dann
+`smith`, zuletzt `warden`.
+
+Praktischer Befund aus einem echten Gate-Lauf (TASK-34.12, PASS):
+
+- Verkettete Kommandos (`&&`, `;`, Pipes) werden nur erlaubt, wenn jedes Segment
+  erlaubt ist.
+- `git branch --show-current` ist bewusst nicht erlaubt, weil sonst die
+  Schreibvariante `git branch -D` mit erlaubt wäre; der erlaubte Weg ist
+  `git rev-parse --abbrev-ref HEAD`.
+- Der Schreibvorgang für das Vote-File kann vom Security-Sentinel blockiert
+  werden, wenn dessen Inhalt einen sensiblen Dateinamen als Klartext enthält;
+  dann wird der Inhalt umgeschrieben.
 
 ### Validierungsmatrix (erwartetes Verhalten)
 
