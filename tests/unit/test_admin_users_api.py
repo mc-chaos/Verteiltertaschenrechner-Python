@@ -12,7 +12,8 @@ Session-Invalidierung des Zielnutzers.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import contextlib
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -35,14 +36,19 @@ _CLIENT_HOST = "client-a"
 def _make_app(
     user_repository: FakeUserRepository,
     session_store: FakeSessionStore,
+    *,
+    pool: FakeTransactionPool | None = None,
 ) -> FastAPI:
-    """Baut eine App mit injizierten Auth-Fakes."""
-    return create_frontend_app(
+    """Baut eine App mit injizierten Auth-Fakes und optionalem DB-Pool."""
+    app = create_frontend_app(
         settings=_settings(),
         user_repository=user_repository,
         session_store=session_store,
         token_issuer=FakeTokenIssuer(),
     )
+    if pool is not None:
+        app.state.services.db_pool = pool
+    return app
 
 
 def _client(app: FastAPI, *, host: str = _CLIENT_HOST) -> httpx.AsyncClient:
@@ -87,6 +93,61 @@ def _admin_only(*, user_id: int = _ADMIN_ID) -> FakeUserRepository:
             _user_record(user_id=_TARGET_ID, username="bob", role="user"),
         ]
     )
+
+
+class FakeTransactionConnection:
+    """asyncpg-ähnliche Verbindung, die Transaktionen protokolliert.
+
+    Schreibende Schritte werden erst beim ``commit`` wirksam; ein
+    ``rollback`` verwirft sie. Der Fake verhält sich damit wie die Datenbank
+    und macht sichtbar, ob beide Schritte wirklich in einer Transaktion
+    liefen.
+    """
+
+    def __init__(self) -> None:
+        """Initialisiert Ereignisprotokoll und noch nicht angewendete Schritte."""
+        self.events: list[str] = []
+        self._pending: list[Callable[[], None]] = []
+
+    def record(self, event: str) -> None:
+        """Protokolliert einen Ereignisnamen ohne Datenbankwirkung."""
+        self.events.append(event)
+
+    def stage(self, event: str, apply: Callable[[], None]) -> None:
+        """Protokolliert eine Änderung und führt sie erst beim Commit aus."""
+        self.events.append(event)
+        self._pending.append(apply)
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncGenerator[FakeTransactionConnection]:
+        """Protokolliert ``begin``, ``commit`` oder ``rollback`` wie asyncpg."""
+        self.events.append("begin")
+        try:
+            yield self
+        except BaseException:
+            self.events.append("rollback")
+            self._pending.clear()
+            raise
+        else:
+            self.events.append("commit")
+            pending, self._pending = self._pending, []
+            for apply in pending:
+                apply()
+
+
+class FakeTransactionPool:
+    """asyncpg-ähnlicher Pool, der genau eine protokollierte Verbindung vergibt."""
+
+    def __init__(self, connection: FakeTransactionConnection) -> None:
+        """Speichert die Verbindung, die ``acquire`` liefern soll."""
+        self.connection = connection
+        self.acquire_calls = 0
+
+    @contextlib.asynccontextmanager
+    async def acquire(self) -> AsyncGenerator[FakeTransactionConnection]:
+        """Zeichnet den Pool-Zugriff auf und liefert die Verbindung."""
+        self.acquire_calls += 1
+        yield self.connection
 
 
 class FakeUserRepository:
@@ -154,6 +215,7 @@ class FakeUserRepository:
         role: str | None = None,
         disabled: bool | None = None,
         password_hash: str | None = None,
+        conn: FakeTransactionConnection | None = None,
     ) -> UserRecord | None:
         """Aktualisiert gesetzte Felder oder liefert ``None`` bei unbekannter ID."""
         self.update_calls.append(
@@ -174,13 +236,34 @@ class FakeUserRepository:
             password_hash=current.password_hash if password_hash is None else password_hash,
             disabled=current.disabled if disabled is None else disabled,
         )
-        self._by_id[user_id] = updated
+
+        def apply_update() -> None:
+            self._by_id[user_id] = updated
+
+        if conn is None:
+            apply_update()
+        else:
+            conn.stage(f"update:{user_id}", apply_update)
         return updated
 
-    async def delete(self, user_id: int) -> bool:
+    async def delete(
+        self,
+        user_id: int,
+        *,
+        conn: FakeTransactionConnection | None = None,
+    ) -> bool:
         """Löscht einen Nutzer und meldet, ob er existierte."""
         self.delete_calls.append(user_id)
-        return self._by_id.pop(user_id, None) is not None
+        existed = user_id in self._by_id
+
+        def apply_delete() -> None:
+            self._by_id.pop(user_id, None)
+
+        if conn is None:
+            apply_delete()
+        else:
+            conn.stage(f"delete:{user_id}", apply_delete)
+        return existed
 
 
 class CaseSensitiveUserPool:
@@ -240,9 +323,15 @@ class CaseSensitiveUserPool:
 class FakeSessionStore:
     """Ersatz für ``SessionStore`` mit aufgezeichneten Aufrufen."""
 
-    def __init__(self, identity: SessionIdentity | None = None) -> None:
-        """Speichert die Session-Antwort für ``get``."""
+    def __init__(
+        self,
+        identity: SessionIdentity | None = None,
+        *,
+        fail_delete_for_user: bool = False,
+    ) -> None:
+        """Speichert die Session-Antwort für ``get`` und das Fehlerverhalten."""
         self.identity = identity
+        self.fail_delete_for_user = fail_delete_for_user
         self.get_calls: list[str] = []
         self.deleted: list[str] = []
         self.deleted_users: list[int] = []
@@ -262,9 +351,18 @@ class FakeSessionStore:
         """Zeichnet das Löschen einer Session auf."""
         self.deleted.append(raw_id)
 
-    async def delete_for_user(self, user_id: int) -> None:
+    async def delete_for_user(
+        self,
+        user_id: int,
+        *,
+        conn: FakeTransactionConnection | None = None,
+    ) -> None:
         """Zeichnet das Löschen aller Sessions eines Nutzers auf."""
         self.deleted_users.append(user_id)
+        if conn is not None:
+            conn.record(f"delete_for_user:{user_id}")
+        if self.fail_delete_for_user:
+            raise RuntimeError("Sessions konnten nicht gelöscht werden.")
 
     async def purge_expired(self) -> None:
         """Bereinigt nichts; in diesen Tests nicht benötigt."""
@@ -865,3 +963,108 @@ async def test_delete_own_account_is_rejected() -> None:
     assert response.status_code == 400
     assert repository.record(_ADMIN_ID) is not None
     assert store.deleted_users == []
+
+
+# ---------------------------------------------------------------------------
+# Atomare Nutzeränderung und Session-Invalidierung
+# ---------------------------------------------------------------------------
+
+
+async def test_update_user_and_session_invalidation_share_one_transaction() -> None:
+    """Rollenwechsel und Session-Löschung laufen in genau einer Transaktion."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity())
+    connection = FakeTransactionConnection()
+    pool = FakeTransactionPool(connection)
+    app = _make_app(repository, store, pool=pool)
+
+    async with _client(app) as client:
+        response = await client.patch(
+            f"/api/admin/users/{_TARGET_ID}",
+            json={"role": "admin"},
+            headers={"X-CSRF-Token": _CSRF_SECRET},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+
+    assert response.status_code == 200
+    assert pool.acquire_calls == 1
+    assert connection.events == [
+        "begin",
+        f"update:{_TARGET_ID}",
+        f"delete_for_user:{_TARGET_ID}",
+        "commit",
+    ]
+    target = repository.record(_TARGET_ID)
+    assert target is not None
+    assert target.role == "admin"
+
+
+async def test_update_rolls_back_when_session_invalidation_fails() -> None:
+    """Scheitert das Session-Löschen, bleibt die Nutzeränderung ungeschehen."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity(), fail_delete_for_user=True)
+    connection = FakeTransactionConnection()
+    pool = FakeTransactionPool(connection)
+    app = _make_app(repository, store, pool=pool)
+
+    async with _client(app) as client:
+        with pytest.raises(RuntimeError):
+            await client.patch(
+                f"/api/admin/users/{_TARGET_ID}",
+                json={"role": "admin"},
+                headers={"X-CSRF-Token": _CSRF_SECRET},
+                cookies={_SESSION_COOKIE: "raw-session"},
+            )
+
+    assert "commit" not in connection.events
+    assert connection.events[-1] == "rollback"
+    target = repository.record(_TARGET_ID)
+    assert target is not None
+    assert target.role == "user"
+
+
+async def test_delete_user_and_session_invalidation_share_one_transaction() -> None:
+    """Kontolöschung und Session-Löschung laufen in genau einer Transaktion."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity())
+    connection = FakeTransactionConnection()
+    pool = FakeTransactionPool(connection)
+    app = _make_app(repository, store, pool=pool)
+
+    async with _client(app) as client:
+        response = await client.delete(
+            f"/api/admin/users/{_TARGET_ID}",
+            headers={"X-CSRF-Token": _CSRF_SECRET},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+
+    assert response.status_code == 204
+    assert pool.acquire_calls == 1
+    assert connection.events == [
+        "begin",
+        f"delete:{_TARGET_ID}",
+        f"delete_for_user:{_TARGET_ID}",
+        "commit",
+    ]
+    assert repository.record(_TARGET_ID) is None
+
+
+async def test_delete_rolls_back_when_session_invalidation_fails() -> None:
+    """Scheitert das Session-Löschen, bleibt das Konto bestehen."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity(), fail_delete_for_user=True)
+    connection = FakeTransactionConnection()
+    pool = FakeTransactionPool(connection)
+    app = _make_app(repository, store, pool=pool)
+
+    async with _client(app) as client:
+        with pytest.raises(RuntimeError):
+            await client.delete(
+                f"/api/admin/users/{_TARGET_ID}",
+                headers={"X-CSRF-Token": _CSRF_SECRET},
+                cookies={_SESSION_COOKIE: "raw-session"},
+            )
+
+    assert "commit" not in connection.events
+    assert connection.events[-1] == "rollback"
+    assert repository.record(_TARGET_ID) is not None
