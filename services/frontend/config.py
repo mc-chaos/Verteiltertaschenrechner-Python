@@ -104,6 +104,8 @@ class FrontendSettings:
     enable_instrumentation: bool = True
     service_name: str = "calculator-frontend"
 
+    trusted_proxy_host: str = "webui"
+
     enable_grpc_relay: bool = True
     relay_listen_host: str = "0.0.0.0"
     relay_listen_port: int = 4317
@@ -158,6 +160,7 @@ class FrontendSettings:
             enable_trace_export=_env_bool("OTEL_TRACE_EXPORT", True),
             enable_instrumentation=_env_bool("OTEL_INSTRUMENTATION", True),
             service_name=_env("OTEL_SERVICE_NAME", "calculator-frontend"),
+            trusted_proxy_host=_env("TRUSTED_PROXY_HOST", "webui"),
             enable_grpc_relay=_env_bool("OTEL_GRPC_RELAY", True),
             relay_listen_host=_env("OTEL_RELAY_LISTEN_HOST", "0.0.0.0"),
             relay_listen_port=_env_int("OTEL_RELAY_LISTEN_PORT", 4317),

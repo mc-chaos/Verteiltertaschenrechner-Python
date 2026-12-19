@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/frontend/app.py
-# Testing: pytest tests/unit/test_frontend_runtime.py tests/unit/test_frontend_auth_api.py tests/unit/test_frontend_calculate_api.py tests/unit/test_frontend_history_api.py tests/unit/test_frontend_health_api.py tests/unit/test_frontend_jwks_api.py tests/unit/test_frontend_observability.py tests/unit/test_frontend_otel_proxy.py tests/unit/test_frontend_token_exchange.py tests/unit/test_frontend_discovery.py tests/unit/test_frontend_otlp_workload_token.py tests/unit/test_frontend_self_tracing.py
+# Testing: pytest tests/unit/test_frontend_runtime.py tests/unit/test_frontend_auth_api.py tests/unit/test_frontend_calculate_api.py tests/unit/test_frontend_history_api.py tests/unit/test_frontend_health_api.py tests/unit/test_frontend_jwks_api.py tests/unit/test_frontend_observability.py tests/unit/test_frontend_otel_proxy.py tests/unit/test_frontend_token_exchange.py tests/unit/test_frontend_discovery.py tests/unit/test_frontend_otlp_workload_token.py tests/unit/test_frontend_self_tracing.py tests/unit/test_client_address.py
 # Frameworks: ruff, pytest
 """FastAPI-Anwendung des Frontend-Service.
 
@@ -11,9 +11,11 @@ sowie den OTLP/gRPC-Relay. Tests injizieren Fakes und laufen ohne I/O.
 """
 
 import asyncio
+import ipaddress
 import logging
 import math
 import secrets
+import socket
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -328,6 +330,99 @@ async def _forward_otlp(
         content=upstream.body,
         headers=headers,
     )
+
+
+_RESOLVED_HOSTS: dict[str, set[str]] = {}
+
+
+def _resolve_host(host: str) -> set[str]:
+    """Löst einen Hostnamen auf alle zugehörigen IP-Adressen auf.
+
+    Das Ergebnis wird pro Prozess zwischengespeichert, damit Anfragen nicht
+    wiederholt den Namensdienst befragen. Auflösungsfehler gelten als leere
+    Menge; der Aufrufer fällt dann auf die Peer-Adresse zurück.
+
+    Args:
+        host: Hostname oder IP-Literal des vertrauenswürdigen Proxys.
+
+    Returns:
+        Menge der aufgelösten IP-Adressen als Text.
+    """
+    cached = _RESOLVED_HOSTS.get(host)
+    if cached is not None:
+        return cached
+    addresses: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP):
+            addresses.add(str(info[4][0]))
+    except OSError:
+        addresses = set()
+    _RESOLVED_HOSTS[host] = addresses
+    return addresses
+
+
+def _single_forwarded_for(request: Request) -> str | None:
+    """Liefert ``X-Forwarded-For`` nur, wenn genau eine gültige IP enthalten ist.
+
+    Mehrere Header-Zeilen, kommagetrennte Listen, leere Werte und ungültige
+    IPs werden verworfen. Der Proxy setzt den Header selbst; alles andere ist
+    nicht vertrauenswürdig.
+
+    Args:
+        request: Eingehender Starlette-Request.
+
+    Returns:
+        Die einzelne gültige Client-IP als Text oder ``None``.
+    """
+    values = request.headers.getlist("x-forwarded-for")
+    if len(values) != 1:
+        return None
+    parts = [part.strip() for part in values[0].split(",")]
+    if len(parts) != 1 or not parts[0]:
+        return None
+    try:
+        ipaddress.ip_address(parts[0])
+    except ValueError:
+        return None
+    return parts[0]
+
+
+def client_address(
+    request: Request,
+    resolve_host: Callable[[str], set[str]] | None = None,
+    trusted_host: str = "webui",
+) -> str:
+    """Bestimmt die Client-Adresse unter Vertrauen in den eigenen Proxy.
+
+    ``X-Forwarded-For`` gilt nur, wenn die direkte Peer-Adresse zum
+    vertrauenswürdigen Proxy auflöst und der Header genau eine gültige IP
+    enthält. In allen anderen Fällen bleibt die Peer-Adresse maßgeblich.
+
+    Args:
+        request: Eingehender Starlette-Request.
+        resolve_host: Auflöser für den Proxy-Host; ``None`` nutzt
+            :func:`_resolve_host`.
+        trusted_host: Hostname des vertrauenswürdigen Proxys.
+
+    Returns:
+        Client-IP als Text; ohne Peer-Adresse ``"unknown"``.
+    """
+    resolver = _resolve_host if resolve_host is None else resolve_host
+    peer = request.client.host if request.client is not None else "unknown"
+    try:
+        peer_ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    trusted: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
+    for address in resolver(trusted_host):
+        try:
+            trusted.add(ipaddress.ip_address(address))
+        except ValueError:
+            continue
+    if peer_ip not in trusted:
+        return peer
+    forwarded = _single_forwarded_for(request)
+    return forwarded if forwarded is not None else peer
 
 
 def _prune_expired(
@@ -1631,10 +1726,11 @@ async def login(
             Credential-Prüfung), ``401`` bei ungültigen Credentials.
     """
     services = _services_of(request)
+    settings = _settings_of(request)
     repository = _require(services.user_repository, "Nutzer-Repository")
     store = _require(services.session_store, "Session-Store")
     limiter = _require(services.login_rate_limiter, "Login-Rate-Limiter")
-    client_host = request.client.host if request.client is not None else "unknown"
+    client_host = client_address(request, trusted_host=settings.trusted_proxy_host)
     limiter_key = f"{client_host}|{payload.username.strip().casefold()}"
     retry_after = limiter.allow(limiter_key)
     if retry_after is not None:
