@@ -4,8 +4,9 @@
 # Frameworks: shellcheck, podman, pytest, postgresql
 #
 # Startet eine Wegwerf-PostgreSQL (postgres:16.6) unter tmp/db-test/data,
-# wartet per pg_isready auf Bereitschaft, fuehrt den echten Migrationstest
-# (tests/integration/test_db_migrations_real.py) gegen sie aus und raeumt
+# wartet per pg_isready auf Bereitschaft, fuehrt alle DB-Integrationstests
+# (tests/integration/test_db_migrations_real.py,
+# tests/integration/test_db_history_lifetime.py) gegen sie aus und raeumt
 # Container und Datenverzeichnis per trap wieder ab.
 #
 # Aufruf: scripts/db-test.sh
@@ -29,7 +30,10 @@ readonly DB_NAME="calc_test"
 readonly WORK_DIR="${TMPDIR}/db-test"
 readonly DATA_DIR="${WORK_DIR}/data"
 readonly PYTEST="${GIT_ROOT}/.venv/bin/pytest"
-readonly TEST_FILE="${GIT_ROOT}/tests/integration/test_db_migrations_real.py"
+readonly TEST_FILES=(
+  "${GIT_ROOT}/tests/integration/test_db_migrations_real.py"
+  "${GIT_ROOT}/tests/integration/test_db_history_lifetime.py"
+)
 readonly DSN="postgresql://${DB_USER}:${DB_PASSWORD}@127.0.0.1:${HOST_PORT}/${DB_NAME}"
 
 cleanup() {
@@ -78,4 +82,4 @@ if [[ "${ready}" != true ]]; then
   exit 1
 fi
 
-CALC_TEST_DATABASE_URL="${DSN}" "${PYTEST}" "${TEST_FILE}" -q
+CALC_TEST_DATABASE_URL="${DSN}" "${PYTEST}" "${TEST_FILES[@]}" -q
