@@ -1,9 +1,10 @@
 ---
 id: TASK-33.8
 title: 'S9: clean-tmp.sh schuetzt Zertifikats- und Pasta-Dateien'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:18'
+updated_date: '2026-12-19 00:31'
 labels:
   - sicherheit
   - betrieb
