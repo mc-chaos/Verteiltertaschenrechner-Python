@@ -206,6 +206,9 @@ class InMemorySessionStore:
         """Löscht nichts; Logout wird in diesen Tests nicht genutzt."""
         del raw_id
 
+    async def purge_expired(self) -> None:
+        """Bereinigt nichts; der Fake modelliert keine ablaufenden Einträge."""
+
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Vergleicht den CSRF-Header mit dem Secret der Session."""
         if not header_value:

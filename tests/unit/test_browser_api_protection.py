@@ -123,6 +123,9 @@ class FakeSessionStore:
         """Zeichnet das Löschen aller Sessions eines Nutzers auf."""
         del user_id
 
+    async def purge_expired(self) -> None:
+        """Bereinigt nichts; in diesen Tests nicht benötigt."""
+
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Prüft den Header zeitkonstant gegen das CSRF-Secret der Session."""
         self.csrf_checks.append((header_value, session.csrf_secret))

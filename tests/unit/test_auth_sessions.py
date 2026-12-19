@@ -10,11 +10,25 @@ findet nicht statt.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+
+from services.frontend.app import create_frontend_app
+from services.frontend.config import FrontendSettings
+from tests.unit.support import (
+    FakeMqReader,
+    FakeOtelGateway,
+    FakeRecentReader,
+    FakeSessionStore,
+    FakeSoapClient,
+    FakeUserRepository,
+    default_identity,
+    issuer,
+)
 
 _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _ABSOLUTE_LIFETIME = timedelta(hours=12)
@@ -266,3 +280,86 @@ def test_validate_csrf_rejects_missing_or_wrong_value(header_value: str | None) 
     )
 
     assert store.validate_csrf(header_value, session) is False
+
+
+async def test_purge_expired_deletes_only_expired_sessions() -> None:
+    """``purge_expired`` löscht über den Expiry-Filter, nicht pauschal alle Zeilen."""
+    sessions = _sessions()
+    pool = FakeSessionPool()
+    store = sessions.SessionStore(pool, _policy(), clock=_clock)
+
+    await store.purge_expired()
+
+    deletes = pool.by_keyword("DELETE FROM SESSIONS")
+    assert len(deletes) == 1
+    query, args = deletes[0]
+    normalized = " ".join(query.split()).lower()
+    assert " where " in normalized
+    where_clause = normalized.split(" where ", 1)[1]
+    assert "expires_at" in where_clause
+    # Stichtag ist "jetzt": als Parameter aus der Uhr oder direkt per now().
+    assert args == () or args == (_NOW,)
+
+
+class _RecordingPurgeSessionStore(FakeSessionStore):
+    """Session-Store-Fake, der die Bereinigung aufzeichnet oder scheitern lässt."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        """Initialisiert den Fake mit einer festen Identität und optionalem Fehler."""
+        super().__init__(default_identity())
+        self.error = error
+        self.purge_calls = 0
+
+    async def purge_expired(self) -> None:
+        """Zählt den Aufruf und wirft den konfigurierten Fehler."""
+        self.purge_calls += 1
+        if self.error is not None:
+            raise self.error
+
+
+def _app_with_session_store(store: FakeSessionStore) -> Any:
+    """Baut die Frontend-App mit Fakes, damit der Lifespan ohne DB läuft."""
+    return create_frontend_app(
+        settings=FrontendSettings(
+            enable_grpc_relay=False,
+            enable_trace_export=False,
+            enable_instrumentation=False,
+        ),
+        soap_client=FakeSoapClient(),
+        mq_reader=FakeMqReader(),
+        recent_reader=FakeRecentReader(),
+        otel_gateway=FakeOtelGateway(),
+        user_repository=FakeUserRepository(),
+        session_store=store,
+        token_issuer=issuer(),
+    )
+
+
+async def test_lifespan_purges_expired_sessions_on_startup() -> None:
+    """Beim Start ruft der Lifespan die Session-Bereinigung einmal auf."""
+    store = _RecordingPurgeSessionStore()
+    app = _app_with_session_store(store)
+
+    async with app.router.lifespan_context(app):
+        pass
+
+    assert store.purge_calls == 1
+
+
+async def test_lifespan_swallows_and_logs_purge_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Ein Fehler bei der Bereinigung verhindert den Start nicht und wird geloggt."""
+    store = _RecordingPurgeSessionStore(error=RuntimeError("db nicht erreichbar"))
+    app = _app_with_session_store(store)
+
+    with caplog.at_level(logging.ERROR, logger="calculator.frontend"):
+        async with app.router.lifespan_context(app):
+            started = True
+
+    assert started
+    assert store.purge_calls == 1
+    assert any(
+        record.levelno >= logging.ERROR and record.name == "calculator.frontend"
+        for record in caplog.records
+    )

@@ -330,6 +330,9 @@ class FakeSessionStore:
         """Löscht nichts (in diesen Tests nicht benötigt)."""
         del raw_id
 
+    async def purge_expired(self) -> None:
+        """Bereinigt nichts; der Fake hält keine ablaufenden Einträge."""
+
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Vergleicht den CSRF-Header mit dem Wert der Session."""
         expected = session.csrf_secret
