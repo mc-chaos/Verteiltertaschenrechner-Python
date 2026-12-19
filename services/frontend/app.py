@@ -138,6 +138,8 @@ _ACCESS_TOKEN_TYPE_URN = "urn:ietf:params:oauth:token-type:access_token"
 _TOKEN_EXCHANGE_AUDIENCE = "calcops"
 _TOKEN_EXCHANGE_SCOPE = "invoke"
 _MAX_AUTH_BODY_BYTES = 64 * 1024
+# RFC 6749 §5.1: Token-Antworten dürfen weder gespeichert noch zwischengespeichert werden.
+_NO_STORE_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 
 class LoginRequest(BaseModel):
@@ -896,7 +898,7 @@ def create_frontend_app(
         }
 
     @app.post("/auth/workload-token")
-    async def workload_token(request: Request) -> dict[str, object]:
+    async def workload_token(request: Request) -> JSONResponse:
         """Stellt OTLP-Sendern per Client-Credentials ein Collector-Token aus.
 
         Raises:
@@ -934,11 +936,15 @@ def create_frontend_app(
             audience=_WORKLOAD_TOKEN_AUDIENCE,
             scope=_WORKLOAD_TOKEN_SCOPE,
         )
-        return {
-            "access_token": token,
-            "token_type": "Bearer",
-            "expires_in": _token_lifetime_seconds(token),
-        }
+        return JSONResponse(
+            status_code=200,
+            content={
+                "access_token": token,
+                "token_type": "Bearer",
+                "expires_in": _token_lifetime_seconds(token),
+            },
+            headers=_NO_STORE_HEADERS,
+        )
 
     @app.post("/auth/token-exchange")
     async def token_exchange(request: Request) -> JSONResponse:
@@ -1015,7 +1021,7 @@ def create_frontend_app(
                 "expires_in": issuer.ttl_seconds,
                 "scope": _TOKEN_EXCHANGE_SCOPE,
             },
-            headers={"Cache-Control": "no-store"},
+            headers=_NO_STORE_HEADERS,
         )
 
     async def require_session(request: Request) -> SessionIdentity:
