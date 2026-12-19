@@ -350,15 +350,6 @@ class FakeOtelGateway:
             self.forward_calls.append((body, content_type))
         return 202
 
-    async def forward_traces(
-        self,
-        body: bytes,
-        content_type: str,
-        bearer_token: str,
-    ) -> int:
-        """Zeichnet den OTLP-Payload auf und bestätigt ihn mit ``202``."""
-        return await self.forward_signal("traces", body, content_type, bearer_token)
-
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert den vorbereiteten Collector-Status."""
         return self.status

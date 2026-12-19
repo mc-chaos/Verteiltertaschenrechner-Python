@@ -94,15 +94,6 @@ class FakeOtelGateway:
         self.bearer_tokens.append(bearer_token)
         return self.forward_status
 
-    async def forward_traces(
-        self,
-        body: bytes,
-        content_type: str,
-        bearer_token: str,
-    ) -> int:
-        """Leitet einen Trace-Payload über :meth:`forward_signal` weiter."""
-        return await self.forward_signal("traces", body, content_type, bearer_token)
-
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert einen gesunden Collector (in diesen Tests nicht benötigt)."""
         return CollectorStatus(healthy=True, accepted_spans=0, failed_spans=0)

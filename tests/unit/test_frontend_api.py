@@ -238,15 +238,6 @@ class FakeOtelGateway:
             raise self.forward_error
         return self.forward_status
 
-    async def forward_traces(
-        self,
-        body: bytes,
-        content_type: str,
-        bearer_token: str,
-    ) -> int:
-        """Leitet einen Trace-Payload über :meth:`forward_signal` weiter."""
-        return await self.forward_signal("traces", body, content_type, bearer_token)
-
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert den vorbereiteten Collector-Status."""
         self.status_calls += 1
@@ -1614,7 +1605,8 @@ async def test_otel_gateway_forwards_payload_and_status() -> None:
             health_url="http://otel-collector:13133/",
             metrics_url="http://otel-collector:8888/metrics",
         )
-        status = await gateway.forward_traces(
+        status = await gateway.forward_signal(
+            "traces",
             b"otlp-bytes",
             "application/x-protobuf",
             "collector-token",
@@ -1668,7 +1660,7 @@ async def test_otel_gateway_maps_transport_error() -> None:
             metrics_url="http://otel-collector:8888/metrics",
         )
         with pytest.raises(OtelGatewayUnavailableError):
-            await gateway.forward_traces(b"{}", "application/json", "collector-token")
+            await gateway.forward_signal("traces", b"{}", "application/json", "collector-token")
 
 
 async def test_otel_gateway_parses_health_and_span_metrics() -> None:
@@ -1912,7 +1904,7 @@ async def test_auth_discovery_routes_are_not_traced_while_api_routes_are() -> No
     assert server_span_names == ["GET /api/history"]
 
 
-async def test_forward_traces_suppresses_httpx_client_spans() -> None:
+async def test_forward_signal_suppresses_httpx_client_spans() -> None:
     """Die OTLP-Weiterleitung erzeugt trotz aktivem HTTPX-Instrumentor keinen Span."""
     provider, exporter = _tracing_provider()
     server: asyncio.AbstractServer | None = None
@@ -1932,7 +1924,8 @@ async def test_forward_traces_suppresses_httpx_client_spans() -> None:
                 health_url="http://otel-collector:13133/",
                 metrics_url="http://otel-collector:8888/metrics",
             )
-            status = await gateway.forward_traces(
+            status = await gateway.forward_signal(
+                "traces",
                 b'{"resourceSpans":[]}',
                 "application/json",
                 "collector-token",
