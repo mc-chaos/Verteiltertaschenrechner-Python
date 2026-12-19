@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from services.shared.otel import sql_with_traceparent
+
 _RAW_ID_BYTES = 32
 _CSRF_SECRET_BYTES = 32
 
@@ -158,7 +160,7 @@ class SessionStore:
         now = _as_utc(self._clock())
         expires_at = now + self._policy.absolute_lifetime
         await self._pool.execute(
-            _INSERT_SESSION,
+            sql_with_traceparent(_INSERT_SESSION),
             _hash_session_id(raw_id),
             user_id,
             expires_at,
@@ -178,7 +180,7 @@ class SessionStore:
             inaktiver Session oder deaktiviertem Nutzer.
         """
         id_hash = _hash_session_id(raw_id)
-        row = await self._pool.fetchrow(_SELECT_SESSION, id_hash)
+        row = await self._pool.fetchrow(sql_with_traceparent(_SELECT_SESSION), id_hash)
         if row is None:
             return None
 
@@ -195,7 +197,7 @@ class SessionStore:
             return None
 
         if now - seen >= self._policy.touch_interval:
-            await self._pool.execute(_TOUCH_SESSION, now, id_hash)
+            await self._pool.execute(sql_with_traceparent(_TOUCH_SESSION), now, id_hash)
 
         user_id = row.get("user_id")
         username = row.get("username")
@@ -217,7 +219,7 @@ class SessionStore:
 
     async def delete(self, raw_id: str) -> None:
         """Löscht eine Session anhand des Hashes der rohen ID."""
-        await self._pool.execute(_DELETE_SESSION, _hash_session_id(raw_id))
+        await self._pool.execute(sql_with_traceparent(_DELETE_SESSION), _hash_session_id(raw_id))
 
     async def delete_for_user(
         self,
@@ -232,7 +234,9 @@ class SessionStore:
             conn: Optionale Verbindung einer laufenden Transaktion; ohne
                 Angabe wird der Pool verwendet.
         """
-        await (self._pool if conn is None else conn).execute(_DELETE_USER_SESSIONS, user_id)
+        await (self._pool if conn is None else conn).execute(
+            sql_with_traceparent(_DELETE_USER_SESSIONS), user_id
+        )
 
     async def purge_expired(self) -> None:
         """Löscht alle Sessions, deren absolute Lebensdauer abgelaufen ist.
@@ -240,7 +244,9 @@ class SessionStore:
         Stichtag ist die aktuelle UTC-Zeit der injizierten Uhr. Der Aufruf
         beim Start ist best effort; Fehler behandelt der Aufrufer.
         """
-        await self._pool.execute(_DELETE_EXPIRED_SESSIONS, _as_utc(self._clock()))
+        await self._pool.execute(
+            sql_with_traceparent(_DELETE_EXPIRED_SESSIONS), _as_utc(self._clock())
+        )
 
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Vergleicht den ``X-CSRF-Token``-Header mit dem Session-Secret.
@@ -259,7 +265,7 @@ class SessionStore:
     async def _delete_best_effort(self, id_hash: str) -> None:
         """Löscht eine abgelaufene Session, ohne Fehler zu propagieren."""
         try:
-            await self._pool.execute(_DELETE_SESSION, id_hash)
+            await self._pool.execute(sql_with_traceparent(_DELETE_SESSION), id_hash)
         except Exception:
             # Best effort: ein fehlgeschlagenes Aufräumen macht die Session
             # nicht wieder gültig.

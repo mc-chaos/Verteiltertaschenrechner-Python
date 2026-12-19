@@ -15,6 +15,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from services.shared.otel import sql_with_traceparent
+
 _SELECT_BY_USERNAME = """
 SELECT id AS user_id, username, role, password_hash, disabled
 FROM users
@@ -199,7 +201,9 @@ class UserRepository:
         Returns:
             Der Datensatz oder ``None``, wenn kein Nutzer existiert.
         """
-        row = await self._pool.fetchrow(_SELECT_BY_USERNAME, username.strip().lower())
+        row = await self._pool.fetchrow(
+            sql_with_traceparent(_SELECT_BY_USERNAME), username.strip().lower()
+        )
         return _to_record(row)
 
     async def get_by_id(self, user_id: int) -> UserRecord | None:
@@ -211,7 +215,7 @@ class UserRepository:
         Returns:
             Der Datensatz oder ``None``, wenn die ID unbekannt ist.
         """
-        row = await self._pool.fetchrow(_SELECT_BY_ID, user_id)
+        row = await self._pool.fetchrow(sql_with_traceparent(_SELECT_BY_ID), user_id)
         return _to_record(row)
 
     async def create(
@@ -238,7 +242,7 @@ class UserRepository:
             Der angelegte Datensatz oder ``None``, wenn der Name existiert.
         """
         row = await self._pool.fetchrow(
-            _INSERT_USER,
+            sql_with_traceparent(_INSERT_USER),
             username.strip().lower(),
             password_hash,
             role,
@@ -253,7 +257,7 @@ class UserRepository:
             übersprungen.
         """
         records: list[UserRecord] = []
-        for row in await self._pool.fetch(_SELECT_ALL):
+        for row in await self._pool.fetch(sql_with_traceparent(_SELECT_ALL)):
             record = _to_record(row)
             if record is not None:
                 records.append(record)
@@ -284,7 +288,7 @@ class UserRepository:
             Der aktualisierte Datensatz oder ``None`` bei unbekannter ID.
         """
         row = await (self._pool if conn is None else conn).fetchrow(
-            _UPDATE_USER,
+            sql_with_traceparent(_UPDATE_USER),
             role,
             disabled,
             password_hash,
@@ -308,5 +312,7 @@ class UserRepository:
         Returns:
             ``True``, wenn eine Zeile entfernt wurde, sonst ``False``.
         """
-        row = await (self._pool if conn is None else conn).fetchrow(_DELETE_USER, user_id)
+        row = await (self._pool if conn is None else conn).fetchrow(
+            sql_with_traceparent(_DELETE_USER), user_id
+        )
         return row is not None
