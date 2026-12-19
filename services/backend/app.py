@@ -64,11 +64,14 @@ from services.shared.soap_protocol import (
     generate_calculator_wsdl,
     parse_submit_request_xml,
 )
+from services.shared.version import API_VERSION
 
 _WSDL_MEDIA_TYPE = "text/xml"
 _ACCEPTED_STATUS = 202
 _FAULT_STATUS = 400
+_UNSUPPORTED_MEDIA_TYPE_STATUS = 415
 _UNAVAILABLE_STATUS = 503
+_XML_MEDIA_TYPES = frozenset({"text/xml", "application/soap+xml"})
 _OVERLOAD_RETRY_AFTER_SECONDS = 5
 _MAX_SOAP_BODY_BYTES = 64 * 1024
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
@@ -298,7 +301,7 @@ def create_backend_app(
 
     app = FastAPI(
         title="Verteilter Taschenrechner Backend",
-        version="1.0.0",
+        version=API_VERSION,
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
@@ -348,11 +351,15 @@ def create_backend_app(
 
     @app.post("/ws/calculator", response_class=Response)
     async def submit_calculation(request: Request) -> Response:
-        """Prüft Bearer-Token und SOAP-Request und nimmt ihn zur Berechnung an.
+        """Prüft Bearer-Token, Content-Type und SOAP-Request und nimmt ihn zur Berechnung an.
 
         Ist die Warteschlange des Workers überlastet, antwortet das Backend mit
         einem 503-Fault und dem Header ``Retry-After`` (Sekunden), damit das
         Frontend die Wartezeit nicht selbst erfinden muss.
+
+        Ein gesetzter, aber nicht XML-fähiger ``Content-Type`` wird vor dem
+        Parsen des Bodys mit einem 415-Client-Fault abgewiesen; fehlt der Header,
+        bleibt der Endpunkt tolerant.
         """
         try:
             identity = resolved_token_validator.validate(
@@ -381,6 +388,20 @@ def create_backend_app(
                 "Die Rolle des Bearer-Tokens ist für diesen Dienst nicht berechtigt.",
                 status_code=_FORBIDDEN_STATUS,
             )
+
+        content_type = request.headers.get("content-type")
+        if content_type is not None:
+            media_type = content_type.split(";", 1)[0].strip().lower()
+            if media_type not in _XML_MEDIA_TYPES:
+                calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
+                logger.warning(
+                    "SOAP-Request mit nicht unterstütztem Content-Type abgewiesen: %s",
+                    content_type,
+                )
+                return _soap_fault_response(
+                    "Der Content-Type wird nicht unterstützt; erwartet wird XML.",
+                    status_code=_UNSUPPORTED_MEDIA_TYPE_STATUS,
+                )
 
         body = await request.body()
         if len(body) > _MAX_SOAP_BODY_BYTES:
