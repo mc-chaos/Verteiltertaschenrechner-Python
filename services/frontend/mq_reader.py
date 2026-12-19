@@ -12,7 +12,7 @@ from opentelemetry.trace import Status, StatusCode, Tracer
 from pydantic import ValidationError
 from redis.exceptions import RedisError
 
-from services.shared.models import CalculationRecord, Operator
+from services.shared.models import CalculationRecord
 from services.shared.otel import span_link_from_traceparent
 
 
@@ -161,19 +161,6 @@ class ResultStreamReader:
             return False
 
 
-def _cast_operator(value: str) -> Operator:
-    """Validiert den Operator aus dem MQ-Payload gegen das Domänen-Literal."""
-    if value == "+":
-        return "+"
-    if value == "-":
-        return "-"
-    if value == "*":
-        return "*"
-    if value == "/":
-        return "/"
-    raise BackendComputationError(f"MQ-Payload enthält einen unbekannten Operator: {value!r}")
-
-
 def _build_record(fields: dict[str, str]) -> CalculationRecord:
     """Baut einen Datensatz aus Stream-Feldern und meldet Validierungsfehler.
 
@@ -191,7 +178,7 @@ def _build_record(fields: dict[str, str]) -> CalculationRecord:
         return CalculationRecord(
             calculation_id=_required(fields, "calculation_id"),
             operand_a=_required(fields, "operand_a"),
-            operator=_cast_operator(_required(fields, "operator")),
+            operator=_required(fields, "operator"),
             operand_b=_required(fields, "operand_b"),
             result=_required(fields, "result"),
             created_at=_required(fields, "created_at"),

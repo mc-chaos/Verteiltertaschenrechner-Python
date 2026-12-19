@@ -23,7 +23,7 @@ _MAX_FRACTIONAL_DIGITS = 10
 _DIVISION_BY_ZERO_MESSAGE = "Null ist als Divisor nicht erlaubt."
 
 
-def _to_decimal(value: object) -> Decimal:
+def to_decimal(value: object) -> Decimal:
     """Konvertiert einen Eingabewert verlustarm in ``Decimal``.
 
     Args:
@@ -92,7 +92,7 @@ class _ValidatedOperands(BaseModel):
     @classmethod
     def _validate_operand(cls, value: object) -> Decimal:
         """Validiert einen Operanden und liefert ihn als ``Decimal``."""
-        return _to_decimal(value)
+        return to_decimal(value)
 
     @model_validator(mode="after")
     def _reject_zero_divisor(self) -> Self:

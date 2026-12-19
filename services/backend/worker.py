@@ -62,6 +62,7 @@ class CalculationWorker:
         max_concurrency: int = 16,
         max_pending: int = 128,
         meter_provider: MeterProvider | None = None,
+        calculations_counter: Counter | None = None,
         logger: logging.Logger | None = None,
         calc_client: CalculationClientProtocol | None = None,
         token_exchanger: TokenExchangerProtocol | None = None,
@@ -76,6 +77,9 @@ class CalculationWorker:
             max_concurrency: Maximale gleichzeitige DB-/MQ-Ausführungen.
             max_pending: Maximale Anzahl angenommener, noch laufender Tasks.
             meter_provider: Optionaler MeterProvider für Custom-Metriken.
+            calculations_counter: Optionaler, bereits registrierter Zähler für
+                ``calculator.backend.calculations``; sonst wird er aus dem
+                MeterProvider erzeugt.
             logger: Optionaler Logger; sonst der Modul-Logger.
             calc_client: Optionaler Client für den Dispatch an die calcops-Services.
             token_exchanger: Optionaler Tausch-Client für das calcops-Token.
@@ -89,14 +93,15 @@ class CalculationWorker:
         self._logger = logger if logger is not None else _module_logger
         self._calc_client = calc_client
         self._token_exchanger = token_exchanger
-        self._calculations_counter: Counter | None = None
+        self._calculations_counter = calculations_counter
         self._compute_histogram: Histogram | None = None
         if meter_provider is not None:
             meter = meter_provider.get_meter("calculator.backend")
-            self._calculations_counter = meter.create_counter(
-                "calculator.backend.calculations",
-                unit="1",
-            )
+            if self._calculations_counter is None:
+                self._calculations_counter = meter.create_counter(
+                    "calculator.backend.calculations",
+                    unit="1",
+                )
             self._compute_histogram = meter.create_histogram(
                 "calculator.backend.compute.duration",
                 unit="ms",

@@ -243,12 +243,12 @@ def create_calcops_app(
                 computations_counter.add(1, {"operator": operator, "status": "error"})
                 return _error_response(422, "INVALID_INPUT", _INVALID_OPERAND_DETAIL)
 
-            if operator == "/" and operand_b == 0:
+            try:
+                result = compute_result(operand_a, operator, operand_b)
+            except ValueError:
                 duration_histogram.record((time.perf_counter() - start) * 1000)
                 computations_counter.add(1, {"operator": operator, "status": "error"})
                 return _error_response(422, "DIVISION_BY_ZERO", _DIVISION_BY_ZERO_DETAIL)
-
-            result = compute_result(operand_a, operator, operand_b)
 
         duration_histogram.record((time.perf_counter() - start) * 1000)
         computations_counter.add(1, {"operator": operator, "status": "ok"})

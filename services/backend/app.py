@@ -214,6 +214,7 @@ def create_backend_app(
             max_concurrency=resolved_settings.worker_max_concurrency,
             max_pending=resolved_settings.worker_max_pending,
             meter_provider=resolved_meter_provider,
+            calculations_counter=calculations_counter,
             logger=logger,
             token_exchanger=token_exchanger or TokenExchangeClient.from_settings(resolved_settings),
         )
@@ -290,6 +291,7 @@ def create_backend_app(
                 max_concurrency=current_settings.worker_max_concurrency,
                 max_pending=current_settings.worker_max_pending,
                 meter_provider=resolved_meter_provider,
+                calculations_counter=calculations_counter,
                 logger=cast(logging.Logger, application.state.logger),
                 calc_client=calc_client,
                 token_exchanger=(
