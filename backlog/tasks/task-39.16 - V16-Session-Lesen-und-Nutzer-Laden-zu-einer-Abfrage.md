@@ -1,9 +1,10 @@
 ---
 id: TASK-39.16
 title: 'V16: Session-Lesen und Nutzer-Laden zu einer Abfrage'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 02:01'
 labels:
   - vereinfachung
   - laufzeit
@@ -23,3 +24,9 @@ Ein DB-Roundtrip weniger pro Berechnung, Session und OTLP-Minting.
 - [ ] #1 Der Nutzen ist mit Messgroesse belegt
 - [ ] #2 Alle Tests bleiben gruen
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Session-Query liefert username+role mit; ein DB-Roundtrip pro Request gespart (2 -> 1). Bewusste Grenze: kein nachtraegliches Session-Loeschen mehr, wenn der Nutzer zwischen Lesen und Pruefen geloescht wird - Autoritaet ist der JOIN (NOT u.disabled).
+<!-- SECTION:NOTES:END -->
