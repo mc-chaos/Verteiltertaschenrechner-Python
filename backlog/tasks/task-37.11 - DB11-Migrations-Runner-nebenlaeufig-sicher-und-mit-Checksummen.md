@@ -1,9 +1,10 @@
 ---
 id: TASK-37.11
 title: 'DB11: Migrations-Runner nebenlaeufig sicher und mit Checksummen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:33'
+updated_date: '2026-12-19 04:45'
 labels:
   - datenbank
 dependencies: []
