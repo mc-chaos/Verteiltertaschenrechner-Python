@@ -1,9 +1,10 @@
 ---
 id: TASK-38.16
 title: 'API16: Username-Validierung strippen und DB-CHECK'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 01:35'
 labels:
   - api
 dependencies: []
