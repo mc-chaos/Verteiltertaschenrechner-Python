@@ -28,7 +28,7 @@ from typing import Any, cast
 from urllib.request import urlopen
 
 import pytest
-from playwright.sync_api import Page, Request, expect, sync_playwright
+from playwright.sync_api import BrowserContext, Page, Request, expect, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 GIT_ROOT = Path(__file__).resolve().parents[2]
@@ -109,9 +109,9 @@ def _prepare_temporary_directories() -> None:
     CHROMIUM_PROFILE.mkdir(parents=True, exist_ok=True)
 
 
-@contextmanager
-def _browser_page() -> Generator[Page, None, None]:
-    """Startet Chromium headless mit projektlokalem Profil und schließt ihn wieder."""
+@pytest.fixture(scope="module")
+def browser_context() -> Generator[BrowserContext, None, None]:
+    """Startet Chromium headless einmal pro Modul statt je Test."""
     _prepare_temporary_directories()
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
@@ -122,10 +122,25 @@ def _browser_page() -> Generator[Page, None, None]:
             args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-crash-reporter"],
         )
         try:
-            page = context.pages[0] if context.pages else context.new_page()
-            yield page
+            yield context
         finally:
             context.close()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cookies(browser_context: BrowserContext) -> None:
+    """Jeder Test beginnt wie bisher ohne Cookies des vorherigen Tests."""
+    browser_context.clear_cookies()
+
+
+@contextmanager
+def _browser_page(context: BrowserContext) -> Generator[Page, None, None]:
+    """Öffnet eine frische Seite im geteilten Modul-Kontext und schließt sie wieder."""
+    page = context.new_page()
+    try:
+        yield page
+    finally:
+        page.close()
 
 
 def _seed_credentials() -> tuple[str, str]:
@@ -284,10 +299,11 @@ def _install_request_recorder(page: Page) -> list[dict[str, str]]:
 
 
 @pytest.mark.e2e
-def test_full_stack_ui_geometry_calculations_and_observability() -> None:
+def test_full_stack_ui_geometry_calculations_and_observability(
+    browser_context: BrowserContext,
+) -> None:
     """Prüft Health, Geometrie, Berechnungen, Nullschutz und Telemetrie im Browser."""
     username, password = _seed_credentials()
-    _prepare_temporary_directories()
 
     health = _wait_for_healthy_stack()
     assert health["status"] == "ok"
@@ -298,78 +314,67 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
     # und den Berechnungen - nicht aus dem Health-Abruf selbst.
     spans_before = _fetch_health()["accepted_spans"]
 
-    with sync_playwright() as playwright:
-        context = playwright.chromium.launch_persistent_context(
-            user_data_dir=str(CHROMIUM_PROFILE),
-            executable_path="/usr/bin/chromium-browser",
-            headless=True,
-            viewport={"width": 1280, "height": 900},
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-crash-reporter"],
-        )
-        try:
-            page = context.pages[0] if context.pages else context.new_page()
-            requests = _install_request_recorder(page)
-            page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
-            _login(page, username, password)
+    with _browser_page(browser_context) as page:
+        requests = _install_request_recorder(page)
+        page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+        _login(page, username, password)
 
-            meta_content = page.locator('meta[name="otel-traceparent"]').get_attribute("content")
-            assert meta_content is not None
-            meta_match = TRACEPARENT_PATTERN.fullmatch(meta_content)
-            assert meta_match is not None, f"Ungültiges Nginx-traceparent: {meta_content!r}"
-            initial_trace_id = meta_match.group(1)
+        meta_content = page.locator('meta[name="otel-traceparent"]').get_attribute("content")
+        assert meta_content is not None
+        meta_match = TRACEPARENT_PATTERN.fullmatch(meta_content)
+        assert meta_match is not None, f"Ungültiges Nginx-traceparent: {meta_content!r}"
+        initial_trace_id = meta_match.group(1)
 
-            initial_history = [item for item in requests if item["path"] == "/api/history"]
-            assert initial_history, "Initialer /api/history-Request wurde nicht beobachtet"
-            assert _trace_id_from_traceparent(initial_history[0]["traceparent"]) == initial_trace_id
+        initial_history = [item for item in requests if item["path"] == "/api/history"]
+        assert initial_history, "Initialer /api/history-Request wurde nicht beobachtet"
+        assert _trace_id_from_traceparent(initial_history[0]["traceparent"]) == initial_trace_id
 
-            top_box = page.locator("#top-calculator-pane").bounding_box()
-            bottom_box = page.locator("#bottom-records-pane").bounding_box()
-            assert top_box is not None
-            assert bottom_box is not None
-            assert bottom_box["y"] >= top_box["y"] + top_box["height"] - 1
+        top_box = page.locator("#top-calculator-pane").bounding_box()
+        bottom_box = page.locator("#bottom-records-pane").bounding_box()
+        assert top_box is not None
+        assert bottom_box is not None
+        assert bottom_box["y"] >= top_box["y"] + top_box["height"] - 1
 
-            for operand_a, operator, operand_b, result in CALCULATIONS:
-                start_index = len(requests)
-                _submit(page, operand_a, operator, operand_b, result)
-                interaction = requests[start_index:]
-                calculation_requests = [
-                    item for item in interaction if item["path"] == "/api/calculate"
-                ]
-                history_requests = [item for item in interaction if item["path"] == "/api/history"]
-                assert len(calculation_requests) == 1
-                assert len(history_requests) == 1
-                calculation_trace_id = _trace_id_from_traceparent(
-                    calculation_requests[0]["traceparent"]
-                )
-                history_trace_id = _trace_id_from_traceparent(history_requests[0]["traceparent"])
-                assert calculation_trace_id is not None
-                assert calculation_trace_id == history_trace_id
-
-            expect(page.locator("#records-body li.record-row")).to_have_count(10, timeout=15_000)
-            rows = _record_rows(page)
-            assert len(rows) == 10
-            assert CALCULATIONS[-1][3] in rows[0]
-            assert f"{CALCULATIONS[-1][0]} {CALCULATIONS[-1][1]} {CALCULATIONS[-1][2]}" in rows[0]
-            time_elements = page.locator("#records-body li.record-row time.record-time")
-            assert time_elements.count() == 10
-            assert all(text.strip() for text in time_elements.all_inner_texts())
-
-            page.fill("#operand-a", "5")
-            page.select_option("#operator", "/")
-            page.fill("#operand-b", "0")
-            page.wait_for_function(
-                "(message) => {"
-                "  const banner = document.getElementById('error-banner');"
-                "  return banner !== null && !banner.hidden && (banner.textContent || '').includes(message);"
-                "}",
-                arg=ZERO_DIVISOR_MESSAGE,
-                timeout=5_000,
+        for operand_a, operator, operand_b, result in CALCULATIONS:
+            start_index = len(requests)
+            _submit(page, operand_a, operator, operand_b, result)
+            interaction = requests[start_index:]
+            calculation_requests = [
+                item for item in interaction if item["path"] == "/api/calculate"
+            ]
+            history_requests = [item for item in interaction if item["path"] == "/api/history"]
+            assert len(calculation_requests) == 1
+            assert len(history_requests) == 1
+            calculation_trace_id = _trace_id_from_traceparent(
+                calculation_requests[0]["traceparent"]
             )
-            assert page.is_disabled("#calculate-btn")
-            time.sleep(0.5)
-            assert len(_record_rows(page)) == 10
-        finally:
-            context.close()
+            history_trace_id = _trace_id_from_traceparent(history_requests[0]["traceparent"])
+            assert calculation_trace_id is not None
+            assert calculation_trace_id == history_trace_id
+
+        expect(page.locator("#records-body li.record-row")).to_have_count(10, timeout=15_000)
+        rows = _record_rows(page)
+        assert len(rows) == 10
+        assert CALCULATIONS[-1][3] in rows[0]
+        assert f"{CALCULATIONS[-1][0]} {CALCULATIONS[-1][1]} {CALCULATIONS[-1][2]}" in rows[0]
+        time_elements = page.locator("#records-body li.record-row time.record-time")
+        assert time_elements.count() == 10
+        assert all(text.strip() for text in time_elements.all_inner_texts())
+
+        page.fill("#operand-a", "5")
+        page.select_option("#operator", "/")
+        page.fill("#operand-b", "0")
+        page.wait_for_function(
+            "(message) => {"
+            "  const banner = document.getElementById('error-banner');"
+            "  return banner !== null && !banner.hidden && (banner.textContent || '').includes(message);"
+            "}",
+            arg=ZERO_DIVISOR_MESSAGE,
+            timeout=5_000,
+        )
+        assert page.is_disabled("#calculate-btn")
+        time.sleep(0.5)
+        assert len(_record_rows(page)) == 10
 
     # Der Span-Zaehler ist kumulativ: Erst die Differenz zum Ausgangsstand sagt
     # etwas ueber die Interaktionen aus. Zwischen den beiden Abrufen liegen nur
@@ -410,55 +415,45 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
 
 
 @pytest.mark.e2e
-def test_browser_otlp_spans_are_batched_per_interaction() -> None:
+def test_browser_otlp_spans_are_batched_per_interaction(
+    browser_context: BrowserContext,
+) -> None:
     """Ein Klick erzeugt genau einen OTLP-POST mit drei Spans derselben Trace-ID."""
     username, password = _seed_credentials()
-    _prepare_temporary_directories()
 
     health = _wait_for_healthy_stack()
     assert health["status"] == "ok"
 
-    with sync_playwright() as playwright:
-        context = playwright.chromium.launch_persistent_context(
-            user_data_dir=str(CHROMIUM_PROFILE),
-            executable_path="/usr/bin/chromium-browser",
-            headless=True,
-            viewport={"width": 1280, "height": 900},
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-crash-reporter"],
-        )
-        try:
-            page = context.pages[0] if context.pages else context.new_page()
-            page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
-            _login(page, username, password)
-            # Login und initiales Historienladen exportieren eigene Browser-Spans;
-            # erst nach deren Netzwerkruhe zählt der Recorder nur noch die Klick-Interaktion.
-            page.wait_for_load_state("networkidle", timeout=15_000)
+    with _browser_page(browser_context) as page:
+        page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+        _login(page, username, password)
+        # Login und initiales Historienladen exportieren eigene Browser-Spans;
+        # erst nach deren Netzwerkruhe zählt der Recorder nur noch die Klick-Interaktion.
+        page.wait_for_load_state("networkidle", timeout=15_000)
 
-            exports: list[Request] = []
+        exports: list[Request] = []
 
-            def record_export(request: Request) -> None:
-                path = request.url.split("?", 1)[0]
-                if request.method == "POST" and path.endswith("/otel/v1/traces"):
-                    exports.append(request)
+        def record_export(request: Request) -> None:
+            path = request.url.split("?", 1)[0]
+            if request.method == "POST" and path.endswith("/otel/v1/traces"):
+                exports.append(request)
 
-            page.on("request", record_export)
-            exports.clear()
-            page.fill("#operand-a", "2")
-            page.select_option("#operator", "+")
-            page.fill("#operand-b", "3")
-            with page.expect_request(
-                lambda request: (
-                    request.method == "POST"
-                    and request.url.split("?", 1)[0].endswith("/otel/v1/traces")
-                ),
-                timeout=15_000,
-            ) as request_info:
-                page.click("#calculate-btn")
-            expect(page.locator("#current-result")).to_have_text("5", timeout=15_000)
-            page.wait_for_timeout(500)
-            raw_body = request_info.value.post_data
-        finally:
-            context.close()
+        page.on("request", record_export)
+        exports.clear()
+        page.fill("#operand-a", "2")
+        page.select_option("#operator", "+")
+        page.fill("#operand-b", "3")
+        with page.expect_request(
+            lambda request: (
+                request.method == "POST"
+                and request.url.split("?", 1)[0].endswith("/otel/v1/traces")
+            ),
+            timeout=15_000,
+        ) as request_info:
+            page.click("#calculate-btn")
+        expect(page.locator("#current-result")).to_have_text("5", timeout=15_000)
+        page.wait_for_timeout(500)
+        raw_body = request_info.value.post_data
 
     assert raw_body is not None
     body = cast(dict[str, Any], json.loads(raw_body))
@@ -480,14 +475,14 @@ def test_browser_otlp_spans_are_batched_per_interaction() -> None:
 
 
 @pytest.mark.e2e
-def test_login_with_seed_user_starts_session() -> None:
+def test_login_with_seed_user_starts_session(browser_context: BrowserContext) -> None:
     """Erfolgreiche Anmeldung öffnet die App und setzt Session- sowie CSRF-Cookie."""
     username, password = _seed_credentials()
 
     health = _wait_for_healthy_stack()
     assert health["status"] == "ok"
 
-    with _browser_page() as page:
+    with _browser_page(browser_context) as page:
         page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
         assert page.is_visible("#login-view")
 
@@ -514,14 +509,16 @@ def test_login_with_seed_user_starts_session() -> None:
 
 
 @pytest.mark.e2e
-def test_authenticated_calculation_sends_csrf_and_returns_result() -> None:
+def test_authenticated_calculation_sends_csrf_and_returns_result(
+    browser_context: BrowserContext,
+) -> None:
     """Eine Berechnung nach Login trägt den CSRF-Header und zeigt das Ergebnis."""
     username, password = _seed_credentials()
 
     health = _wait_for_healthy_stack()
     assert health["status"] == "ok"
 
-    with _browser_page() as page:
+    with _browser_page(browser_context) as page:
         page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
         _login(page, username, password)
         csrf_value = _cookie_values(page)[CSRF_COOKIE]
@@ -538,14 +535,16 @@ def test_authenticated_calculation_sends_csrf_and_returns_result() -> None:
 
 
 @pytest.mark.e2e
-def test_logout_ends_session_and_blocks_protected_calls() -> None:
+def test_logout_ends_session_and_blocks_protected_calls(
+    browser_context: BrowserContext,
+) -> None:
     """Nach dem Abmelden sind die Cookies weg und geschützte Aufrufe antworten 401."""
     username, password = _seed_credentials()
 
     health = _wait_for_healthy_stack()
     assert health["status"] == "ok"
 
-    with _browser_page() as page:
+    with _browser_page(browser_context) as page:
         page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
         _login(page, username, password)
 
@@ -562,7 +561,9 @@ def test_logout_ends_session_and_blocks_protected_calls() -> None:
 
 
 @pytest.mark.e2e
-def test_login_with_invalid_credentials_shows_uniform_error() -> None:
+def test_login_with_invalid_credentials_shows_uniform_error(
+    browser_context: BrowserContext,
+) -> None:
     """Falsches Passwort und unbekannter Nutzer zeigen dieselbe Meldung ohne Details."""
     username, password = _seed_credentials()
     wrong_password = f"{password}-falsch"
@@ -571,7 +572,7 @@ def test_login_with_invalid_credentials_shows_uniform_error() -> None:
     health = _wait_for_healthy_stack()
     assert health["status"] == "ok"
 
-    with _browser_page() as page:
+    with _browser_page(browser_context) as page:
         page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
 
         page.fill("#login-username", username)
@@ -594,12 +595,12 @@ def test_login_with_invalid_credentials_shows_uniform_error() -> None:
 
 
 @pytest.mark.e2e
-def test_missing_session_redirects_to_login() -> None:
+def test_missing_session_redirects_to_login(browser_context: BrowserContext) -> None:
     """Ohne Session-Cookie zeigt die SPA die Anmeldung und /api/session antwortet 401."""
     health = _wait_for_healthy_stack()
     assert health["status"] == "ok"
 
-    with _browser_page() as page:
+    with _browser_page(browser_context) as page:
         page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
 
         page.wait_for_selector("#login-view:not([hidden])", timeout=15_000)
@@ -609,14 +610,14 @@ def test_missing_session_redirects_to_login() -> None:
 
 
 @pytest.mark.e2e
-def test_invalidated_session_redirects_to_login() -> None:
+def test_invalidated_session_redirects_to_login(browser_context: BrowserContext) -> None:
     """Ein verworfenes Session-Cookie führt beim Neuladen zurück zur Anmeldung."""
     username, password = _seed_credentials()
 
     health = _wait_for_healthy_stack()
     assert health["status"] == "ok"
 
-    with _browser_page() as page:
+    with _browser_page(browser_context) as page:
         page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
         _login(page, username, password)
 
