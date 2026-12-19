@@ -76,7 +76,8 @@ Telemetrie somit keine zusätzlichen Ingest- oder Weiterleitungs-Spans.
 - **Receiver:** OTLP (gRPC und HTTP), OTLP für `pg_otel` (`otlp/pg`, Port
   `4319`, ohne Authentifizierung), OTLP für Nginx (`otlp/nginx`, Port `4320`,
   ohne Authentifizierung, nur Traces), PostgreSQL, Redis, Nginx.
-- **Prozessoren:** `memory_limiter`, `filter/drop_healthz`, `batch`.
+- **Prozessoren:** `memory_limiter`, `attributes/redact`, `transform/redact`,
+  `filter/drop_healthz` (nur Traces), `batch`.
 - **Standard-Exporter:** OTLP nach `oteltui` für Traces, Metriken und Logs.
 - **Optionaler Debug-Exporter:** `otlphttp/otel_mcp` für Traces; standardmäßig
   deaktiviert. Details zur Umschaltung stehen unter
@@ -105,6 +106,37 @@ seines Namens verwirft er neben Health- auch SQL-Probe-Spans. Konfiguriert ist
 Die PostgreSQL-Monitoring-Rolle `otel_monitor` hat ausschließlich `pg_monitor`.
 Das Redis-Passwort wird über die Umgebung bereitgestellt und nicht im
 Collector-Konfigurationsfile hinterlegt.
+
+### Zentrale Redaction und Datenklassifikation
+
+Der Collector entfernt sensible Attribute zentral, bevor Telemetrie exportiert
+wird. Beide Prozessoren sind in allen drei Pipelines (`traces`, `metrics`,
+`logs`) eingebunden (`services/otel/otel-collector-config.yaml`):
+
+- **`attributes/redact`** löscht exakt benannte, bekannte sensible Schlüssel:
+  `authorization`, `cookie`, `set-cookie`,
+  `http.request.header.authorization` und
+  `http.response.header.set-cookie`.
+- **`transform/redact`** ist der namensbasierte Catch-all: Er löscht per
+  `delete_matching_keys` alle Attribute, deren Name auf
+  `(?i)(token|secret|password)` passt – für Span-Attribute (Traces),
+  Log-Attribute (Logs) und Metrik-Datenpunkte (Metriken).
+
+Welche Datenklassen die Telemetrie enthalten kann und wie sie behandelt werden:
+
+| Datenklasse | Beispiele in der Telemetrie | Behandlung im Collector |
+|---|---|---|
+| Credentials und Secrets | `Authorization`-Header, Bearer-Workload-Tokens, Passwörter, Client-Secrets | entfernt (`attributes/redact` für die Header; `transform/redact` für Attributnamen mit `token`/`secret`/`password`) |
+| Session- und Cookie-Daten | Session-Cookie, CSRF-Cookie, `Set-Cookie`-Antwortheader | entfernt (`cookie`, `set-cookie`, `http.response.header.set-cookie`) |
+| Personenbezogene Daten | Benutzername, Rolle, `user_id`/`owner_sub`/`owner_name` | bleibt erhalten; die Redaction entfernt diese Attribute nicht |
+| Berechnungs- und Betriebsdaten | SQL-Text (`db.statement`, `db.query.text`), Span-Namen, HTTP-Pfade und -Statuscodes, Metrikwerte, Infrastruktur-Attribute | bleibt erhalten |
+
+`db.statement` wird bewusst nicht angetastet: `filter/drop_healthz` wertet es
+aus, um SQL-Probe-Spans zu verwerfen. Die Redaction ist namensbasiert (Catch-all)
+bzw. auf bekannte Schlüssel begrenzt; sensible Werte unter unauffälligen
+Attributnamen, in freiem Log-Text oder in Resource-Attributen entfernt sie
+nicht. Die verbleibenden Restrisiken (fehlende Retention, unauthentifizierte
+Senken) stehen in [Sicherheit](security.md#bedrohungen-stride).
 
 ### Startreihenfolge und Healthcheck
 
