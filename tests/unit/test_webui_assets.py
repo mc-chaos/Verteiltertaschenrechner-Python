@@ -9,6 +9,8 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WEBUI_ROOT = PROJECT_ROOT / "services" / "webui"
+OTLP_LOCATION = r"location ~ ^/otel/v1/(?:traces|metrics|logs)$ {"
+OTLP_CATCH_ALL = "location ~ ^/otel/ {"
 REQUIRED_DOM_IDS = {
     "top-calculator-pane",
     "bottom-records-pane",
@@ -269,14 +271,14 @@ def test_nginx_hardens_api_and_exact_otlp_proxy_routes() -> None:
     assert "proxy_set_header traceparent" not in api_block
     assert "proxy_set_header tracestate" not in api_block
 
+    otlp_block = extract_location_block(config, OTLP_LOCATION)
     for required_directive in (
-        "location = /otel/v1/traces {",
         "limit_except POST { deny all; }",
         "client_max_body_size 256k;",
         "limit_req zone=otel_limit burst=60 nodelay;",
-        "proxy_pass http://frontend:8000/otel/v1/traces;",
+        "proxy_pass http://frontend:8000;",
     ):
-        assert required_directive in config
+        assert required_directive in otlp_block
 
 
 def test_browser_exports_otlp_metrics_and_logs() -> None:
@@ -307,21 +309,20 @@ def test_browser_exports_otlp_metrics_and_logs() -> None:
     assert 'exportBrowserLog(\n      "INFO",' in tracer
 
 
-def test_nginx_exposes_exact_otlp_metrics_and_logs_routes() -> None:
-    """Prüft die exakten, ungetracten Proxy-Routen für Metriken und Logs."""
+def test_nginx_exposes_otlp_metrics_and_logs_routes() -> None:
+    """Prüft die ungetracten Proxy-Routen für Metriken und Logs."""
     config = read_webui_asset("nginx.conf")
+    block = extract_location_block(config, OTLP_LOCATION)
 
-    for signal in ("metrics", "logs"):
-        block = extract_location_block(config, f"location = /otel/v1/{signal} {{")
-        for required_directive in (
-            "otel_trace off;",
-            "otel_trace_context ignore;",
-            "limit_except POST { deny all; }",
-            "client_max_body_size 256k;",
-            "limit_req zone=otel_limit burst=60 nodelay;",
-            f"proxy_pass http://frontend:8000/otel/v1/{signal};",
-        ):
-            assert required_directive in block
+    for required_directive in (
+        "otel_trace off;",
+        "otel_trace_context ignore;",
+        "limit_except POST { deny all; }",
+        "client_max_body_size 256k;",
+        "limit_req zone=otel_limit burst=60 nodelay;",
+        "proxy_pass http://frontend:8000;",
+    ):
+        assert required_directive in block
 
 
 def extract_location_block(config: str, location_header: str) -> str:
@@ -347,10 +348,10 @@ def extract_location_block(config: str, location_header: str) -> str:
     raise AssertionError(f"Location-Block {location_header!r} ist nicht geschlossen")
 
 
-def test_nginx_disables_spans_for_exact_otlp_ingest_route() -> None:
+def test_nginx_disables_spans_for_otlp_ingest_route() -> None:
     """Prüft, dass der OTLP-Ingest keine eigenen Nginx-Spans erzeugt oder weitergibt."""
     config = read_webui_asset("nginx.conf")
-    block = extract_location_block(config, "location = /otel/v1/traces {")
+    block = extract_location_block(config, OTLP_LOCATION)
 
     assert "otel_trace off;" in block
     assert "otel_trace_context ignore;" in block
@@ -363,19 +364,21 @@ def test_nginx_disables_spans_for_exact_otlp_ingest_route() -> None:
         "limit_req zone=otel_limit burst=60 nodelay;",
         "proxy_set_header Host $host;",
         'proxy_set_header Connection "";',
-        "proxy_pass http://frontend:8000/otel/v1/traces;",
+        "proxy_pass http://frontend:8000;",
     ):
         assert required_directive in block
 
 
 def test_nginx_catch_all_otel_prefix_returns_404_without_tracing() -> None:
-    """Prüft den Prefix-Catch-all, damit kein /otel/**-URI in location / fällt."""
+    """Prüft den Catch-all, damit kein /otel/**-URI in location / fällt."""
     config = read_webui_asset("nginx.conf")
-    block = extract_location_block(config, "location ^~ /otel/ {")
+    block = extract_location_block(config, OTLP_CATCH_ALL)
 
     assert "otel_trace off;" in block
     assert "otel_trace_context ignore;" in block
     assert "return 404;" in block
+    # Die Signalpfade müssen vor dem Catch-all stehen, sonst greift dieser zuerst.
+    assert config.index(OTLP_LOCATION) < config.index(OTLP_CATCH_ALL)
 
 
 def test_containerfile_uses_pinned_unprivileged_otel_image() -> None:
