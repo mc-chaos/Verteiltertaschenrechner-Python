@@ -105,7 +105,7 @@ judge)
   role_paths=(review/judge/)
   ;;
 warden)
-  role_paths=(podman-compose.yml config/ scripts/ .githooks/ .tools/ opencode.jsonc .megalinter.yaml .yamllint .markdownlint.yaml .editorconfig .gitignore .dockerignore .containerignore .opencode/ Makefile skills-lock.json .env.example .github/workflows/ .github/dependabot.yml)
+  role_paths=(podman-compose.yml config/ scripts/ .githooks/ .tools/ opencode.jsonc .megalinter.yaml .yamllint .markdownlint.yaml .editorconfig .gitignore .dockerignore .containerignore .opencode/ Makefile VERSION skills-lock.json .env.example .github/workflows/ .github/dependabot.yml)
   ;;
 backlog)
   role_paths=(backlog/)
