@@ -54,14 +54,11 @@ SELECT
     operand_b,
     result,
     created_at,
-    owner_sub,
-    status
+    owner_sub
 FROM calculations
 WHERE calculation_id = $1
 LIMIT 1
 """
-
-_ALLOWED_ADMIN_FOREIGN_STATUSES = {"done", "error"}
 
 
 @runtime_checkable
@@ -188,19 +185,15 @@ class RecentCalculationsReader:
             return None
 
         row = rows[0]
-        row_owner = str(row.get("owner_sub", "admin"))
-        status = str(row.get("status", "done"))
-        is_owner = row_owner == owner_sub
+        # owner_sub ist seit Migration 003 NOT NULL; ein Default würde fehlende
+        # Werte stillschweigend Admin zuschlagen.
+        is_owner = str(row["owner_sub"]) == owner_sub
 
         if role == "user":
             return _row_to_record(row) if is_owner else None
 
-        # admin: fremde Timeout-Einträge nie sichtbar; eigene immer.
-        if is_owner:
-            return _row_to_record(row)
-        if status in _ALLOWED_ADMIN_FOREIGN_STATUSES:
-            return _row_to_record(row)
-        return None
+        # Admin liest - konsistent zu _HISTORY_ADMIN_QUERY - alle Einträge.
+        return _row_to_record(row)
 
     async def ping(self) -> bool:
         """Führt ``SELECT 1`` aus und meldet den DB-Status ohne Exception."""
