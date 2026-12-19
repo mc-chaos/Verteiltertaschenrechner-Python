@@ -255,6 +255,11 @@ Token-Fluss für eine Berechnung: Browser (Session-Cookie) → Frontend
 `scope=invoke`) → calcops. Sender → Collector: Workload-Token
 (`aud=otlp-collector`).
 
+Das OTLP-Client-Secret lässt sich ohne Ausfall rotieren: Während des Übergangs
+akzeptiert das Frontend neben `OTLP_CLIENT_SECRET` zusätzlich den vorherigen
+Wert aus `OTLP_CLIENT_SECRET_PREVIOUS`. Der Ablauf steht unter
+[Observability](observability.md#otlp-client-secret-rotieren).
+
 ### Datenmodell
 
 Die Tabellen entstehen über die Migrationen in

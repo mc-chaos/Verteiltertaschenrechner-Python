@@ -198,6 +198,31 @@ Senken) stehen in [Sicherheit](security.md#bedrohungen-stride).
   Automatisierte Unit-, Integrations-, Playwright-E2E- und Negativtests der
   Auth-Pfade sind vorhanden (siehe [Auth](auth.md#umsetzungsstand)).
 
+### OTLP-Client-Secret rotieren
+
+Die OTLP-Sender (`frontend`, `backend`, `calcops`) melden sich am Frontend mit
+den Client-Credentials `OTLP_CLIENT_ID` und `OTLP_CLIENT_SECRET` an; geprüft
+werden sie an `POST /auth/workload-token`. Damit eine Rotation ohne Ausfall
+verläuft, akzeptiert das Frontend während des Übergangs zusätzlich den
+vorherigen Secret-Wert:
+
+1. Den neuen Wert als `OTLP_CLIENT_SECRET` und den bisherigen als
+   `OTLP_CLIENT_SECRET_PREVIOUS` setzen.
+2. Den `frontend`-Container neu starten. Das Frontend akzeptiert jetzt den
+   aktuellen und den vorherigen Wert.
+3. Die übrigen Sender (`backend`, `calcops`) neu starten, damit auch sie das
+   neue Secret verwenden.
+4. `OTLP_CLIENT_SECRET_PREVIOUS` leeren und das Frontend erneut neu starten,
+   damit der alte Wert nicht mehr akzeptiert wird.
+
+Der aktuelle `OTLP_CLIENT_SECRET` gilt immer; `OTLP_CLIENT_SECRET_PREVIOUS` ist
+optional und nur für die Dauer einer Rotation gedacht. Leere Werte werden
+ignoriert (`services/frontend/config.py`, `services/frontend/app.py`). Nur der
+`frontend`-Container erhält `OTLP_CLIENT_SECRET_PREVIOUS` (`podman-compose.yml`);
+in `config/env-template` steht dafür ein leerer Platzhalter, echte Werte gehören
+ausschließlich in `config/local-secrets.conf`. Ein nicht akzeptiertes Secret
+beantwortet `POST /auth/workload-token` mit `401 invalid_client`.
+
 ## Signale und Instrumentierung
 
 - **Traces:** Browser-, Nginx-, Frontend-, Backend- und calcops-Spans sowie
