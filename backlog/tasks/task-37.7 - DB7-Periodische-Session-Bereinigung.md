@@ -1,9 +1,10 @@
 ---
 id: TASK-37.7
 title: 'DB7: Periodische Session-Bereinigung'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:33'
+updated_date: '2026-12-19 04:44'
 labels:
   - datenbank
 dependencies: []

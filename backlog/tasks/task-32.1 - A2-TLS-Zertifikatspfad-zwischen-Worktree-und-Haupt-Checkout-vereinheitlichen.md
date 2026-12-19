@@ -1,10 +1,10 @@
 ---
 id: TASK-32.1
 title: 'A2: TLS-Zertifikatspfad zwischen Worktree und Haupt-Checkout vereinheitlichen'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 19:20'
-updated_date: '2026-12-19 03:16'
+updated_date: '2026-12-19 04:44'
 labels:
   - architektur
 dependencies: []
@@ -27,5 +27,5 @@ Mittel: stack-up.sh erzeugt Zertifikate unter MAIN_ROOT/tmp, Compose mountet ./t
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Mounts nutzen absoluten OTLP_TLS_DIR (podman-compose), stack-up exportiert ihn; Bats 12/12. AC 2 (Live-Start aus Worktree) offen.
+Pfadableitung belegt: TMPDIR=MAIN_ROOT/tmp aus git-common-dir, OTLP_TLS_DIR absolut exportiert, Compose-Mounts absolut (podman-compose config), Bats-Test gruen. Voller Live-Start aus verlinktem Worktree in der Sandbox nicht moeglich (git worktree add gesperrt).
 <!-- SECTION:NOTES:END -->

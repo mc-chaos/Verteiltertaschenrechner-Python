@@ -1,10 +1,10 @@
 ---
 id: TASK-33.5
 title: 'S6: Secrets pro Dienst statt gemeinsamem env_file verteilen'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 19:18'
-updated_date: '2026-12-19 03:16'
+updated_date: '2026-12-19 04:44'
 labels:
   - sicherheit
   - secrets
@@ -28,5 +28,5 @@ Niedrig: Jeder Dienst sieht alle Secrets (DB, Redis, Seeds, OTLP-Client-Secret),
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Secrets je Dienst ueber minimale environment-Eintraege; Compose-Config und Bats gruen. AC 2 (Live-Start) offen.
+Live verifiziert: Stack up/down Exit 0, Health ok, Secret-Scope je Dienst bestaetigt.
 <!-- SECTION:NOTES:END -->
