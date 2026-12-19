@@ -23,7 +23,7 @@ from services.frontend.app import create_frontend_app
 from services.frontend.auth.sessions import SessionIdentity
 from services.frontend.auth.users import UserRecord
 from services.frontend.config import FrontendSettings
-from services.frontend.otel_gateway import CollectorStatus
+from services.frontend.otel_gateway import CollectorStatus, OtlpForwardResult
 
 _SESSION_COOKIE = "calc_session"
 _CSRF_TOKEN = "csrf-secret"
@@ -88,11 +88,11 @@ class FakeOtelGateway:
         body: bytes,
         content_type: str,
         bearer_token: str,
-    ) -> int:
+    ) -> OtlpForwardResult:
         """Zeichnet Signal, Payload, Content-Type und Bearer-Token auf."""
         self.forward_signals.append((signal, body, content_type))
         self.bearer_tokens.append(bearer_token)
-        return self.forward_status
+        return OtlpForwardResult(status_code=self.forward_status)
 
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert einen gesunden Collector (in diesen Tests nicht benötigt)."""

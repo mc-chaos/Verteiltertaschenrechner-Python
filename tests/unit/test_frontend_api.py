@@ -11,6 +11,7 @@ einen lokalen Loopback-Sink, weil ``MockTransport`` die Instrumentierung umgeht.
 """
 
 import asyncio
+import gzip
 import hmac
 import socket
 import time
@@ -60,6 +61,7 @@ from services.frontend.otel_gateway import (
     CollectorStatus,
     OtelGateway,
     OtelGatewayUnavailableError,
+    OtlpForwardResult,
 )
 from services.frontend.recent_records import DatabasePool
 from services.frontend.soap_client import BackendSoapClient, SoapTransportError
@@ -200,6 +202,8 @@ class FakeOtelGateway:
         status: CollectorStatus | None = None,
         *,
         forward_status: int = 202,
+        forward_body: bytes = b"",
+        forward_content_encoding: str | None = None,
         forward_error: Exception | None = None,
     ) -> None:
         """Speichert Collector-Status und Weiterleitungsverhalten."""
@@ -209,6 +213,8 @@ class FakeOtelGateway:
             failed_spans=0,
         )
         self.forward_status = forward_status
+        self.forward_body = forward_body
+        self.forward_content_encoding = forward_content_encoding
         self.forward_error = forward_error
         self.forward_calls: list[tuple[bytes, str]] = []
         self.forward_signals: list[tuple[str, bytes, str]] = []
@@ -221,7 +227,7 @@ class FakeOtelGateway:
         body: bytes,
         content_type: str,
         bearer_token: str,
-    ) -> int:
+    ) -> OtlpForwardResult:
         """Zeichnet Signal, Payload, Content-Type und Bearer-Token auf."""
         self.forward_signals.append((signal, body, content_type))
         self.bearer_tokens.append(bearer_token)
@@ -229,7 +235,11 @@ class FakeOtelGateway:
             self.forward_calls.append((body, content_type))
         if self.forward_error is not None:
             raise self.forward_error
-        return self.forward_status
+        return OtlpForwardResult(
+            status_code=self.forward_status,
+            body=self.forward_body,
+            content_encoding=self.forward_content_encoding,
+        )
 
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert den vorbereiteten Collector-Status."""
@@ -965,6 +975,49 @@ async def test_otel_proxy_forwards_valid_payload() -> None:
     assert otel.forward_calls == [(payload, "application/json; charset=utf-8")]
 
 
+async def test_otel_proxy_forwards_upstream_body_and_content_encoding() -> None:
+    """Der Collector-Body und sein Content-Encoding erreichen den Client."""
+    plain = b"collector-antwort"
+    compressed = gzip.compress(plain)
+    otel = FakeOtelGateway(
+        forward_status=200,
+        forward_body=compressed,
+        forward_content_encoding="gzip",
+    )
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/otel/v1/traces",
+            content=b"{}",
+            headers={"content-type": "application/json"},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-encoding"] == "gzip"
+    # HTTPX dekodiert den durchgereichten gzip-Body genau einmal.
+    assert response.content == plain
+
+
+async def test_otel_proxy_forwards_upstream_error_status_and_body() -> None:
+    """Ein Fehlerstatus des Collectors bleibt samt Body sichtbar."""
+    otel = FakeOtelGateway(
+        forward_status=503,
+        forward_body=b"collector nicht bereit",
+    )
+    app = _make_app(otel=otel, otlp_rate_limiter=FakeRateLimiter())
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/otel/v1/traces",
+            content=b"{}",
+            headers={"content-type": "application/json"},
+        )
+
+    assert response.status_code == 503
+    assert response.content == b"collector nicht bereit"
+
+
 async def test_otel_proxy_rejects_unsupported_content_type() -> None:
     """Nicht-OTLP-Content-Types werden mit 415 abgewiesen."""
     otel = FakeOtelGateway()
@@ -1569,12 +1622,68 @@ async def test_otel_gateway_forwards_payload_and_status() -> None:
             "collector-token",
         )
 
-    assert status == 202
+    assert status.status_code == 202
     assert len(captured) == 1
     assert str(captured[0].url) == "http://otel-collector:4318/v1/traces"
     assert captured[0].headers["content-type"] == "application/x-protobuf"
     assert captured[0].headers["authorization"] == "Bearer collector-token"
     assert captured[0].content == b"otlp-bytes"
+
+
+async def test_otel_gateway_forward_signal_passes_body_and_content_encoding() -> None:
+    """Der Collector-Body wird roh samt Content-Encoding zurückgegeben."""
+    plain = b"collector-antwort"
+    compressed = gzip.compress(plain)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=compressed,
+            headers={"content-encoding": "gzip"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        result = await gateway.forward_signal(
+            "traces",
+            b"otlp-bytes",
+            "application/x-protobuf",
+            "collector-token",
+        )
+
+    assert result.status_code == 200
+    assert result.body == compressed
+    assert result.content_encoding == "gzip"
+
+
+async def test_otel_gateway_forward_signal_keeps_upstream_error_status_and_body() -> None:
+    """Ein 4xx/5xx des Collectors bleibt samt Body sichtbar."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, content=b"collector nicht bereit")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        result = await gateway.forward_signal(
+            "traces",
+            b"otlp-bytes",
+            "application/x-protobuf",
+            "collector-token",
+        )
+
+    assert result.status_code == 503
+    assert result.body == b"collector nicht bereit"
+    assert result.content_encoding is None
 
 
 async def test_otel_gateway_forward_signal_sends_bearer_per_signal() -> None:
@@ -1896,7 +2005,7 @@ async def test_forward_signal_suppresses_httpx_client_spans() -> None:
         provider.shutdown()
 
     assert probe_spans == ["GET"]
-    assert status == 202
+    assert status.status_code == 202
     assert forwarding_spans == []
 
 

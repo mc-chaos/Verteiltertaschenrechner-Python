@@ -50,7 +50,7 @@ from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.auth.users import UserRecord
 from services.frontend.config import FrontendSettings
 from services.frontend.mq_reader import ResultStreamReader
-from services.frontend.otel_gateway import CollectorStatus
+from services.frontend.otel_gateway import CollectorStatus, OtlpForwardResult
 from services.frontend.recent_records import RecentCalculationsReader
 from services.frontend.soap_client import BackendSoapClient
 from services.shared.bearer_auth import BearerTokenValidator, StaticKeyResolver
@@ -342,13 +342,13 @@ class FakeOtelGateway:
         body: bytes,
         content_type: str,
         bearer_token: str,
-    ) -> int:
+    ) -> OtlpForwardResult:
         """Zeichnet Signal, Payload und Bearer-Token auf und bestätigt ihn mit ``202``."""
         self.forward_signals.append((signal, body, content_type))
         self.bearer_tokens.append(bearer_token)
         if signal == "traces":
             self.forward_calls.append((body, content_type))
-        return 202
+        return OtlpForwardResult(status_code=202)
 
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert den vorbereiteten Collector-Status."""
