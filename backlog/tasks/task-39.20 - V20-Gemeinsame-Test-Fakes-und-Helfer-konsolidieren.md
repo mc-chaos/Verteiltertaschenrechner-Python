@@ -1,9 +1,10 @@
 ---
 id: TASK-39.20
 title: 'V20: Gemeinsame Test-Fakes und Helfer konsolidieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 02:15'
 labels:
   - vereinfachung
   - tests
