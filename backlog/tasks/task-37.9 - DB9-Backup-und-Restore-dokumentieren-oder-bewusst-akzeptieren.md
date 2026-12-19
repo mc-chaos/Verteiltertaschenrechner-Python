@@ -1,9 +1,10 @@
 ---
 id: TASK-37.9
 title: 'DB9: Backup und Restore dokumentieren oder bewusst akzeptieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:33'
+updated_date: '2026-12-19 04:49'
 labels:
   - datenbank
 dependencies: []
