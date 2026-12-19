@@ -206,29 +206,36 @@ Die Schreibhoheit wird durch die Werkzeuge `edit`/`write` und den Commit-Hook
 durchgesetzt, nicht durch `bash`. `bash` ist deshalb eine eigene Grenze, die
 separat gehärtet wird.
 
-Seit TASK-33.2 (Variante C, Schritt 1) verbieten die Rollen-Blöcke mit
-`"*": "allow"` (`smith`, `prover`, `warden`) in
-`.opencode/oh-my-opencode-slim.json` zusätzlich Umgehungsmuster:
+Die Rollen-Blöcke in `.opencode/oh-my-opencode-slim.json` nutzen zwei
+Strukturen:
 
-- verschachtelte git-Schreibbefehle (`*git commit*` und weitere),
-- git-Options-Tricks: `*git -C*`, `*git -c *`, `*git --git-dir*`,
-  `*git --work-tree*`,
-- Wrapper: `bash -c*`, `sh -c*`, `zsh -c*`, `eval *`,
-- find-Escapes: `find * -exec*`, `find * -delete*`.
+- **B-Modus** (`"*": "allow"` mit Deny-Liste): `smith`, `prover`, `judge` und
+  `warden`. Die Deny-Liste verbietet Schreibbefehle und Umgehungsvektoren:
+  - verschachtelte git-Schreibbefehle (`*git commit*` und weitere),
+  - git-Options-Tricks: `*git -C*`, `*git -c *`, `*git --git-dir*`,
+    `*git --work-tree*`,
+  - Wrapper: `bash -c*`, `sh -c*`, `zsh -c*`, `eval *`,
+  - find-Escapes: `find * -exec*`, `find * -delete*`,
+  - `rm`, `sed -i`, `tee`, `cp`, `mv`.
+- **A-Modus** (Default-Deny mit Allowlist, `"*": "deny"` plus Allows):
+  `orchestrator`. Das funktioniert in der Hauptsitzung nachweislich
+  (`git status` erlaubt, `ls` verweigert).
 
-Der `orchestrator`-Block ist bereits Default-Deny mit Allowlist.
+Experiment-Befund (belegt): In Subagenten-Sitzungen sperrte dieselbe
+A-Struktur (`"*": "deny"` plus Allows) alle Shell-Kommandos – auch `git status`,
+`pytest` und `shellcheck` –, während der B-Modus im Subagenten funktionierte
+(warden-Probe: alle vier geprüften Kommandos Exit 0). Die Migration von
+`judge` und `prover` auf den A-Modus wurde deshalb zurückgenommen.
 
-Mit Schritt 2 ist `judge` als erste Rolle auf Default-Deny mit expliziter
-Allowlist umgestellt: erlaubt sind nur die git- und backlog-Ansicht sowie
-`pytest`, `ruff`, `pyright`, `shellcheck`, `bats`, `yamllint` und `taplo`. Die
-übrigen Rollen mit `"*": "allow"` (`smith`, `prover`, `warden`) bleiben im
-B-Modus, bis sie migriert sind.
+Offen: Ob eine A-Struktur für Subagenten erst nach einem Host-Neustart oder
+einer neuen Generation greift, ist ungeklärt; die `judge`-Sonde blieb auch nach
+dem Rückbau gesperrt (vermutlich eine zwischengespeicherte Generation). Nächster
+Schritt: nach Host-Neustart erneut prüfen. `TASK-33.2` bleibt deshalb offen
+(Schritt 2 nicht abgeschlossen).
 
-Ehrlich benannte Restlücken (Grund für Schritt 2, das volle Allowlist pro
-Rolle): Interpreter-Einzeiler, Projekt-Skripte (`scripts/*.sh` kann intern
-committen), `git config`-Aliasse, `podman exec` und Heredocs. Die
-Migrationsreihenfolge: `judge` ist erledigt; als Nächstes folgen `prover`, dann
-`smith`, zuletzt `warden`.
+Ehrlich benannte Restlücken des Allowlist-Ansatzes (A-Modus):
+Interpreter-Einzeiler, Projekt-Skripte (`scripts/*.sh` kann intern committen),
+`git config`-Aliasse, `podman exec` und Heredocs.
 
 Praktischer Befund aus einem echten Gate-Lauf (TASK-34.12, PASS):
 
