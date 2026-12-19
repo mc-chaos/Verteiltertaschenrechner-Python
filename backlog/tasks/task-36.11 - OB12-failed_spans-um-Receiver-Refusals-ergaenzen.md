@@ -1,9 +1,10 @@
 ---
 id: TASK-36.11
 title: 'OB12: failed_spans um Receiver-Refusals ergaenzen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:39'
+updated_date: '2026-12-19 05:25'
 labels:
   - observability
 dependencies: []
