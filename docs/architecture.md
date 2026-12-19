@@ -163,6 +163,19 @@ sequenceDiagram
 Ungültige Eingaben liefern einen standardkonformen `<soapenv:Fault>`; das
 `frontend` bildet diesen auf `HTTP 422` ab.
 
+## Fehlerhüllen je Schnittstelle
+
+Die Tabelle fasst die Fehlerhüllen der Schnittstellen im umgesetzten Stand
+zusammen.
+
+| Schnittstelle | Fehlerhülle | Konvention |
+|---|---|---|
+| Frontend Web-API (Browser, `/api/*`) | `{"detail": "<Text>"}`; Request-Validierung `422 {"detail": [{"loc", "msg", "type"}, ...]}` | FastAPI-Standard; `401` mit `WWW-Authenticate: Session`, `429` und der `503` bei Backend-Überlast mit `Retry-After`. |
+| Token-Endpunkte (`/auth/workload-token`, `/auth/token-exchange`) | `{"error": "<code>", "error_description": "<deutsch>"}` (RFC 6749 §5.2); Erfolg ist die OAuth-Token-Antwort | `error_description` ist optional; auch Fehler tragen `Cache-Control: no-store` und `Pragma: no-cache`; `401 invalid_client` am Workload-Endpunkt trägt `WWW-Authenticate: Bearer`. |
+| CalcOps REST (intern) | `{"error": {"code": "<CODE>", "detail": "<deutsch>"}}` | Einheitliche Hülle für `400`, `401`, `403` und `422`; `401` trägt zusätzlich `WWW-Authenticate: Bearer`. |
+| Backend SOAP (intern) | `<soapenv:Fault>` mit `faultcode` `soapenv:Client` oder `soapenv:Server` | Das Frontend bildet Client-Faults auf `HTTP 422` mit `detail`-Text ab, Server-Faults (auch `503` Überlast) auf `503` mit `Retry-After`; Transport- und Envelope-Fehler auf `502`. |
+| OTLP-Proxy (`/otel/v1/{traces,metrics,logs}`) | Collector-Antwort unverändert mit Status, Body und `Content-Encoding` | Eigene Fehler nutzen `detail`: `400` (ungültiger `Content-Length`), `413` (Größenlimit), `415` (Content-Type) und `502` (Collector nicht erreichbar). |
+
 ## Datenmodell
 
 Das effektive Schema der Historientabelle nach den Migrationen

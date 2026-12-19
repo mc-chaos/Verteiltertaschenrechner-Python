@@ -22,6 +22,9 @@ backlog task edit TASK-1 -s "Done"
 
 ## Status
 
+Maßgeblich ist `backlog/config.yml`: `statuses` führt `To Do`, `In Progress`
+und `Done`, neue Aufgaben starten mit `default_status` `To Do`.
+
 - **To Do:** spezifiziert und umsetzbar.
 - **In Progress:** aktiv in Bearbeitung.
 - **Done:** abgeschlossen, getestet, integriert.

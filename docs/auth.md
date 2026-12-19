@@ -275,6 +275,16 @@ Die Tabellen entstehen über die Migrationen in
   Auth-Details; fehlt die Auth-Konfiguration, schlagen geschützte Endpunkte
   fehl statt offen zu werden.
 
+### Fehlerhüllen der Auth-Schnittstellen
+
+| Schnittstelle | Fehlerhülle | Konvention |
+|---|---|---|
+| Browser-Web-API (`/api/*`) | `{"detail": "<Text>"}`; Request-Validierung `422 {"detail": [{"loc", "msg", "type"}, ...]}` | FastAPI-Standard; `401` mit `WWW-Authenticate: Session`, `429` und der `503` bei Backend-Überlast mit `Retry-After`. |
+| Token-Endpunkte (`/auth/workload-token`, `/auth/token-exchange`) | `{"error": "<code>", "error_description": "<deutsch>"}` (RFC 6749 §5.2); Erfolg ist die OAuth-Token-Antwort | `error_description` ist optional; auch Fehler tragen `Cache-Control: no-store` und `Pragma: no-cache`; `401 invalid_client` am Workload-Endpunkt trägt `WWW-Authenticate: Bearer`. |
+
+Die Fehlerhüllen der internen Dienst-Schnittstellen (CalcOps REST, Backend SOAP,
+OTLP-Proxy) stehen in [Architektur](architecture.md).
+
 ## Bedrohungsmodell
 
 ### Schutzgüter (Assets)
