@@ -11,6 +11,7 @@ Die Tests injizieren Fakes für Nutzer-Repository und Session-Store in
 from __future__ import annotations
 
 import hmac
+import time
 from collections.abc import Sequence
 from functools import cache
 from typing import Any
@@ -375,6 +376,86 @@ async def test_login_rejects_unknown_wrong_and_disabled_uniformly() -> None:
     assert len(auth_headers) == 1
     assert None not in auth_headers
     assert store.created == []
+
+
+async def test_login_unknown_user_runs_password_verification_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unbekannte Nutzer kosten genau eine Passwortprüfung wie bekannte.
+
+    Ohne Dummy-Hash überspringt der Login bei unbekanntem Namen die teure
+    Argon2-Verifikation; die Laufzeit verrät dann, ob der Name existiert.
+    """
+    import services.frontend.app as frontend_app
+
+    real_verify = frontend_app.verify_password
+    calls: list[tuple[str, str]] = []
+
+    def recording_verify(password: str, stored: str) -> bool:
+        """Zeichnet jede Verifikation auf und reicht sie an Argon2 weiter."""
+        calls.append((password, stored))
+        return real_verify(password, stored)
+
+    monkeypatch.setattr(frontend_app, "verify_password", recording_verify)
+
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        unknown = await client.post(
+            "/api/login",
+            json={"username": "zoe", "password": "geheim123"},
+        )
+        unknown_calls = list(calls)
+        calls.clear()
+        known = await client.post(
+            "/api/login",
+            json={"username": "ada", "password": "falsch"},
+        )
+        known_calls = list(calls)
+
+    assert unknown.status_code == 401
+    assert known.status_code == 401
+    assert len(unknown_calls) == 1, (
+        f"Unbekannter Nutzer verifizierte {len(unknown_calls)}x statt 1x"
+    )
+    assert len(known_calls) == 1, f"Bekannter Nutzer verifizierte {len(known_calls)}x statt 1x"
+    assert unknown_calls[0][0] == "geheim123"
+    # Nur ein echter Argon2id-Hash hat denselben Aufwand wie die reale Prüfung.
+    assert unknown_calls[0][1].startswith("$argon2id$")
+
+
+async def test_login_unknown_user_takes_comparable_time() -> None:
+    """Unbekannte und bekannte Nutzer brauchen vergleichbar lange.
+
+    Gemessen wird je drei Mal die schnellste Laufzeit, damit
+    Scheduler-Ausschläge den Vergleich nicht verfälschen. Die Toleranz ist
+    großzügig: sie belegt nur, dass keine Größenordnung fehlt.
+    """
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), FakeLoginRateLimiter())
+
+    async def fastest(username: str) -> float:
+        """Liefert die kürzeste gemessene Login-Dauer für einen Nutzernamen."""
+        best = float("inf")
+        async with _client(app) as client:
+            for _ in range(3):
+                started = time.perf_counter()
+                response = await client.post(
+                    "/api/login",
+                    json={"username": username, "password": "falsch"},
+                )
+                best = min(best, time.perf_counter() - started)
+                assert response.status_code == 401
+        return best
+
+    known = await fastest("ada")
+    unknown = await fastest("zoe")
+
+    assert unknown >= known * 0.5, (
+        f"Unbekannter Nutzer war deutlich schneller ({unknown:.4f}s vs {known:.4f}s) - "
+        "das Timing verrät die Existenz des Namens."
+    )
 
 
 @pytest.mark.parametrize(
