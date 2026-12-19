@@ -87,6 +87,11 @@ class RecordingTokenIssuer:
         """Liefert die JWKS des echten Ausstellers."""
         return self._delegate.jwks()
 
+    @property
+    def ttl_seconds(self) -> int:
+        """Reicht die Lebensdauer des echten Ausstellers durch."""
+        return self._delegate.ttl_seconds
+
 
 def _settings(
     monkeypatch: pytest.MonkeyPatch,

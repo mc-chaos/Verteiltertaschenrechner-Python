@@ -34,7 +34,7 @@ from services.backend.app import create_backend_app
 from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisher
 from services.backend.repository import CalculationRepository
-from services.backend.worker import CalculationWorker
+from services.backend.worker import CalculationWorker, WorkerOverloadedError
 from services.frontend.auth.tokens import TokenIssuer
 from services.shared.bearer_auth import (
     BearerTokenValidator,
@@ -225,13 +225,12 @@ def _make_app(
 def _install_calc_client(app: Any, calc_client: FakeCalculationClient) -> None:
     """Ersetzt den App-Worker durch eine Instanz mit injiziertem Rechen-Client."""
     settings = app.state.settings
-    app.state.worker = CalculationWorker(
+    app.state.worker = CalculationWorker.from_settings(
+        settings,
         app.state.repository,
         app.state.publisher,
         app.state.tracer,
         app.state.worker_tasks,
-        max_concurrency=settings.worker_max_concurrency,
-        max_pending=settings.worker_max_pending,
         meter_provider=app.state.meter_provider,
         logger=app.state.logger,
         calc_client=calc_client,
@@ -709,6 +708,35 @@ async def test_worker_limits_concurrent_database_writes() -> None:
 
     assert repository.max_active == 2
     assert len(repository.calls) == len(commands)
+
+
+async def test_worker_factory_applies_limits_from_settings() -> None:
+    """Die Fabrik übernimmt die Grenzen aus den Settings und reicht Dienste durch."""
+    repository = BlockingRepository()
+    publisher = FakePublisher([])
+    worker = CalculationWorker.from_settings(
+        BackendSettings(worker_max_concurrency=1, worker_max_pending=1),
+        repository,
+        publisher,
+        TracerProvider().get_tracer("worker-factory"),
+        set(),
+        calc_client=FakeCalculationClient([]),
+    )
+    command = SubmitCalculationCommand(
+        calculation_id=_CALCULATION_ID,
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+
+    worker.schedule(command)
+    with pytest.raises(WorkerOverloadedError):
+        worker.schedule(command)
+    repository.release.set()
+    await worker.drain()
+
+    assert len(repository.calls) == 1
+    assert len(publisher.success) == 1
 
 
 async def test_submit_returns_server_fault_when_pending_queue_is_full() -> None:

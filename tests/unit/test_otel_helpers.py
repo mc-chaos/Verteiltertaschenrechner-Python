@@ -27,6 +27,7 @@ from services.shared.otel import (
     configure_otel_logs,
     configure_otel_metrics,
     current_traceparent,
+    ensure_otel_log_handler,
     span_link_from_traceparent,
     sql_with_traceparent,
 )
@@ -241,6 +242,42 @@ def test_stdlib_logging_handler_emits_trace_correlated_record() -> None:
     assert record.attributes is not None
     assert record.attributes["logger.name"] == "calculator.unit.log-bridge"
     assert cast(int, record.attributes["code.lineno"]) > 0
+
+
+def test_ensure_otel_log_handler_attaches_once_and_updates_provider() -> None:
+    """Der geteilte Helfer hängt höchstens einen Handler an und aktualisiert ihn."""
+    logger_name = "calculator.unit.shared-log-handler"
+    test_logger = logging.getLogger(logger_name)
+    original_handlers = list(test_logger.handlers)
+    original_level = test_logger.level
+    first_provider = LoggerProvider()
+    second_provider = LoggerProvider()
+    log_exporter = InMemoryLogRecordExporter()
+    second_provider.add_log_record_processor(SimpleLogRecordProcessor(log_exporter))
+    test_logger.handlers = []
+    try:
+        first_logger = ensure_otel_log_handler(logger_name, first_provider)
+        second_logger = ensure_otel_log_handler(logger_name, second_provider)
+        test_logger.info("Hallo geteilter Handler")
+        records = [entry.log_record for entry in log_exporter.get_finished_logs()]
+        handlers = [
+            handler
+            for handler in test_logger.handlers
+            if isinstance(handler, OtelStdlibLoggingHandler)
+        ]
+        level = test_logger.level
+    finally:
+        test_logger.handlers = original_handlers
+        test_logger.setLevel(original_level)
+        first_provider.shutdown()
+        second_provider.shutdown()
+
+    assert first_logger is test_logger
+    assert second_logger is test_logger
+    assert len(handlers) == 1
+    assert level == logging.INFO
+    assert len(records) == 1
+    assert records[0].body == "Hallo geteilter Handler"
 
 
 def _recording_exporter(recorded: list[dict[str, Any]]) -> type[Any]:

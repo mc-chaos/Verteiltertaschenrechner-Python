@@ -132,6 +132,11 @@ class FakeTokenIssuer:
         """Liefert eine leere JWKS (in diesen Tests nicht benötigt)."""
         return {"keys": []}
 
+    @property
+    def ttl_seconds(self) -> int:
+        """Liefert die Lebensdauer ausgestellter Tokens in Sekunden."""
+        return 60
+
 
 class FakeSessionStore:
     """Ersatz für den Session-Store für die Session-Abhängigkeit."""

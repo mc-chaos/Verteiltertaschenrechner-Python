@@ -248,6 +248,11 @@ class FakeTokenIssuer:
         """Liefert eine leere JWKS."""
         return {"keys": []}
 
+    @property
+    def ttl_seconds(self) -> int:
+        """Liefert die Lebensdauer ausgestellter Tokens in Sekunden."""
+        return 60
+
 
 def _make_app(
     *,
