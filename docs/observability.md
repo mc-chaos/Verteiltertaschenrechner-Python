@@ -400,10 +400,11 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 
 ## Verifikation
 
-`GET /api/health` meldet `collector_healthy`, `accepted_spans`, `failed_spans`,
-`refused_spans`, `accepted_metric_points` und `accepted_log_records`. Die
-E2E-Suite verlangt, dass Traces, Metrikpunkte und LogRecords angenommen wurden
-und `failed_spans == 0`, ohne dass ein Collector-Port zum Host offen ist. Der
+`GET /api/health` meldet `collector_healthy`, `accepted_spans`,
+`accepted_spans_by_receiver`, `failed_spans`, `refused_spans`,
+`accepted_metric_points` und `accepted_log_records`. Die E2E-Suite verlangt,
+dass Traces, Metrikpunkte und LogRecords angenommen wurden und
+`failed_spans == 0`, ohne dass ein Collector-Port zum Host offen ist. Der
 Readiness-Status `status` richtet sich nach Datenbank und Redis; der
 Collector-Zustand und seine Signalzähler werden separat ausgewiesen.
 
@@ -415,6 +416,9 @@ Receiver und Transportwege zusammen (`services/frontend/otel_gateway.py`,
 
 - **`accepted_spans`** – Summe von `otelcol_receiver_accepted_spans`: Spans, die
   ein Receiver angenommen hat.
+- **`accepted_spans_by_receiver`** – Aufschlüsselung derselben Metrik aus
+  `8888/metrics` je `receiver`-Label; das Aggregat `accepted_spans` bleibt die
+  Gesamtsumme. Zeilen ohne `receiver`-Label zählen nur ins Aggregat.
 - **`refused_spans`** – Summe von `otelcol_receiver_refused_spans`: Spans, die
   ein Receiver abgelehnt hat, statt sie anzunehmen. Die Ablehnung tritt bereits
   am Eingang auf und ist damit unabhängig von den Export-Fehlern.
@@ -425,10 +429,11 @@ Receiver und Transportwege zusammen (`services/frontend/otel_gateway.py`,
   `otelcol_receiver_accepted_log_records`.
 
 `accepted_spans` und `refused_spans` beschreiben damit die Receiver-Ebene,
-`failed_spans` die Exporter-Ebene. Ein hoher `failed_spans`-Wert deutet auf eine
-gestörte Export-Strecke bis `oteltui`, ein hoher `refused_spans`-Wert auf ein
-Problem am Collector-Eingang. Werte ungleich `0` bei `refused_spans` oder
-`failed_spans` bedeuten Telemetrieverlust.
+`accepted_spans_by_receiver` schlüsselt `accepted_spans` zusätzlich nach
+Receiver auf, `failed_spans` die Exporter-Ebene. Ein hoher `failed_spans`-Wert
+deutet auf eine gestörte Export-Strecke bis `oteltui`, ein hoher
+`refused_spans`-Wert auf ein Problem am Collector-Eingang. Werte ungleich `0`
+bei `refused_spans` oder `failed_spans` bedeuten Telemetrieverlust.
 
 ## Bedienung von `otel-tui`
 
