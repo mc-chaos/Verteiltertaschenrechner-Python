@@ -11,11 +11,12 @@ sowie den OTLP/gRPC-Relay. Tests injizieren Fakes und laufen ohne I/O.
 """
 
 import asyncio
+import logging
 import math
 import secrets
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
@@ -27,7 +28,7 @@ import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
 import jwt
 import redis.asyncio as redis_asyncio
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from opentelemetry.instrumentation.asyncpg import (  # pyright: ignore[reportMissingTypeStubs]
     AsyncPGInstrumentor,
@@ -590,6 +591,162 @@ async def _urlencoded_form(request: Request) -> dict[str, str]:
     return {key: values[-1] for key, values in parsed.items() if values}
 
 
+async def _ensure_soap_client(
+    services: FrontendServices,
+    settings: FrontendSettings,
+    closers: list[Callable[[], Awaitable[None]]],
+) -> None:
+    """Bindet den SOAP-Client samt Timeout-Konfiguration, falls nicht injiziert.
+
+    Args:
+        services: Container, dessen fehlender SOAP-Client gebunden wird.
+        settings: Laufzeitkonfiguration für URL und Timeouts.
+        closers: Wird um das Schließen des HTTP-Clients ergänzt.
+    """
+    if services.soap_client is not None:
+        return
+    soap_http = httpx.AsyncClient(
+        timeout=httpx.Timeout(
+            connect=settings.soap_connect_timeout,
+            read=settings.soap_read_timeout,
+            write=settings.soap_read_timeout,
+            pool=settings.soap_connect_timeout,
+        )
+    )
+    services.soap_client = BackendSoapClient(soap_http, settings.backend_soap_url)
+    closers.append(soap_http.aclose)
+
+
+async def _ensure_mq_reader(
+    services: FrontendServices,
+    settings: FrontendSettings,
+    provider: TracerProvider,
+    closers: list[Callable[[], Awaitable[None]]],
+) -> None:
+    """Bindet den Redis-Stream-Reader, falls nicht injiziert.
+
+    Args:
+        services: Container, dessen fehlender MQ-Reader gebunden wird.
+        settings: Laufzeitkonfiguration für Redis-URL und Pool-Größe.
+        provider: TracerProvider für den Reader.
+        closers: Wird um das Schließen des Redis-Clients ergänzt.
+    """
+    if services.mq_reader is not None:
+        return
+    connection_pool = redis_asyncio.ConnectionPool.from_url(  # pyright: ignore[reportUnknownMemberType]
+        settings.redis_url(),
+        max_connections=settings.redis_max_connections,
+        decode_responses=True,
+    )
+    redis_client = redis_asyncio.Redis(connection_pool=connection_pool)
+    services.mq_reader = ResultStreamReader(
+        cast(ResultStreamClient, redis_client),
+        tracer=provider.get_tracer("calculator.frontend.mq"),
+    )
+    closers.append(redis_client.aclose)
+
+
+async def _ensure_database_services(
+    services: FrontendServices,
+    settings: FrontendSettings,
+    closers: list[Callable[[], Awaitable[None]]],
+) -> None:
+    """Bindet den DB-Pool und die davon abhängigen Dienste, falls nötig.
+
+    Args:
+        services: Container, dessen fehlende DB-Dienste gebunden werden.
+        settings: Laufzeitkonfiguration für DSN und Pool-Größen.
+        closers: Wird um das Schließen des Pools ergänzt.
+    """
+    if (
+        services.recent_reader is not None
+        and services.user_repository is not None
+        and services.session_store is not None
+    ):
+        return
+    db_pool = await asyncpg.create_pool(  # pyright: ignore[reportUnknownMemberType]
+        dsn=settings.database_dsn(),
+        min_size=settings.database_pool_min_size,
+        max_size=settings.database_pool_max_size,
+        reset=reset_stateless_pg_connection,
+    )
+    closers.append(db_pool.close)
+    services.db_pool = db_pool
+    if services.recent_reader is None:
+        services.recent_reader = RecentCalculationsReader(cast(DatabasePool, db_pool))
+    if services.user_repository is None:
+        services.user_repository = UserRepository(cast(UserPool, db_pool))
+    if services.session_store is None:
+        services.session_store = SessionStore(
+            cast(SessionPool, db_pool),
+            _SESSION_POLICY,
+        )
+
+
+async def _ensure_otel_gateway(
+    services: FrontendServices,
+    settings: FrontendSettings,
+    closers: list[Callable[[], Awaitable[None]]],
+) -> None:
+    """Bindet das OTel-Gateway samt HTTP-Client, falls nicht injiziert.
+
+    Args:
+        services: Container, dessen fehlendes Gateway gebunden wird.
+        settings: Laufzeitkonfiguration für URLs, Timeout und CA-Datei.
+        closers: Wird um das Schließen des HTTP-Clients ergänzt.
+    """
+    if services.otel_gateway is not None:
+        return
+    otel_http = build_otel_http_client(
+        timeout=settings.otel_request_timeout,
+        ca_cert_file=settings.otlp_ca_cert_file,
+    )
+    services.otel_gateway = OtelGateway(
+        otel_http,
+        traces_url=settings.otel_traces_url,
+        health_url=settings.otel_health_url,
+        metrics_url=settings.otel_metrics_url,
+        metrics_export_url=settings.otel_metrics_export_url,
+        logs_export_url=settings.otel_logs_export_url,
+    )
+    closers.append(otel_http.aclose)
+
+
+def _ensure_security_services(services: FrontendServices) -> None:
+    """Bindet Token-Aussteller und Rate-Limiter, falls nicht injiziert.
+
+    Args:
+        services: Container, dessen fehlende Sicherheitsdienste gebunden werden.
+    """
+    if services.token_issuer is None:
+        services.token_issuer = TokenIssuer()
+    if services.otlp_rate_limiter is None:
+        services.otlp_rate_limiter = MintRateLimiter()
+    if services.login_rate_limiter is None:
+        services.login_rate_limiter = LoginRateLimiter()
+
+
+async def _start_relay(settings: FrontendSettings) -> AsyncTcpRelay | None:
+    """Startet den OTLP/gRPC-Relay, sofern in den Einstellungen aktiviert.
+
+    Args:
+        settings: Laufzeitkonfiguration für Listen- und Ziel-Adresse.
+
+    Returns:
+        Der gestartete Relay oder ``None``, wenn ``enable_grpc_relay`` aus ist.
+    """
+    if not settings.enable_grpc_relay:
+        return None
+    relay = AsyncTcpRelay()
+    await relay.start(
+        settings.relay_listen_host,
+        settings.relay_listen_port,
+        settings.collector_grpc_host,
+        settings.collector_grpc_port,
+    )
+    return relay
+
+
 async def _start_runtime(
     services: FrontendServices,
     settings: FrontendSettings,
@@ -609,88 +766,941 @@ async def _start_runtime(
     Returns:
         Der gestartete Relay oder ``None``, wenn ``enable_grpc_relay`` aus ist.
     """
-    if services.soap_client is None:
-        soap_http = httpx.AsyncClient(
-            timeout=httpx.Timeout(
-                connect=settings.soap_connect_timeout,
-                read=settings.soap_read_timeout,
-                write=settings.soap_read_timeout,
-                pool=settings.soap_connect_timeout,
-            )
+    await _ensure_soap_client(services, settings, closers)
+    await _ensure_mq_reader(services, settings, provider, closers)
+    await _ensure_database_services(services, settings, closers)
+    await _ensure_otel_gateway(services, settings, closers)
+    _ensure_security_services(services)
+    return await _start_relay(settings)
+
+
+@dataclass(slots=True)
+class _OtelRuntime:
+    """Gebündelte OpenTelemetry-Provider und die daraus abgeleiteten Instrumente."""
+
+    tracer_provider: TracerProvider
+    meter_provider: MeterProvider
+    logger_provider: LoggerProvider
+    logger: logging.Logger
+    requests_counter: Counter
+    mq_wait_histogram: Histogram
+    owns_tracer: bool
+    owns_meter: bool
+    owns_logger: bool
+
+
+def _configure_runtime(
+    settings: FrontendSettings,
+    tracer_provider: TracerProvider | None,
+    meter_provider: MeterProvider | None,
+    logger_provider: LoggerProvider | None,
+) -> _OtelRuntime:
+    """Erzeugt fehlende OTel-Provider und die daraus abgeleiteten Instrumente.
+
+    Args:
+        settings: Laufzeitkonfiguration für Service-Name und OTLP-Ziel.
+        tracer_provider: Optionaler TracerProvider; sonst wird einer erzeugt.
+        meter_provider: Optionaler MeterProvider; sonst wird einer erzeugt.
+        logger_provider: Optionaler LoggerProvider; sonst wird einer erzeugt.
+
+    Returns:
+        Gebündelte Provider samt Logger, Zählern und Besitz-Flags.
+    """
+    resolved_tracer = (
+        tracer_provider
+        if tracer_provider is not None
+        else configure_otel(
+            settings.service_name,
+            settings.otlp_grpc_endpoint if settings.enable_trace_export else None,
+            enable_export=settings.enable_trace_export,
         )
-        services.soap_client = BackendSoapClient(soap_http, settings.backend_soap_url)
-        closers.append(soap_http.aclose)
-
-    if services.mq_reader is None:
-        connection_pool = redis_asyncio.ConnectionPool.from_url(  # pyright: ignore[reportUnknownMemberType]
-            settings.redis_url(),
-            max_connections=settings.redis_max_connections,
-            decode_responses=True,
-        )
-        redis_client = redis_asyncio.Redis(connection_pool=connection_pool)
-        services.mq_reader = ResultStreamReader(
-            cast(ResultStreamClient, redis_client),
-            tracer=provider.get_tracer("calculator.frontend.mq"),
-        )
-        closers.append(redis_client.aclose)
-
-    if (
-        services.recent_reader is None
-        or services.user_repository is None
-        or services.session_store is None
-    ):
-        db_pool = await asyncpg.create_pool(  # pyright: ignore[reportUnknownMemberType]
-            dsn=settings.database_dsn(),
-            min_size=settings.database_pool_min_size,
-            max_size=settings.database_pool_max_size,
-            reset=reset_stateless_pg_connection,
-        )
-        closers.append(db_pool.close)
-        services.db_pool = db_pool
-        if services.recent_reader is None:
-            services.recent_reader = RecentCalculationsReader(cast(DatabasePool, db_pool))
-        if services.user_repository is None:
-            services.user_repository = UserRepository(cast(UserPool, db_pool))
-        if services.session_store is None:
-            services.session_store = SessionStore(
-                cast(SessionPool, db_pool),
-                _SESSION_POLICY,
-            )
-
-    if services.otel_gateway is None:
-        otel_http = build_otel_http_client(
-            timeout=settings.otel_request_timeout,
-            ca_cert_file=settings.otlp_ca_cert_file,
-        )
-        services.otel_gateway = OtelGateway(
-            otel_http,
-            traces_url=settings.otel_traces_url,
-            health_url=settings.otel_health_url,
-            metrics_url=settings.otel_metrics_url,
-            metrics_export_url=settings.otel_metrics_export_url,
-            logs_export_url=settings.otel_logs_export_url,
-        )
-        closers.append(otel_http.aclose)
-
-    if services.token_issuer is None:
-        services.token_issuer = TokenIssuer()
-
-    if services.otlp_rate_limiter is None:
-        services.otlp_rate_limiter = MintRateLimiter()
-
-    if services.login_rate_limiter is None:
-        services.login_rate_limiter = LoginRateLimiter()
-
-    if not settings.enable_grpc_relay:
-        return None
-    relay = AsyncTcpRelay()
-    await relay.start(
-        settings.relay_listen_host,
-        settings.relay_listen_port,
-        settings.collector_grpc_host,
-        settings.collector_grpc_port,
     )
-    return relay
+    resolved_meter = meter_provider or configure_otel_metrics(
+        service_name=settings.service_name,
+        otlp_grpc_endpoint=settings.otlp_grpc_endpoint,
+        enable_export=settings.enable_trace_export,
+    )
+    resolved_logger = logger_provider or configure_otel_logs(
+        service_name=settings.service_name,
+        otlp_grpc_endpoint=settings.otlp_grpc_endpoint,
+        enable_export=settings.enable_trace_export,
+    )
+    logger = ensure_otel_log_handler(_FRONTEND_LOGGER_NAME, resolved_logger)
+    meter = resolved_meter.get_meter(_METER_NAME)
+    return _OtelRuntime(
+        tracer_provider=resolved_tracer,
+        meter_provider=resolved_meter,
+        logger_provider=resolved_logger,
+        logger=logger,
+        requests_counter=meter.create_counter("calculator.frontend.requests", unit="1"),
+        mq_wait_histogram=meter.create_histogram(
+            "calculator.frontend.mq_wait.duration",
+            unit="ms",
+        ),
+        owns_tracer=tracer_provider is None,
+        owns_meter=meter_provider is None,
+        owns_logger=logger_provider is None,
+    )
+
+
+async def _seed_startup_users(
+    services: FrontendServices,
+    settings: FrontendSettings,
+    logger: logging.Logger,
+) -> None:
+    """Legt Startnutzer an; ein Fehler darf den Start nicht verhindern.
+
+    Args:
+        services: Container mit Repository und optionalem DB-Pool.
+        settings: Laufzeitkonfiguration für die Seed-Konten.
+        logger: Logger für Fehler ohne Passwörter oder Hashes.
+    """
+    repository = services.user_repository
+    if repository is None:
+        return
+    try:
+        pool = services.db_pool
+        if pool is not None and hasattr(pool, "acquire"):
+            # Erst migrieren, dann seeden: der Seed braucht die users-Tabelle.
+            async with pool.acquire() as connection:  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                await ensure_schema_and_seed(
+                    cast(MigrationConnection, connection),
+                    cast(UserCreatorProtocol, repository),
+                    settings.seed_accounts(),
+                    logger,
+                )
+        else:
+            # Ohne Pool (z. B. injiziertes Repository) bleibt es beim
+            # bisherigen Seed-Verhalten ohne Migration.
+            await seed_users(
+                cast(UserCreatorProtocol, repository),
+                settings.seed_accounts(),
+                logger,
+            )
+    except Exception:
+        # Ein fehlgeschlagener Seed darf den Start nicht verhindern;
+        # Passwörter und Hashes werden nicht geloggt.
+        logger.exception("Startnutzer konnten nicht angelegt werden.")
+
+
+def _build_lifespan(
+    services: FrontendServices,
+    settings: FrontendSettings,
+    runtime: _OtelRuntime,
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """Erzeugt den Lifespan-Handler, der Randdienste startet und wieder schließt.
+
+    Args:
+        services: Container mit den gebundenen Randdiensten.
+        settings: Laufzeitkonfiguration für Relay und Seed-Konten.
+        runtime: OTel-Laufzeit für Tracing-Provider und Logger.
+
+    Returns:
+        Asynccontextmanager für ``FastAPI(lifespan=...)``.
+    """
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+        """Startet die Randdienste beim Hochfahren und räumt sie beim Stoppen ab."""
+        closers: list[Callable[[], Awaitable[None]]] = []
+        relay: AsyncTcpRelay | None = None
+        try:
+            relay = await _start_runtime(
+                services,
+                settings,
+                runtime.tracer_provider,
+                closers,
+            )
+            await _seed_startup_users(services, settings, runtime.logger)
+            yield
+        finally:
+            if relay is not None:
+                await relay.stop()
+            for closer in reversed(closers):
+                await closer()
+            if runtime.owns_tracer:
+                runtime.tracer_provider.shutdown()
+            if runtime.owns_logger:
+                runtime.logger_provider.shutdown()
+            if runtime.owns_meter:
+                runtime.meter_provider.shutdown()
+
+    return lifespan
+
+
+def _instrument_app(app: FastAPI, runtime: _OtelRuntime) -> None:
+    """Instrumentiert FastAPI und die verwendeten Clients mit OpenTelemetry.
+
+    Args:
+        app: Zu instrumentierende Anwendung.
+        runtime: OTel-Laufzeit mit Tracer- und Meter-Provider.
+    """
+    FastAPIInstrumentor.instrument_app(
+        app,
+        tracer_provider=runtime.tracer_provider,
+        meter_provider=runtime.meter_provider,
+        excluded_urls="/otel/.*,/healthz,/auth/(jwks|workload-token)",
+        exclude_spans=_EXCLUDE_SPANS,
+    )
+    HTTPXClientInstrumentor().instrument(tracer_provider=runtime.tracer_provider)
+    AsyncPGInstrumentor().instrument(tracer_provider=runtime.tracer_provider)  # pyright: ignore[reportUnknownMemberType]
+    RedisInstrumentor().instrument(tracer_provider=runtime.tracer_provider)  # pyright: ignore[reportUnknownMemberType]
+
+
+def _services_of(request: Request) -> FrontendServices:
+    """Liefert den Dienstcontainer aus dem App-State."""
+    return cast(FrontendServices, request.app.state.services)
+
+
+def _settings_of(request: Request) -> FrontendSettings:
+    """Liefert die Laufzeiteinstellungen aus dem App-State."""
+    return cast(FrontendSettings, request.app.state.settings)
+
+
+def _runtime_of(request: Request) -> _OtelRuntime:
+    """Liefert die OTel-Laufzeit aus dem App-State."""
+    return cast(_OtelRuntime, request.app.state.runtime)
+
+
+async def require_session(request: Request) -> SessionIdentity:
+    """Lädt die Session aus dem Cookie oder antwortet mit ``401``.
+
+    Args:
+        request: Eingehender Browser-Request mit ``calc_session``-Cookie.
+
+    Returns:
+        Die geprüfte Session-Identität.
+
+    Raises:
+        HTTPException: ``503`` ohne gebundenen Store, ``401`` bei
+            fehlendem oder ungültigem Cookie.
+    """
+    store = _require(_services_of(request).session_store, "Session-Store")
+    raw_id = request.cookies.get(_SESSION_COOKIE)
+    if not raw_id:
+        raise _unauthorized()
+    identity = await store.get(raw_id)
+    if identity is None:
+        raise _unauthorized()
+    return identity
+
+
+async def require_csrf(
+    request: Request,
+    session: Annotated[SessionIdentity, Depends(require_session)],
+) -> None:
+    """Prüft den ``X-CSRF-Token``-Header gegen das Session-Secret.
+
+    Args:
+        request: Eingehender Browser-Request.
+        session: Bereits geprüfte Session-Identität.
+
+    Raises:
+        HTTPException: ``403`` bei fehlendem oder falschem Token.
+    """
+    store = _require(_services_of(request).session_store, "Session-Store")
+    if not store.validate_csrf(request.headers.get("X-CSRF-Token"), session):
+        raise HTTPException(status_code=403, detail="Das CSRF-Token ist ungültig.")
+
+
+async def require_admin(
+    session: Annotated[SessionIdentity, Depends(require_session)],
+) -> SessionIdentity:
+    """Erzwingt eine gültige Session mit Admin-Rolle.
+
+    Args:
+        session: Bereits geprüfte Session-Identität.
+
+    Returns:
+        Die Session-Identität der Administration.
+
+    Raises:
+        HTTPException: ``403``, wenn die Rolle nicht ``admin`` ist.
+    """
+    if session.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Admin-Rechte erforderlich.",
+        )
+    return session
+
+
+async def _invalidate_user_sessions(services: FrontendServices, user_id: int) -> None:
+    """Löscht alle Sessions eines Zielnutzers."""
+    store = _require(services.session_store, "Session-Store")
+    await cast(SessionInvalidatorProtocol, store).delete_for_user(user_id)
+
+
+public_router = APIRouter()
+
+
+@public_router.get("/healthz")
+async def healthz() -> dict[str, str]:
+    """Leichtgewichtiger Prozess-Liveness-Check ohne Abhängigkeiten."""
+    return {"status": "ok"}
+
+
+@public_router.get("/auth/jwks")
+async def auth_jwks(request: Request) -> dict[str, Any]:
+    """Veröffentlicht die öffentlichen Signaturschlüssel des Token-Ausstellers.
+
+    Raises:
+        HTTPException: ``503``, solange kein Aussteller gebunden ist.
+    """
+    issuer = _require(_services_of(request).token_issuer, "Token-Aussteller")
+    return issuer.jwks()
+
+
+@public_router.get("/.well-known/openid-configuration")
+async def openid_configuration(request: Request) -> dict[str, Any]:
+    """Veröffentlicht die OIDC-Discovery-Metadaten des Token-Ausstellers.
+
+    Raises:
+        HTTPException: ``503``, solange kein Aussteller gebunden ist.
+    """
+    issuer = cast(
+        DiscoveryIssuer,
+        _require(_services_of(request).token_issuer, "Token-Aussteller"),
+    )
+    base = issuer.issuer
+    return {
+        "issuer": base,
+        "jwks_uri": f"{base}/auth/jwks",
+        "token_endpoint": f"{base}/auth/workload-token",
+        "grant_types_supported": [_WORKLOAD_TOKEN_GRANT_TYPE],
+        "id_token_signing_alg_values_supported": ["RS256"],
+    }
+
+
+@public_router.post("/auth/workload-token")
+async def workload_token(request: Request) -> JSONResponse:
+    """Stellt OTLP-Sendern per Client-Credentials ein Collector-Token aus.
+
+    Fehlerantworten folgen dem OAuth-Format nach RFC 6749 §5.2 und sind
+    nicht zwischenspeicherbar.
+    """
+    settings = _settings_of(request)
+    client_id = settings.otlp_client_id
+    client_secret = settings.otlp_client_secret
+    if not client_id or not client_secret:
+        return _oauth_error(
+            503,
+            "temporarily_unavailable",
+            description="Die OTLP-Client-Anmeldung ist nicht konfiguriert.",
+        )
+    fields = await _urlencoded_form(request)
+    if fields.get("grant_type") != _WORKLOAD_TOKEN_GRANT_TYPE:
+        return _oauth_error(
+            400,
+            "invalid_request",
+            description="Nur der Grant-Typ client_credentials wird unterstützt.",
+        )
+    provided_id = fields.get("client_id", "")
+    provided_secret = fields.get("client_secret", "")
+    id_matches = secrets.compare_digest(provided_id.encode(), client_id.encode())
+    secret_matches = secrets.compare_digest(provided_secret.encode(), client_secret.encode())
+    if not (id_matches and secret_matches):
+        return _oauth_error(
+            401,
+            "invalid_client",
+            headers=dict(_WORKLOAD_TOKEN_CHALLENGE),
+            description=_WORKLOAD_TOKEN_FAILED,
+        )
+    issuer = _require(_services_of(request).token_issuer, "Token-Aussteller")
+    token = issuer.issue(
+        subject=client_id,
+        name=client_id,
+        role="service",
+        audience=_WORKLOAD_TOKEN_AUDIENCE,
+        scope=_WORKLOAD_TOKEN_SCOPE,
+    )
+    return JSONResponse(
+        status_code=200,
+        content={
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": issuer.ttl_seconds,
+        },
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+token_exchange_router = APIRouter()
+
+
+@token_exchange_router.post("/auth/token-exchange")
+async def token_exchange(request: Request) -> JSONResponse:
+    """Tauscht ein Backend-Access-Token gegen ein verengtes calcops-Token.
+
+    Nach erfolgreicher Prüfung von Signatur, Claims und Parametern zählt
+    jeder Austausch gegen das Budget des ``sub``-Claims; ein erschöpftes
+    Budget liefert ``429`` mit ``Retry-After``, ohne das bestehende
+    ``400``/``401``-Verhalten zu ändern.
+
+    Args:
+        request: Form-urlencoded RFC-8693-Request.
+
+    Returns:
+        Token-Antwort oder ein einheitlicher OAuth-Fehlerbody.
+
+    Raises:
+        HTTPException: ``503``, solange kein Aussteller gebunden ist, sowie
+            ``413``/``400`` bei Verstößen gegen das Body-Limit.
+    """
+    body = await _read_limited_body(request, _MAX_AUTH_BODY_BYTES)
+    try:
+        fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+    except UnicodeDecodeError:
+        return _oauth_error(400, "invalid_request")
+    grant_type = _form_value(fields, "grant_type")
+    if grant_type is None:
+        return _oauth_error(400, "invalid_request")
+    if grant_type != _TOKEN_EXCHANGE_GRANT_TYPE:
+        return _oauth_error(400, "unsupported_grant_type")
+    issuer = _require(_services_of(request).token_issuer, "Token-Aussteller")
+    if not isinstance(issuer, TokenIssuer):
+        return _oauth_error(
+            503,
+            "temporarily_unavailable",
+            description="Der Token-Aussteller kann Subjekt-Tokens nicht prüfen.",
+        )
+    subject_token = _form_value(fields, "subject_token")
+    claims: dict[str, Any] | None = None
+    if subject_token:
+        try:
+            claims = issuer.verify_access_token(subject_token, audience="backend")
+        except jwt.InvalidTokenError:
+            claims = None
+    if claims is None:
+        return _oauth_error(401, "invalid_token")
+    if _form_value(fields, "subject_token_type") != _ACCESS_TOKEN_TYPE_URN:
+        return _oauth_error(400, "invalid_request")
+    if _form_value(fields, "audience") != _TOKEN_EXCHANGE_AUDIENCE:
+        return _oauth_error(400, "invalid_target")
+    scope = _form_value(fields, "scope") or _TOKEN_EXCHANGE_SCOPE
+    if scope != _TOKEN_EXCHANGE_SCOPE:
+        return _oauth_error(400, "invalid_scope")
+    limiter = _require(
+        _services_of(request).token_exchange_rate_limiter,
+        "Token-Exchange-Rate-Limiter",
+    )
+    retry_after = limiter.allow(str(claims["sub"]))
+    if retry_after is not None:
+        return _oauth_error(
+            429,
+            "temporarily_unavailable",
+            headers={"Retry-After": str(max(1, retry_after))},
+        )
+    access_token = issuer.issue(
+        subject=str(claims["sub"]),
+        name=str(claims.get("name", "")),
+        role=str(claims.get("role", "")),
+        audience=_TOKEN_EXCHANGE_AUDIENCE,
+        scope=_TOKEN_EXCHANGE_SCOPE,
+    )
+    return JSONResponse(
+        status_code=200,
+        content={
+            "access_token": access_token,
+            "issued_token_type": _ACCESS_TOKEN_TYPE_URN,
+            "token_type": "Bearer",
+            "expires_in": issuer.ttl_seconds,
+            "scope": _TOKEN_EXCHANGE_SCOPE,
+        },
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+calculation_router = APIRouter()
+
+
+@calculation_router.post("/api/calculate", response_model=CalculationRecord)
+async def calculate(
+    payload: CalculateApiRequest,
+    request: Request,
+    session: Annotated[SessionIdentity, Depends(require_session)],
+    _csrf: Annotated[None, Depends(require_csrf)],
+) -> CalculationRecord:
+    """Führt eine Berechnung über SOAP und den Redis-Stream aus."""
+    services = _services_of(request)
+    settings = _settings_of(request)
+    runtime = _runtime_of(request)
+    soap = _require(services.soap_client, "SOAP-Client")
+    mq = _require(services.mq_reader, "Redis-Stream-Reader")
+    issuer = _require(services.token_issuer, "Token-Aussteller")
+    bearer_token = issuer.issue(
+        subject=str(session.user_id),
+        name=session.username,
+        role=session.role,
+        audience="backend",
+    )
+    calculation_id = uuid4()
+    command = SubmitCalculationCommand(
+        calculation_id=calculation_id,
+        operand_a=payload.operand_a,
+        operator=payload.operator,
+        operand_b=payload.operand_b,
+    )
+    runtime.logger.info(
+        "Berechnungsanfrage empfangen: operator=%s calculation_id=%s",
+        payload.operator,
+        calculation_id,
+    )
+    outcome = "error"
+    try:
+        try:
+            await soap.submit_calculation(command, bearer_token)
+        except SoapClientFaultError as exc:
+            outcome = "rejected"
+            runtime.logger.warning(
+                "Backend hat die Berechnung abgelehnt: calculation_id=%s detail=%s",
+                calculation_id,
+                exc,
+            )
+            raise HTTPException(
+                status_code=422,
+                detail=f"Das Backend hat die Berechnung abgelehnt: {exc}",
+            ) from exc
+        except SoapServerFaultError as exc:
+            retry_after = exc.retry_after if exc.retry_after is not None else 5
+            runtime.logger.error(
+                "SOAP-Backend überlastet: calculation_id=%s detail=%s",
+                calculation_id,
+                exc,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=f"Das SOAP-Backend ist überlastet: {exc}",
+                headers={"Retry-After": str(retry_after)},
+            ) from exc
+        except (SoapTransportError, SoapEnvelopeError) as exc:
+            runtime.logger.error(
+                "SOAP-Aufruf an das Backend fehlgeschlagen: calculation_id=%s detail=%s",
+                calculation_id,
+                exc,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=f"Der SOAP-Aufruf an das Backend ist fehlgeschlagen: {exc}",
+            ) from exc
+
+        mq_started = time.perf_counter()
+        try:
+            record = await mq.await_result(
+                calculation_id,
+                timeout_ms=settings.mq_timeout_ms,
+            )
+        except BackendComputationError as exc:
+            runtime.logger.error(
+                "Backend-Berechnung fehlgeschlagen: calculation_id=%s detail=%s",
+                calculation_id,
+                exc,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=f"Die Backend-Berechnung ist fehlgeschlagen: {exc}",
+            ) from exc
+        except ResultTimeoutError as exc:
+            outcome = "timeout"
+            runtime.logger.warning(
+                "Zeitüberschreitung beim Warten auf das Ergebnis: calculation_id=%s",
+                calculation_id,
+            )
+            raise HTTPException(
+                status_code=504,
+                detail="Beim Warten auf das Berechnungsergebnis ist eine "
+                "Zeitüberschreitung aufgetreten.",
+            ) from exc
+        except ResultStreamUnavailableError as exc:
+            runtime.logger.error(
+                "Redis-Stream nicht erreichbar: calculation_id=%s detail=%s",
+                calculation_id,
+                exc,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=f"Der Redis-Stream ist nicht erreichbar: {exc}",
+            ) from exc
+        finally:
+            runtime.mq_wait_histogram.record(
+                (time.perf_counter() - mq_started) * 1000,
+                {"operator": payload.operator},
+            )
+
+        outcome = "ok"
+        runtime.logger.info(
+            "Berechnungsergebnis empfangen: calculation_id=%s result=%s",
+            calculation_id,
+            record.result,
+        )
+        return record
+    finally:
+        runtime.requests_counter.add(
+            1,
+            {"operator": payload.operator, "outcome": outcome},
+        )
+
+
+@calculation_router.get("/api/history")
+async def get_recent_records(
+    request: Request,
+    session: Annotated[SessionIdentity, Depends(require_session)],
+) -> dict[str, list[CalculationRecord]]:
+    """Liefert die für die Session sichtbare Historie aus PostgreSQL."""
+    reader = _require(_services_of(request).recent_reader, "Historien-Reader")
+    records = await reader.fetch_history(
+        role=session.role,
+        owner_sub=str(session.user_id),
+    )
+    return {"items": records}
+
+
+@calculation_router.get("/api/results/{result_id}", response_model=CalculationRecord)
+async def get_result(
+    result_id: UUID,
+    request: Request,
+    session: Annotated[SessionIdentity, Depends(require_session)],
+) -> CalculationRecord:
+    """Liefert einen einzelnen sichtbaren Eintrag oder eine einheitliche ``404``.
+
+    Raises:
+        HTTPException: ``404``, wenn der Eintrag unbekannt oder nicht
+            sichtbar ist; die Fälle sind bewusst nicht unterscheidbar.
+    """
+    reader = _require(_services_of(request).recent_reader, "Historien-Reader")
+    record = await reader.fetch_by_id(
+        result_id,
+        session.role,
+        str(session.user_id),
+    )
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Der Eintrag wurde nicht gefunden.",
+        )
+    return record
+
+
+otlp_router = APIRouter()
+
+
+async def _otlp_bearer_token(request: Request, session: SessionIdentity) -> str:
+    """Prüft das Minting-Limit und stellt ein Collector-Token aus.
+
+    Die Session-Abfrage hat Nutzer und Rolle bereits geladen; hier ist kein
+    weiterer Datenbankzugriff nötig.
+
+    Args:
+        request: Eingehender OTLP-Request der angemeldeten Session.
+        session: Bereits geprüfte Session-Identität.
+
+    Returns:
+        Kurzlebiges Token für den OTLP-Collector.
+
+    Raises:
+        HTTPException: ``429`` bei erschöpftem Budget, ``503`` ohne
+            gebundenen Dienst.
+    """
+    services = _services_of(request)
+    limiter = _require(services.otlp_rate_limiter, "OTLP-Rate-Limiter")
+    retry_after = limiter.allow(str(session.user_id))
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Zu viele OTLP-Anfragen.",
+            headers={"Retry-After": str(max(1, retry_after))},
+        )
+    issuer = _require(services.token_issuer, "Token-Aussteller")
+    return issuer.issue(
+        subject=str(session.user_id),
+        name=session.username,
+        role=session.role,
+        audience="otlp-collector",
+    )
+
+
+async def _proxy_otlp(
+    signal: _OtlpSignal,
+    request: Request,
+    session: SessionIdentity,
+) -> Response:
+    """Validiert den Payload und leitet ihn mit gemintetem Token weiter."""
+    gateway = _require(_services_of(request).otel_gateway, "OTel-Gateway")
+    return await _forward_otlp(
+        gateway,
+        signal,
+        request,
+        _settings_of(request).max_otel_payload_bytes,
+        partial(_otlp_bearer_token, request, session),
+    )
+
+
+@otlp_router.post("/otel/v1/traces")
+async def proxy_otlp_traces(
+    request: Request,
+    session: Annotated[SessionIdentity, Depends(require_session)],
+) -> Response:
+    """Leitet einen begrenzten OTLP-Trace-Payload an den Collector weiter."""
+    return await _proxy_otlp("traces", request, session)
+
+
+@otlp_router.post("/otel/v1/metrics")
+async def proxy_otlp_metrics(
+    request: Request,
+    session: Annotated[SessionIdentity, Depends(require_session)],
+) -> Response:
+    """Leitet einen begrenzten OTLP-Metrik-Payload an den Collector weiter."""
+    return await _proxy_otlp("metrics", request, session)
+
+
+@otlp_router.post("/otel/v1/logs")
+async def proxy_otlp_logs(
+    request: Request,
+    session: Annotated[SessionIdentity, Depends(require_session)],
+) -> Response:
+    """Leitet einen begrenzten OTLP-Log-Payload an den Collector weiter."""
+    return await _proxy_otlp("logs", request, session)
+
+
+health_router = APIRouter()
+
+
+@health_router.get("/api/health")
+async def health(request: Request) -> JSONResponse:
+    """Prüft DB, Redis und Collector parallel und meldet Readiness-Details."""
+    services = _services_of(request)
+
+    async def db_probe() -> bool:
+        """Meldet den Datenbank-Status ohne den Gesamtcheck zu blockieren."""
+        return await services.recent_reader.ping() if services.recent_reader is not None else False
+
+    async def mq_probe() -> bool:
+        """Meldet den Redis-Status ohne den Gesamtcheck zu blockieren."""
+        return await services.mq_reader.ping() if services.mq_reader is not None else False
+
+    async def collector_probe() -> CollectorStatus:
+        """Liest den Collector-Status und maskiert Transportfehler."""
+        if services.otel_gateway is None:
+            return CollectorStatus(healthy=False, accepted_spans=0, failed_spans=0)
+        try:
+            return await services.otel_gateway.check_collector_status()
+        except (httpx.HTTPError, OtelGatewayUnavailableError):
+            return CollectorStatus(healthy=False, accepted_spans=0, failed_spans=0)
+
+    db_ok, mq_ok, collector = await asyncio.gather(
+        db_probe(),
+        mq_probe(),
+        collector_probe(),
+    )
+    payload: dict[str, object] = {
+        "status": "ok" if db_ok and mq_ok else "degraded",
+        "db": "ok" if db_ok else "down",
+        "mq": "ok" if mq_ok else "down",
+        "collector_healthy": collector.healthy,
+        "accepted_spans": collector.accepted_spans,
+        "failed_spans": collector.failed_spans,
+        "accepted_metric_points": collector.accepted_metric_points,
+        "accepted_log_records": collector.accepted_log_records,
+    }
+    return JSONResponse(
+        status_code=200 if db_ok and mq_ok else 503,
+        content=payload,
+    )
+
+
+session_router = APIRouter()
+
+
+@session_router.post("/api/login")
+async def login(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, dict[str, str]]:
+    """Prüft die Credentials und setzt Session- sowie CSRF-Cookie.
+
+    Raises:
+        HTTPException: ``429`` bei erschöpftem Versuchsbudget (vor der
+            Credential-Prüfung), ``401`` bei ungültigen Credentials.
+    """
+    services = _services_of(request)
+    repository = _require(services.user_repository, "Nutzer-Repository")
+    store = _require(services.session_store, "Session-Store")
+    limiter = _require(services.login_rate_limiter, "Login-Rate-Limiter")
+    client_host = request.client.host if request.client is not None else "unknown"
+    limiter_key = f"{client_host}|{payload.username.strip().casefold()}"
+    retry_after = limiter.allow(limiter_key)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=_LOGIN_FAILED,
+            headers={"Retry-After": str(max(1, retry_after))},
+        )
+    record = await repository.get_by_username(payload.username)
+    stored_hash = record.password_hash if record is not None else _DUMMY_PASSWORD_HASH
+    password_ok = verify_password(payload.password, stored_hash)
+    if record is None or record.disabled or not password_ok:
+        raise HTTPException(
+            status_code=401,
+            detail=_LOGIN_FAILED,
+            headers=dict(_AUTH_CHALLENGE),
+        )
+    raw_id, csrf_secret = await store.create(record.user_id, record.role)
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    secure = request.url.scheme == "https" or forwarded_proto == "https"
+    response.set_cookie(
+        _SESSION_COOKIE,
+        raw_id,
+        httponly=True,
+        samesite="lax",
+        path="/",
+        secure=secure,
+    )
+    response.set_cookie(
+        _CSRF_COOKIE,
+        csrf_secret,
+        httponly=False,
+        samesite="lax",
+        path="/",
+        secure=secure,
+    )
+    limiter.reset(limiter_key)
+    return {"user": {"name": record.username, "role": record.role}}
+
+
+@session_router.get("/api/session")
+async def read_session(
+    session: Annotated[SessionIdentity, Depends(require_session)],
+) -> dict[str, dict[str, str]]:
+    """Liefert Name und Rolle der angemeldeten Person aus der Session-Abfrage."""
+    return {"user": {"name": session.username, "role": session.role}}
+
+
+@session_router.post("/api/logout", status_code=204)
+async def logout(
+    request: Request,
+    response: Response,
+    _csrf: Annotated[None, Depends(require_csrf)],
+) -> None:
+    """Beendet die Session und löscht beide Cookies."""
+    store = _require(_services_of(request).session_store, "Session-Store")
+    raw_id = request.cookies.get(_SESSION_COOKIE)
+    if raw_id:
+        await store.delete(raw_id)
+    response.delete_cookie(_SESSION_COOKIE, path="/")
+    response.delete_cookie(_CSRF_COOKIE, path="/")
+
+
+admin_router = APIRouter()
+
+
+@admin_router.get("/api/admin/users", response_model=AdminUserListResponse)
+async def list_users(
+    request: Request,
+    _admin: Annotated[SessionIdentity, Depends(require_admin)],
+) -> AdminUserListResponse:
+    """Listet alle Nutzer ohne Passwort-Hashes."""
+    repository = cast(
+        AdminUserRepositoryProtocol,
+        _require(_services_of(request).user_repository, "Nutzer-Repository"),
+    )
+    records = await repository.list_all()
+    return AdminUserListResponse(items=[_public_user(record) for record in records])
+
+
+@admin_router.post(
+    "/api/admin/users",
+    status_code=201,
+    response_model=AdminUserResponse,
+)
+async def create_user(
+    payload: AdminUserCreateRequest,
+    request: Request,
+    _admin: Annotated[SessionIdentity, Depends(require_admin)],
+    _csrf: Annotated[None, Depends(require_csrf)],
+) -> AdminUserResponse:
+    """Legt einen Nutzer mit gehashtem Passwort an."""
+    repository = cast(
+        AdminUserRepositoryProtocol,
+        _require(_services_of(request).user_repository, "Nutzer-Repository"),
+    )
+    record = await repository.create(
+        payload.username,
+        password_tools.hash_password(payload.password),
+        payload.role,
+    )
+    if record is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Der Nutzername ist bereits vergeben.",
+        )
+    return _public_user(record)
+
+
+@admin_router.patch("/api/admin/users/{user_id}", response_model=AdminUserResponse)
+async def update_user(
+    user_id: int,
+    payload: AdminUserUpdateRequest,
+    request: Request,
+    admin: Annotated[SessionIdentity, Depends(require_admin)],
+    _csrf: Annotated[None, Depends(require_csrf)],
+) -> AdminUserResponse:
+    """Ändert Rolle, Status oder Passwort eines Nutzers."""
+    if user_id == admin.user_id and (
+        (payload.role is not None and payload.role != "admin") or payload.disabled is True
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Das eigene Konto kann nicht gesperrt werden.",
+        )
+    services = _services_of(request)
+    repository = cast(
+        AdminUserRepositoryProtocol,
+        _require(services.user_repository, "Nutzer-Repository"),
+    )
+    new_hash = (
+        password_tools.hash_password(payload.password) if payload.password is not None else None
+    )
+    record = await repository.update(
+        user_id,
+        role=payload.role,
+        disabled=payload.disabled,
+        password_hash=new_hash,
+    )
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Der Nutzer wurde nicht gefunden.",
+        )
+    if payload.role is not None or payload.disabled is not None or payload.password is not None:
+        await _invalidate_user_sessions(services, user_id)
+    return _public_user(record)
+
+
+@admin_router.delete("/api/admin/users/{user_id}", status_code=204)
+async def delete_user(
+    user_id: int,
+    request: Request,
+    admin: Annotated[SessionIdentity, Depends(require_admin)],
+    _csrf: Annotated[None, Depends(require_csrf)],
+) -> None:
+    """Löscht einen Nutzer samt seiner Sessions."""
+    if user_id == admin.user_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Das eigene Konto kann nicht gelöscht werden.",
+        )
+    services = _services_of(request)
+    repository = cast(
+        AdminUserRepositoryProtocol,
+        _require(services.user_repository, "Nutzer-Repository"),
+    )
+    if not await repository.delete(user_id):
+        raise HTTPException(
+            status_code=404,
+            detail="Der Nutzer wurde nicht gefunden.",
+        )
+    await _invalidate_user_sessions(services, user_id)
 
 
 def create_frontend_app(
@@ -737,41 +1747,12 @@ def create_frontend_app(
         Konfigurierte FastAPI-Anwendung.
     """
     effective_settings = settings if settings is not None else FrontendSettings.from_env()
-    owns_provider = tracer_provider is None
-    provider = (
-        tracer_provider
-        if tracer_provider is not None
-        else configure_otel(
-            effective_settings.service_name,
-            effective_settings.otlp_grpc_endpoint
-            if effective_settings.enable_trace_export
-            else None,
-            enable_export=effective_settings.enable_trace_export,
-        )
+    runtime = _configure_runtime(
+        effective_settings,
+        tracer_provider,
+        meter_provider,
+        logger_provider,
     )
-    owns_meter_provider = meter_provider is None
-    resolved_meter_provider = meter_provider or configure_otel_metrics(
-        service_name=effective_settings.service_name,
-        otlp_grpc_endpoint=effective_settings.otlp_grpc_endpoint,
-        enable_export=effective_settings.enable_trace_export,
-    )
-    owns_logger_provider = logger_provider is None
-    resolved_logger_provider = logger_provider or configure_otel_logs(
-        service_name=effective_settings.service_name,
-        otlp_grpc_endpoint=effective_settings.otlp_grpc_endpoint,
-        enable_export=effective_settings.enable_trace_export,
-    )
-    logger = ensure_otel_log_handler(_FRONTEND_LOGGER_NAME, resolved_logger_provider)
-    meter = resolved_meter_provider.get_meter(_METER_NAME)
-    requests_counter: Counter = meter.create_counter(
-        "calculator.frontend.requests",
-        unit="1",
-    )
-    mq_wait_histogram: Histogram = meter.create_histogram(
-        "calculator.frontend.mq_wait.duration",
-        unit="ms",
-    )
-
     services = FrontendServices(
         soap_client=soap_client,
         mq_reader=mq_reader,
@@ -799,744 +1780,21 @@ def create_frontend_app(
             token_exchange_rate_limiter,
         )
     )
-
-    @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
-        closers: list[Callable[[], Awaitable[None]]] = []
-        relay: AsyncTcpRelay | None = None
-        try:
-            relay = await _start_runtime(services, effective_settings, provider, closers)
-            repository = services.user_repository
-            if repository is not None:
-                try:
-                    pool = services.db_pool
-                    if pool is not None and hasattr(pool, "acquire"):
-                        # Erst migrieren, dann seeden: der Seed braucht die users-Tabelle.
-                        async with pool.acquire() as connection:  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-                            await ensure_schema_and_seed(
-                                cast(MigrationConnection, connection),
-                                cast(UserCreatorProtocol, repository),
-                                effective_settings.seed_accounts(),
-                                logger,
-                            )
-                    else:
-                        # Ohne Pool (z. B. injiziertes Repository) bleibt es beim
-                        # bisherigen Seed-Verhalten ohne Migration.
-                        await seed_users(
-                            cast(UserCreatorProtocol, repository),
-                            effective_settings.seed_accounts(),
-                            logger,
-                        )
-                except Exception:
-                    # Ein fehlgeschlagener Seed darf den Start nicht verhindern;
-                    # Passwörter und Hashes werden nicht geloggt.
-                    logger.exception("Startnutzer konnten nicht angelegt werden.")
-            yield
-        finally:
-            if relay is not None:
-                await relay.stop()
-            for closer in reversed(closers):
-                await closer()
-            if owns_provider:
-                provider.shutdown()
-            if owns_logger_provider:
-                resolved_logger_provider.shutdown()
-            if owns_meter_provider:
-                resolved_meter_provider.shutdown()
-
     app = FastAPI(
         title="Verteilter Taschenrechner Frontend",
         version=API_VERSION,
-        lifespan=lifespan,
+        lifespan=_build_lifespan(services, effective_settings, runtime),
     )
-
+    app.state.services = services
+    app.state.settings = effective_settings
+    app.state.runtime = runtime
     if effective_settings.enable_instrumentation and owns_runtime:
-        FastAPIInstrumentor.instrument_app(
-            app,
-            tracer_provider=provider,
-            meter_provider=resolved_meter_provider,
-            excluded_urls="/otel/.*,/healthz,/auth/(jwks|workload-token)",
-            exclude_spans=_EXCLUDE_SPANS,
-        )
-        HTTPXClientInstrumentor().instrument(tracer_provider=provider)
-        AsyncPGInstrumentor().instrument(tracer_provider=provider)  # pyright: ignore[reportUnknownMemberType]
-        RedisInstrumentor().instrument(tracer_provider=provider)  # pyright: ignore[reportUnknownMemberType]
-
-    @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
-        """Leichtgewichtiger Prozess-Liveness-Check ohne Abhängigkeiten."""
-        return {"status": "ok"}
-
-    @app.get("/auth/jwks")
-    async def auth_jwks() -> dict[str, Any]:
-        """Veröffentlicht die öffentlichen Signaturschlüssel des Token-Ausstellers.
-
-        Raises:
-            HTTPException: ``503``, solange kein Aussteller gebunden ist.
-        """
-        issuer = _require(services.token_issuer, "Token-Aussteller")
-        return issuer.jwks()
-
-    @app.get("/.well-known/openid-configuration")
-    async def openid_configuration() -> dict[str, Any]:
-        """Veröffentlicht die OIDC-Discovery-Metadaten des Token-Ausstellers.
-
-        Raises:
-            HTTPException: ``503``, solange kein Aussteller gebunden ist.
-        """
-        issuer = cast(
-            DiscoveryIssuer,
-            _require(services.token_issuer, "Token-Aussteller"),
-        )
-        base = issuer.issuer
-        return {
-            "issuer": base,
-            "jwks_uri": f"{base}/auth/jwks",
-            "token_endpoint": f"{base}/auth/workload-token",
-            "grant_types_supported": [_WORKLOAD_TOKEN_GRANT_TYPE],
-            "id_token_signing_alg_values_supported": ["RS256"],
-        }
-
-    @app.post("/auth/workload-token")
-    async def workload_token(request: Request) -> JSONResponse:
-        """Stellt OTLP-Sendern per Client-Credentials ein Collector-Token aus.
-
-        Fehlerantworten folgen dem OAuth-Format nach RFC 6749 §5.2 und sind
-        nicht zwischenspeicherbar.
-        """
-        client_id = effective_settings.otlp_client_id
-        client_secret = effective_settings.otlp_client_secret
-        if not client_id or not client_secret:
-            return _oauth_error(
-                503,
-                "temporarily_unavailable",
-                description="Die OTLP-Client-Anmeldung ist nicht konfiguriert.",
-            )
-        fields = await _urlencoded_form(request)
-        if fields.get("grant_type") != _WORKLOAD_TOKEN_GRANT_TYPE:
-            return _oauth_error(
-                400,
-                "invalid_request",
-                description="Nur der Grant-Typ client_credentials wird unterstützt.",
-            )
-        provided_id = fields.get("client_id", "")
-        provided_secret = fields.get("client_secret", "")
-        id_matches = secrets.compare_digest(provided_id.encode(), client_id.encode())
-        secret_matches = secrets.compare_digest(provided_secret.encode(), client_secret.encode())
-        if not (id_matches and secret_matches):
-            return _oauth_error(
-                401,
-                "invalid_client",
-                headers=dict(_WORKLOAD_TOKEN_CHALLENGE),
-                description=_WORKLOAD_TOKEN_FAILED,
-            )
-        issuer = _require(services.token_issuer, "Token-Aussteller")
-        token = issuer.issue(
-            subject=client_id,
-            name=client_id,
-            role="service",
-            audience=_WORKLOAD_TOKEN_AUDIENCE,
-            scope=_WORKLOAD_TOKEN_SCOPE,
-        )
-        return JSONResponse(
-            status_code=200,
-            content={
-                "access_token": token,
-                "token_type": "Bearer",
-                "expires_in": issuer.ttl_seconds,
-            },
-            headers=_NO_STORE_HEADERS,
-        )
-
-    @app.post("/auth/token-exchange")
-    async def token_exchange(request: Request) -> JSONResponse:
-        """Tauscht ein Backend-Access-Token gegen ein verengtes calcops-Token.
-
-        Nach erfolgreicher Prüfung von Signatur, Claims und Parametern zählt
-        jeder Austausch gegen das Budget des ``sub``-Claims; ein erschöpftes
-        Budget liefert ``429`` mit ``Retry-After``, ohne das bestehende
-        ``400``/``401``-Verhalten zu ändern.
-
-        Args:
-            request: Form-urlencoded RFC-8693-Request.
-
-        Returns:
-            Token-Antwort oder ein einheitlicher OAuth-Fehlerbody.
-
-        Raises:
-            HTTPException: ``503``, solange kein Aussteller gebunden ist, sowie
-                ``413``/``400`` bei Verstößen gegen das Body-Limit.
-        """
-        body = await _read_limited_body(request, _MAX_AUTH_BODY_BYTES)
-        try:
-            fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-        except UnicodeDecodeError:
-            return _oauth_error(400, "invalid_request")
-        grant_type = _form_value(fields, "grant_type")
-        if grant_type is None:
-            return _oauth_error(400, "invalid_request")
-        if grant_type != _TOKEN_EXCHANGE_GRANT_TYPE:
-            return _oauth_error(400, "unsupported_grant_type")
-        issuer = _require(services.token_issuer, "Token-Aussteller")
-        if not isinstance(issuer, TokenIssuer):
-            return _oauth_error(
-                503,
-                "temporarily_unavailable",
-                description="Der Token-Aussteller kann Subjekt-Tokens nicht prüfen.",
-            )
-        subject_token = _form_value(fields, "subject_token")
-        claims: dict[str, Any] | None = None
-        if subject_token:
-            try:
-                claims = issuer.verify_access_token(subject_token, audience="backend")
-            except jwt.InvalidTokenError:
-                claims = None
-        if claims is None:
-            return _oauth_error(401, "invalid_token")
-        if _form_value(fields, "subject_token_type") != _ACCESS_TOKEN_TYPE_URN:
-            return _oauth_error(400, "invalid_request")
-        if _form_value(fields, "audience") != _TOKEN_EXCHANGE_AUDIENCE:
-            return _oauth_error(400, "invalid_target")
-        scope = _form_value(fields, "scope") or _TOKEN_EXCHANGE_SCOPE
-        if scope != _TOKEN_EXCHANGE_SCOPE:
-            return _oauth_error(400, "invalid_scope")
-        limiter = _require(services.token_exchange_rate_limiter, "Token-Exchange-Rate-Limiter")
-        retry_after = limiter.allow(str(claims["sub"]))
-        if retry_after is not None:
-            return _oauth_error(
-                429,
-                "temporarily_unavailable",
-                headers={"Retry-After": str(max(1, retry_after))},
-            )
-        access_token = issuer.issue(
-            subject=str(claims["sub"]),
-            name=str(claims.get("name", "")),
-            role=str(claims.get("role", "")),
-            audience=_TOKEN_EXCHANGE_AUDIENCE,
-            scope=_TOKEN_EXCHANGE_SCOPE,
-        )
-        return JSONResponse(
-            status_code=200,
-            content={
-                "access_token": access_token,
-                "issued_token_type": _ACCESS_TOKEN_TYPE_URN,
-                "token_type": "Bearer",
-                "expires_in": issuer.ttl_seconds,
-                "scope": _TOKEN_EXCHANGE_SCOPE,
-            },
-            headers=_NO_STORE_HEADERS,
-        )
-
-    async def require_session(request: Request) -> SessionIdentity:
-        """Lädt die Session aus dem Cookie oder antwortet mit ``401``.
-
-        Args:
-            request: Eingehender Browser-Request mit ``calc_session``-Cookie.
-
-        Returns:
-            Die geprüfte Session-Identität.
-
-        Raises:
-            HTTPException: ``503`` ohne gebundenen Store, ``401`` bei
-                fehlendem oder ungültigem Cookie.
-        """
-        store = _require(services.session_store, "Session-Store")
-        raw_id = request.cookies.get(_SESSION_COOKIE)
-        if not raw_id:
-            raise _unauthorized()
-        identity = await store.get(raw_id)
-        if identity is None:
-            raise _unauthorized()
-        return identity
-
-    async def require_csrf(
-        request: Request,
-        session: Annotated[SessionIdentity, Depends(require_session)],
-    ) -> None:
-        """Prüft den ``X-CSRF-Token``-Header gegen das Session-Secret.
-
-        Args:
-            request: Eingehender Browser-Request.
-            session: Bereits geprüfte Session-Identität.
-
-        Raises:
-            HTTPException: ``403`` bei fehlendem oder falschem Token.
-        """
-        store = _require(services.session_store, "Session-Store")
-        if not store.validate_csrf(request.headers.get("X-CSRF-Token"), session):
-            raise HTTPException(status_code=403, detail="Das CSRF-Token ist ungültig.")
-
-    async def require_admin(
-        session: Annotated[SessionIdentity, Depends(require_session)],
-    ) -> SessionIdentity:
-        """Erzwingt eine gültige Session mit Admin-Rolle.
-
-        Args:
-            session: Bereits geprüfte Session-Identität.
-
-        Returns:
-            Die Session-Identität der Administration.
-
-        Raises:
-            HTTPException: ``403``, wenn die Rolle nicht ``admin`` ist.
-        """
-        if session.role != "admin":
-            raise HTTPException(
-                status_code=403,
-                detail="Admin-Rechte erforderlich.",
-            )
-        return session
-
-    async def _invalidate_user_sessions(user_id: int) -> None:
-        """Löscht alle Sessions eines Zielnutzers."""
-        store = _require(services.session_store, "Session-Store")
-        await cast(SessionInvalidatorProtocol, store).delete_for_user(user_id)
-
-    async def _otlp_bearer_token(session: SessionIdentity) -> str:
-        """Prüft das Minting-Limit und stellt ein Collector-Token aus.
-
-        Die Session-Abfrage hat Nutzer und Rolle bereits geladen; hier ist kein
-        weiterer Datenbankzugriff nötig.
-
-        Args:
-            session: Bereits geprüfte Session-Identität.
-
-        Returns:
-            Kurzlebiges Token für den OTLP-Collector.
-
-        Raises:
-            HTTPException: ``429`` bei erschöpftem Budget, ``503`` ohne
-                gebundenen Dienst.
-        """
-        limiter = _require(services.otlp_rate_limiter, "OTLP-Rate-Limiter")
-        retry_after = limiter.allow(str(session.user_id))
-        if retry_after is not None:
-            raise HTTPException(
-                status_code=429,
-                detail="Zu viele OTLP-Anfragen.",
-                headers={"Retry-After": str(max(1, retry_after))},
-            )
-        issuer = _require(services.token_issuer, "Token-Aussteller")
-        return issuer.issue(
-            subject=str(session.user_id),
-            name=session.username,
-            role=session.role,
-            audience="otlp-collector",
-        )
-
-    async def _proxy_otlp(
-        signal: _OtlpSignal,
-        request: Request,
-        session: SessionIdentity,
-    ) -> Response:
-        """Validiert den Payload und leitet ihn mit gemintetem Token weiter."""
-        gateway = _require(services.otel_gateway, "OTel-Gateway")
-        return await _forward_otlp(
-            gateway,
-            signal,
-            request,
-            effective_settings.max_otel_payload_bytes,
-            partial(_otlp_bearer_token, session),
-        )
-
-    @app.post("/api/calculate", response_model=CalculationRecord)
-    async def calculate(
-        payload: CalculateApiRequest,
-        session: Annotated[SessionIdentity, Depends(require_session)],
-        _csrf: Annotated[None, Depends(require_csrf)],
-    ) -> CalculationRecord:
-        """Führt eine Berechnung über SOAP und den Redis-Stream aus."""
-        soap = _require(services.soap_client, "SOAP-Client")
-        mq = _require(services.mq_reader, "Redis-Stream-Reader")
-        issuer = _require(services.token_issuer, "Token-Aussteller")
-        bearer_token = issuer.issue(
-            subject=str(session.user_id),
-            name=session.username,
-            role=session.role,
-            audience="backend",
-        )
-        calculation_id = uuid4()
-        command = SubmitCalculationCommand(
-            calculation_id=calculation_id,
-            operand_a=payload.operand_a,
-            operator=payload.operator,
-            operand_b=payload.operand_b,
-        )
-        logger.info(
-            "Berechnungsanfrage empfangen: operator=%s calculation_id=%s",
-            payload.operator,
-            calculation_id,
-        )
-        outcome = "error"
-        try:
-            try:
-                await soap.submit_calculation(command, bearer_token)
-            except SoapClientFaultError as exc:
-                outcome = "rejected"
-                logger.warning(
-                    "Backend hat die Berechnung abgelehnt: calculation_id=%s detail=%s",
-                    calculation_id,
-                    exc,
-                )
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Das Backend hat die Berechnung abgelehnt: {exc}",
-                ) from exc
-            except SoapServerFaultError as exc:
-                retry_after = exc.retry_after if exc.retry_after is not None else 5
-                logger.error(
-                    "SOAP-Backend überlastet: calculation_id=%s detail=%s",
-                    calculation_id,
-                    exc,
-                )
-                raise HTTPException(
-                    status_code=503,
-                    detail=f"Das SOAP-Backend ist überlastet: {exc}",
-                    headers={"Retry-After": str(retry_after)},
-                ) from exc
-            except (SoapTransportError, SoapEnvelopeError) as exc:
-                logger.error(
-                    "SOAP-Aufruf an das Backend fehlgeschlagen: calculation_id=%s detail=%s",
-                    calculation_id,
-                    exc,
-                )
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Der SOAP-Aufruf an das Backend ist fehlgeschlagen: {exc}",
-                ) from exc
-
-            mq_started = time.perf_counter()
-            try:
-                record = await mq.await_result(
-                    calculation_id,
-                    timeout_ms=effective_settings.mq_timeout_ms,
-                )
-            except BackendComputationError as exc:
-                logger.error(
-                    "Backend-Berechnung fehlgeschlagen: calculation_id=%s detail=%s",
-                    calculation_id,
-                    exc,
-                )
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Die Backend-Berechnung ist fehlgeschlagen: {exc}",
-                ) from exc
-            except ResultTimeoutError as exc:
-                outcome = "timeout"
-                logger.warning(
-                    "Zeitüberschreitung beim Warten auf das Ergebnis: calculation_id=%s",
-                    calculation_id,
-                )
-                raise HTTPException(
-                    status_code=504,
-                    detail="Beim Warten auf das Berechnungsergebnis ist eine "
-                    "Zeitüberschreitung aufgetreten.",
-                ) from exc
-            except ResultStreamUnavailableError as exc:
-                logger.error(
-                    "Redis-Stream nicht erreichbar: calculation_id=%s detail=%s",
-                    calculation_id,
-                    exc,
-                )
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Der Redis-Stream ist nicht erreichbar: {exc}",
-                ) from exc
-            finally:
-                mq_wait_histogram.record(
-                    (time.perf_counter() - mq_started) * 1000,
-                    {"operator": payload.operator},
-                )
-
-            outcome = "ok"
-            logger.info(
-                "Berechnungsergebnis empfangen: calculation_id=%s result=%s",
-                calculation_id,
-                record.result,
-            )
-            return record
-        finally:
-            requests_counter.add(
-                1,
-                {"operator": payload.operator, "outcome": outcome},
-            )
-
-    @app.get("/api/history")
-    async def get_recent_records(
-        session: Annotated[SessionIdentity, Depends(require_session)],
-    ) -> dict[str, list[CalculationRecord]]:
-        """Liefert die für die Session sichtbare Historie aus PostgreSQL."""
-        reader = _require(services.recent_reader, "Historien-Reader")
-        records = await reader.fetch_history(
-            role=session.role,
-            owner_sub=str(session.user_id),
-        )
-        return {"items": records}
-
-    @app.get("/api/results/{result_id}", response_model=CalculationRecord)
-    async def get_result(
-        result_id: UUID,
-        session: Annotated[SessionIdentity, Depends(require_session)],
-    ) -> CalculationRecord:
-        """Liefert einen einzelnen sichtbaren Eintrag oder eine einheitliche ``404``.
-
-        Raises:
-            HTTPException: ``404``, wenn der Eintrag unbekannt oder nicht
-                sichtbar ist; die Fälle sind bewusst nicht unterscheidbar.
-        """
-        reader = _require(services.recent_reader, "Historien-Reader")
-        record = await reader.fetch_by_id(
-            result_id,
-            session.role,
-            str(session.user_id),
-        )
-        if record is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Der Eintrag wurde nicht gefunden.",
-            )
-        return record
-
-    @app.post("/otel/v1/traces")
-    async def proxy_otlp_traces(
-        request: Request,
-        session: Annotated[SessionIdentity, Depends(require_session)],
-    ) -> Response:
-        """Leitet einen begrenzten OTLP-Trace-Payload an den Collector weiter."""
-        return await _proxy_otlp("traces", request, session)
-
-    @app.post("/otel/v1/metrics")
-    async def proxy_otlp_metrics(
-        request: Request,
-        session: Annotated[SessionIdentity, Depends(require_session)],
-    ) -> Response:
-        """Leitet einen begrenzten OTLP-Metrik-Payload an den Collector weiter."""
-        return await _proxy_otlp("metrics", request, session)
-
-    @app.post("/otel/v1/logs")
-    async def proxy_otlp_logs(
-        request: Request,
-        session: Annotated[SessionIdentity, Depends(require_session)],
-    ) -> Response:
-        """Leitet einen begrenzten OTLP-Log-Payload an den Collector weiter."""
-        return await _proxy_otlp("logs", request, session)
-
-    @app.get("/api/health")
-    async def health() -> JSONResponse:
-        """Prüft DB, Redis und Collector parallel und meldet Readiness-Details."""
-
-        async def db_probe() -> bool:
-            """Meldet den Datenbank-Status ohne den Gesamtcheck zu blockieren."""
-            return (
-                await services.recent_reader.ping() if services.recent_reader is not None else False
-            )
-
-        async def mq_probe() -> bool:
-            """Meldet den Redis-Status ohne den Gesamtcheck zu blockieren."""
-            return await services.mq_reader.ping() if services.mq_reader is not None else False
-
-        async def collector_probe() -> CollectorStatus:
-            """Liest den Collector-Status und maskiert Transportfehler."""
-            if services.otel_gateway is None:
-                return CollectorStatus(healthy=False, accepted_spans=0, failed_spans=0)
-            try:
-                return await services.otel_gateway.check_collector_status()
-            except (httpx.HTTPError, OtelGatewayUnavailableError):
-                return CollectorStatus(healthy=False, accepted_spans=0, failed_spans=0)
-
-        db_ok, mq_ok, collector = await asyncio.gather(
-            db_probe(),
-            mq_probe(),
-            collector_probe(),
-        )
-        payload: dict[str, object] = {
-            "status": "ok" if db_ok and mq_ok else "degraded",
-            "db": "ok" if db_ok else "down",
-            "mq": "ok" if mq_ok else "down",
-            "collector_healthy": collector.healthy,
-            "accepted_spans": collector.accepted_spans,
-            "failed_spans": collector.failed_spans,
-            "accepted_metric_points": collector.accepted_metric_points,
-            "accepted_log_records": collector.accepted_log_records,
-        }
-        return JSONResponse(
-            status_code=200 if db_ok and mq_ok else 503,
-            content=payload,
-        )
-
-    @app.post("/api/login")
-    async def login(
-        payload: LoginRequest,
-        request: Request,
-        response: Response,
-    ) -> dict[str, dict[str, str]]:
-        """Prüft die Credentials und setzt Session- sowie CSRF-Cookie.
-
-        Raises:
-            HTTPException: ``429`` bei erschöpftem Versuchsbudget (vor der
-                Credential-Prüfung), ``401`` bei ungültigen Credentials.
-        """
-        repository = _require(services.user_repository, "Nutzer-Repository")
-        store = _require(services.session_store, "Session-Store")
-        limiter = _require(services.login_rate_limiter, "Login-Rate-Limiter")
-        client_host = request.client.host if request.client is not None else "unknown"
-        limiter_key = f"{client_host}|{payload.username.strip().casefold()}"
-        retry_after = limiter.allow(limiter_key)
-        if retry_after is not None:
-            raise HTTPException(
-                status_code=429,
-                detail=_LOGIN_FAILED,
-                headers={"Retry-After": str(max(1, retry_after))},
-            )
-        record = await repository.get_by_username(payload.username)
-        stored_hash = record.password_hash if record is not None else _DUMMY_PASSWORD_HASH
-        password_ok = verify_password(payload.password, stored_hash)
-        if record is None or record.disabled or not password_ok:
-            raise HTTPException(
-                status_code=401,
-                detail=_LOGIN_FAILED,
-                headers=dict(_AUTH_CHALLENGE),
-            )
-        raw_id, csrf_secret = await store.create(record.user_id, record.role)
-        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-        secure = request.url.scheme == "https" or forwarded_proto == "https"
-        response.set_cookie(
-            _SESSION_COOKIE,
-            raw_id,
-            httponly=True,
-            samesite="lax",
-            path="/",
-            secure=secure,
-        )
-        response.set_cookie(
-            _CSRF_COOKIE,
-            csrf_secret,
-            httponly=False,
-            samesite="lax",
-            path="/",
-            secure=secure,
-        )
-        limiter.reset(limiter_key)
-        return {"user": {"name": record.username, "role": record.role}}
-
-    @app.get("/api/session")
-    async def read_session(
-        session: Annotated[SessionIdentity, Depends(require_session)],
-    ) -> dict[str, dict[str, str]]:
-        """Liefert Name und Rolle der angemeldeten Person aus der Session-Abfrage."""
-        return {"user": {"name": session.username, "role": session.role}}
-
-    @app.post("/api/logout", status_code=204)
-    async def logout(
-        request: Request,
-        response: Response,
-        _csrf: Annotated[None, Depends(require_csrf)],
-    ) -> None:
-        """Beendet die Session und löscht beide Cookies."""
-        store = _require(services.session_store, "Session-Store")
-        raw_id = request.cookies.get(_SESSION_COOKIE)
-        if raw_id:
-            await store.delete(raw_id)
-        response.delete_cookie(_SESSION_COOKIE, path="/")
-        response.delete_cookie(_CSRF_COOKIE, path="/")
-
-    @app.get("/api/admin/users", response_model=AdminUserListResponse)
-    async def list_users(
-        _admin: Annotated[SessionIdentity, Depends(require_admin)],
-    ) -> AdminUserListResponse:
-        """Listet alle Nutzer ohne Passwort-Hashes."""
-        repository = cast(
-            AdminUserRepositoryProtocol,
-            _require(services.user_repository, "Nutzer-Repository"),
-        )
-        records = await repository.list_all()
-        return AdminUserListResponse(items=[_public_user(record) for record in records])
-
-    @app.post(
-        "/api/admin/users",
-        status_code=201,
-        response_model=AdminUserResponse,
-    )
-    async def create_user(
-        payload: AdminUserCreateRequest,
-        _admin: Annotated[SessionIdentity, Depends(require_admin)],
-        _csrf: Annotated[None, Depends(require_csrf)],
-    ) -> AdminUserResponse:
-        """Legt einen Nutzer mit gehashtem Passwort an."""
-        repository = cast(
-            AdminUserRepositoryProtocol,
-            _require(services.user_repository, "Nutzer-Repository"),
-        )
-        record = await repository.create(
-            payload.username,
-            password_tools.hash_password(payload.password),
-            payload.role,
-        )
-        if record is None:
-            raise HTTPException(
-                status_code=409,
-                detail="Der Nutzername ist bereits vergeben.",
-            )
-        return _public_user(record)
-
-    @app.patch("/api/admin/users/{user_id}", response_model=AdminUserResponse)
-    async def update_user(
-        user_id: int,
-        payload: AdminUserUpdateRequest,
-        admin: Annotated[SessionIdentity, Depends(require_admin)],
-        _csrf: Annotated[None, Depends(require_csrf)],
-    ) -> AdminUserResponse:
-        """Ändert Rolle, Status oder Passwort eines Nutzers."""
-        if user_id == admin.user_id and (
-            (payload.role is not None and payload.role != "admin") or payload.disabled is True
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Das eigene Konto kann nicht gesperrt werden.",
-            )
-        repository = cast(
-            AdminUserRepositoryProtocol,
-            _require(services.user_repository, "Nutzer-Repository"),
-        )
-        new_hash = (
-            password_tools.hash_password(payload.password) if payload.password is not None else None
-        )
-        record = await repository.update(
-            user_id,
-            role=payload.role,
-            disabled=payload.disabled,
-            password_hash=new_hash,
-        )
-        if record is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Der Nutzer wurde nicht gefunden.",
-            )
-        if payload.role is not None or payload.disabled is not None or payload.password is not None:
-            await _invalidate_user_sessions(user_id)
-        return _public_user(record)
-
-    @app.delete("/api/admin/users/{user_id}", status_code=204)
-    async def delete_user(
-        user_id: int,
-        admin: Annotated[SessionIdentity, Depends(require_admin)],
-        _csrf: Annotated[None, Depends(require_csrf)],
-    ) -> None:
-        """Löscht einen Nutzer samt seiner Sessions."""
-        if user_id == admin.user_id:
-            raise HTTPException(
-                status_code=400,
-                detail="Das eigene Konto kann nicht gelöscht werden.",
-            )
-        repository = cast(
-            AdminUserRepositoryProtocol,
-            _require(services.user_repository, "Nutzer-Repository"),
-        )
-        if not await repository.delete(user_id):
-            raise HTTPException(
-                status_code=404,
-                detail="Der Nutzer wurde nicht gefunden.",
-            )
-        await _invalidate_user_sessions(user_id)
-
+        _instrument_app(app, runtime)
+    app.include_router(public_router)
+    app.include_router(token_exchange_router)
+    app.include_router(calculation_router)
+    app.include_router(otlp_router)
+    app.include_router(health_router)
+    app.include_router(session_router)
+    app.include_router(admin_router)
     return app
