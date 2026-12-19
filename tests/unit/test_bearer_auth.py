@@ -14,6 +14,7 @@ import base64
 import json
 from typing import Any, cast
 
+import httpx
 import jwt
 import pytest
 from jwt.algorithms import RSAAlgorithm
@@ -23,6 +24,7 @@ from services.shared.bearer_auth import (
     BearerTokenValidator,
     InsufficientScopeError,
     InvalidTokenError,
+    JwksKeyResolver,
     StaticKeyResolver,
     TokenAuthError,
     TokenIdentity,
@@ -226,3 +228,87 @@ def test_error_types_share_token_auth_base() -> None:
     """Beide Fehlerarten sind als ``TokenAuthError`` fangbar."""
     assert issubclass(InvalidTokenError, TokenAuthError)
     assert issubclass(InsufficientScopeError, TokenAuthError)
+
+
+class _FakeClock:
+    """Steuerbare Uhr für Zeitabhängigkeiten im Resolver."""
+
+    def __init__(self, now: float = 1000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+_JWKS_URL = "http://frontend:8000/.well-known/jwks.json"
+
+
+def _jwks_response(issuer: TokenIssuer) -> httpx.Response:
+    """Baut eine erfolgreiche JWKS-Antwort für einen Aussteller."""
+    return httpx.Response(200, json=issuer.jwks())
+
+
+def test_repeated_unknown_kid_triggers_at_most_one_jwks_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wiederholte unbekannte ``kid``s lösen innerhalb der Abkühlzeit nur einen Abruf aus."""
+    clock = _FakeClock()
+    fetches: list[str] = []
+
+    def fake_get(url: str, *, timeout: float) -> httpx.Response:
+        fetches.append(url)
+        return _jwks_response(_issuer())
+
+    monkeypatch.setattr("services.shared.bearer_auth.httpx.get", fake_get)
+    resolver = JwksKeyResolver(_JWKS_URL, clock=clock)
+
+    for index in range(5):
+        assert resolver.resolve(f"unbekannt-{index}") is None
+
+    assert len(fetches) == 1
+
+
+def test_reload_after_cooldown_sees_rotated_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nach Ablauf der Abkühlzeit macht ein erneuter Abruf einen rotierten Schlüssel sichtbar."""
+    clock = _FakeClock()
+    old_issuer = _issuer()
+    new_issuer = _issuer()
+    responses = [_jwks_response(old_issuer), _jwks_response(new_issuer)]
+    fetches: list[str] = []
+
+    def fake_get(url: str, *, timeout: float) -> httpx.Response:
+        fetches.append(url)
+        return responses[min(len(fetches) - 1, len(responses) - 1)]
+
+    monkeypatch.setattr("services.shared.bearer_auth.httpx.get", fake_get)
+    resolver = JwksKeyResolver(_JWKS_URL, clock=clock)
+
+    assert resolver.resolve("unbekannt") is None
+    assert resolver.resolve("unbekannt-2") is None
+    assert len(fetches) == 1
+
+    clock.advance(3600)
+
+    assert resolver.resolve(new_issuer.kid) is not None
+    assert len(fetches) == 2
+
+
+def test_network_failure_is_fail_closed_and_throttled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ein Netzwerkfehler liefert ``None`` und wird ebenfalls gedrosselt."""
+    clock = _FakeClock()
+    fetches: list[str] = []
+
+    def failing_get(url: str, *, timeout: float) -> httpx.Response:
+        fetches.append(url)
+        raise httpx.ConnectError("Aussteller nicht erreichbar")
+
+    monkeypatch.setattr("services.shared.bearer_auth.httpx.get", failing_get)
+    resolver = JwksKeyResolver(_JWKS_URL, clock=clock)
+
+    for index in range(5):
+        assert resolver.resolve(f"unbekannt-{index}") is None
+
+    assert len(fetches) == 1
