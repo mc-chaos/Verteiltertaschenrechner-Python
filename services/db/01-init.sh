@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linting: shellcheck services/db/01-init.sh
-# Testing: pytest tests/e2e/
+# Testing: keine direkten Tests; indirekt über tests/e2e/ (Stack-Start führt das Init-Skript im DB-Container aus)
 # Frameworks: shellcheck, postgresql
 set -euo pipefail
 
