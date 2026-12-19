@@ -118,6 +118,9 @@ _SESSION_COOKIE = "calc_session"
 _CSRF_COOKIE = "calc_csrf"
 _LOGIN_FAILED = "Anmeldung fehlgeschlagen."
 _AUTH_CHALLENGE = {"WWW-Authenticate": "Session"}
+# Konstanter Dummy-Hash: unbekannte Nutzer durchlaufen dieselbe teure
+# Argon2-Verifikation wie bekannte, damit die Laufzeit nichts verrät.
+_DUMMY_PASSWORD_HASH = password_tools.hash_password("dummy-password-for-timing")
 _WORKLOAD_TOKEN_GRANT_TYPE = "client_credentials"
 _WORKLOAD_TOKEN_AUDIENCE = "otlp-collector"
 _WORKLOAD_TOKEN_SCOPE = "otlp.export"
@@ -1340,11 +1343,9 @@ def create_frontend_app(
                 headers={"Retry-After": str(max(1, retry_after))},
             )
         record = await repository.get_by_username(payload.username)
-        if (
-            record is None
-            or record.disabled
-            or not verify_password(payload.password, record.password_hash)
-        ):
+        stored_hash = record.password_hash if record is not None else _DUMMY_PASSWORD_HASH
+        password_ok = verify_password(payload.password, stored_hash)
+        if record is None or record.disabled or not password_ok:
             raise HTTPException(
                 status_code=401,
                 detail=_LOGIN_FAILED,
