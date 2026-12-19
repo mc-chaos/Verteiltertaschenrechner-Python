@@ -136,6 +136,108 @@ async def test_calculate_maps_soap_envelope_error_to_502() -> None:
     assert response.status_code == 502
 
 
+async def test_calculate_maps_backend_auth_fault_to_502_not_422() -> None:
+    """Ein abgelehntes Dienst-Token (401-SOAP-Fault) ergibt 502, nicht 422."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            401,
+            content=build_soap_fault_xml("soapenv:Client", "Ungültiges Dienst-Token oder Scope."),
+            headers={"content-type": "text/xml"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        app = make_app(soap=soap)
+
+        async with client(app) as frontend_client:
+            response = await frontend_client.post(
+                "/api/calculate",
+                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+            )
+
+    assert response.status_code == 502, response.text
+    body = cast(dict[str, object], response.json())
+    assert "detail" in body
+
+
+async def test_calculate_maps_backend_forbidden_fault_to_502() -> None:
+    """Ein 403-SOAP-Fault (fehlender Scope) ergibt 502, nicht 422."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            content=build_soap_fault_xml("soapenv:Client", "Scope fehlt."),
+            headers={"content-type": "text/xml"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        app = make_app(soap=soap)
+
+        async with client(app) as frontend_client:
+            response = await frontend_client.post(
+                "/api/calculate",
+                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+            )
+
+    assert response.status_code == 502, response.text
+    body = cast(dict[str, object], response.json())
+    assert "detail" in body
+
+
+async def test_calculate_maps_backend_http_401_without_fault_to_502() -> None:
+    """Ein nacktes HTTP 401 des Backends gilt als Auth-Fehler (502), nicht als 422."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            401,
+            content=(
+                b'<?xml version="1.0" encoding="utf-8"?>'
+                b'<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">'
+                b"<soapenv:Body/></soapenv:Envelope>"
+            ),
+            headers={"content-type": "text/xml"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        app = make_app(soap=soap)
+
+        async with client(app) as frontend_client:
+            response = await frontend_client.post(
+                "/api/calculate",
+                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+            )
+
+    assert response.status_code == 502, response.text
+
+
+async def test_calculate_keeps_genuine_client_fault_as_422() -> None:
+    """Ein echter Client-Fault (400) bleibt ein 422-Eingabefehler."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            content=build_soap_fault_xml("soapenv:Client", "Null ist nicht erlaubt."),
+            headers={"content-type": "text/xml"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        app = make_app(soap=soap)
+
+        async with client(app) as frontend_client:
+            response = await frontend_client.post(
+                "/api/calculate",
+                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+            )
+
+    assert response.status_code == 422, response.text
+    body = cast(dict[str, object], response.json())
+    assert "Null ist nicht erlaubt." in str(body["detail"])
+
+
 async def test_calculate_maps_backend_overload_to_503_with_retry_after() -> None:
     """Ein HTTP-503 des Backends wird auf 503 mit dessen Retry-After abgebildet.
 

@@ -78,6 +78,36 @@ async def test_soap_client_maps_fault_response_to_client_fault() -> None:
             await soap_client.submit_calculation(command, _BEARER_VALUE)
 
 
+async def test_soap_client_does_not_classify_auth_fault_as_client_fault() -> None:
+    """Ein 401-Auth-Fault ist kein fachlicher Client-Fault (kein 422)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            401,
+            content=build_soap_fault_xml("soapenv:Client", "Ungültiges Dienst-Token."),
+            headers={"content-type": "text/xml"},
+        )
+
+    command = SubmitCalculationCommand(
+        calculation_id=uuid4(),
+        operand_a="1",
+        operator="+",
+        operand_b="2",
+    )
+    error: Exception | None = None
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        soap_client = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        try:
+            await soap_client.submit_calculation(command, _BEARER_VALUE)
+        except Exception as exc:  # jede Fehlerklasse außer Client-Fault ist zulässig
+            error = exc
+
+    assert error is not None, "Ein 401-Auth-Fault muss einen Fehler auslösen."
+    assert not isinstance(error, SoapClientFaultError), (
+        f"Ein 401-Auth-Fault wurde als fachlicher Client-Fault klassifiziert: {error!r}"
+    )
+
+
 async def test_soap_client_maps_server_fault_to_envelope_error() -> None:
     """Ein ``soapenv:Server``-Fault wird als ``SoapEnvelopeError`` (502) gemeldet."""
 
