@@ -11,14 +11,30 @@ import httpx
 from services.shared.models import SubmitCalculationCommand
 from services.shared.soap_protocol import (
     SOAP_ACTION_SUBMIT,
+    SoapClientFaultError,
     SoapEnvelopeError,
     build_submit_request_xml,
     parse_submit_response_or_fault,
 )
 
+_AUTH_HTTP_STATUS = frozenset({401, 403})
+_AUTH_FAULT_HINTS = ("token", "scope", "unauthorized", "forbidden", "authent")
+
 
 class SoapTransportError(RuntimeError):
     """Der HTTP-Transport zum SOAP-Backend ist fehlgeschlagen."""
+
+
+class SoapAuthFaultError(RuntimeError):
+    """Das Backend hat das Dienst-Token oder den Scope abgelehnt."""
+
+
+def _is_auth_fault(status_code: int, message: str) -> bool:
+    """Erkennt Auth-Fehler an HTTP-Status oder Fault-Text."""
+    if status_code in _AUTH_HTTP_STATUS:
+        return True
+    lowered = message.lower()
+    return any(hint in lowered for hint in _AUTH_FAULT_HINTS)
 
 
 def _retry_after_seconds(value: str | None) -> int | None:
@@ -75,8 +91,10 @@ class BackendSoapClient:
             bearer_token: Kurzlebiges, vom Frontend ausgestelltes RS256-Token.
 
         Raises:
-            SoapClientFaultError: Wenn das Backend einen SOAP-Fault oder einen
-                fachlichen Fehlerstatus meldet.
+            SoapAuthFaultError: Wenn das Backend das Dienst-Token oder den
+                Scope ablehnt (HTTP 401/403 oder Auth-Fault-Text).
+            SoapClientFaultError: Wenn das Backend einen fachlichen
+                Client-Fault meldet.
             SoapEnvelopeError: Wenn die Antwort strukturell ungültig ist, eine
                 andere ``calculation_id`` enthält oder nicht ``202`` ist.
             SoapTransportError: Wenn die HTTP-Verbindung fehlschlägt.
@@ -97,11 +115,18 @@ class BackendSoapClient:
                 f"SOAP-Aufruf an {self._endpoint_url} ist fehlgeschlagen."
             ) from exc
 
-        accepted_id = parse_submit_response_or_fault(
-            response.status_code,
-            response.content,
-            retry_after=_retry_after_seconds(response.headers.get("retry-after")),
-        )
+        try:
+            accepted_id = parse_submit_response_or_fault(
+                response.status_code,
+                response.content,
+                retry_after=_retry_after_seconds(response.headers.get("retry-after")),
+            )
+        except SoapClientFaultError as exc:
+            if _is_auth_fault(response.status_code, str(exc)):
+                raise SoapAuthFaultError(
+                    f"Das Backend hat das Dienst-Token oder den Scope abgelehnt: {exc}"
+                ) from exc
+            raise
         if accepted_id != cmd.calculation_id:
             raise SoapEnvelopeError(
                 "Die SOAP-Antwort bestätigt eine andere calculation_id als gesendet."

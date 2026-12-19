@@ -85,6 +85,7 @@ from services.frontend.recent_records import (
 from services.frontend.soap_client import (
     BackendSoapClient,
     BackendSoapClientProtocol,
+    SoapAuthFaultError,
     SoapTransportError,
 )
 from services.shared.db_pool import reset_stateless_pg_connection
@@ -1263,6 +1264,16 @@ async def calculate(
                 status_code=503,
                 detail=f"Das SOAP-Backend ist überlastet: {exc}",
                 headers={"Retry-After": str(retry_after)},
+            ) from exc
+        except SoapAuthFaultError as exc:
+            runtime.logger.error(
+                "SOAP-Backend hat das Dienst-Token abgelehnt: calculation_id=%s detail=%s",
+                calculation_id,
+                exc,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=f"Der SOAP-Aufruf an das Backend ist fehlgeschlagen: {exc}",
             ) from exc
         except (SoapTransportError, SoapEnvelopeError) as exc:
             runtime.logger.error(
