@@ -54,7 +54,8 @@ In der Umsetzung sind zwei Punkte hinzugekommen, die diese Aussage präzisieren:
 - **Positiv:** Nginx-Metriken sind ohne zusätzlichen exponierten Port erfassbar;
   der einzige Host-Port bleibt bei `webui`.
 - **Positiv:** Anwendungs- und Infrastruktur-Telemetrie sind authentifiziert und
-  verschlüsselt; die DB-Telemetrie funktioniert ohne Token-Refresh. Nginx-Spans
+  verschlüsselt (der Workload-Token-Abruf beim Frontend selbst nicht, siehe
+  Sicherheit); die DB-Telemetrie funktioniert ohne Token-Refresh. Nginx-Spans
   erreichen den Collector ebenfalls ohne Token-Erneuerung im Nginx-Exporter.
 - **Negativ:** Die Aussage aus ADR-003 („`edge_net` enthält ausschließlich
   `webui` und `frontend`") gilt nicht mehr wörtlich und muss an dieser Stelle
@@ -63,8 +64,13 @@ In der Umsetzung sind zwei Punkte hinzugekommen, die diese Aussage präzisieren:
   der internen Netztrennung und daran, dass die Ports nie am Host veröffentlicht
   werden – nicht an einer Beschränkung auf das `core_net`: Da der Collector auch
   im `edge_net` hängt, sind beide technisch auch aus `edge_net` erreichbar.
-  Zusätzlich nimmt das Frontend-Relay auf `4317` Klartext ohne Token an. Das
-  Restrisiko ist im [Threat Model](../security.md) benannt.
+  Zusätzlich nimmt das Frontend-Relay auf `4317` Klartext ohne Token an.
+  Auch der Workload-Token-Abruf der Sender
+  (`POST http://frontend:8000/auth/workload-token`, Client-Credentials) läuft
+  ohne TLS über das interne Netz; Client-Secret und Token sind dort im
+  Klartext sichtbar. Getragen wird das, weil die Tokens kurzlebig (60 s) sind
+  und das Frontend keinen Host-Port veröffentlicht. Das Restrisiko ist im
+  [Threat Model](../security.md) benannt.
 - **Auflage:** Die Erreichbarkeit von `4319` und `4320` aus dem `edge_net` sowie
   der Klartext-Relay-Listener auf `4317` werden neu bewertet, sobald weitere
   Container ins `edge_net` kommen oder einer der Eingänge abgesichert werden

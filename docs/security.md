@@ -81,12 +81,14 @@ OTLP-Ingest-Pfade `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs`.
 
 ## Gehärteter OTLP-Pfad
 
-`POST /otel/v1/traces` ist auf exakte Methode (`POST`) beschränkt, akzeptiert
-maximal 256 KiB und ist mit `30r/s` sowie `burst=60 nodelay` rate-limitiert.
-Das Rate-Limit verwendet eine eigene Zone. Nicht-`POST`-Aufrufe und zu große
-Payloads werden am Gateway abgewiesen, bevor sie den Collector erreichen.
-Für diesen Ingest-Pfad sind Nginx-Tracing und die Verarbeitung des Trace-Kontexts
-abgeschaltet. Alle anderen Pfade unter `/otel/` antworten unmittelbar mit HTTP
+Die drei Ingest-Pfade `POST /otel/v1/traces`, `POST /otel/v1/metrics` und
+`POST /otel/v1/logs` sind auf exakte Methode (`POST`) beschränkt, akzeptieren
+jeweils maximal 256 KiB und sind mit `30r/s` sowie `burst=60 nodelay`
+rate-limitiert. Das Rate-Limit verwendet eine eigene Zone, die sich alle drei
+Signalpfade teilen. Nicht-`POST`-Aufrufe und zu große Payloads werden am
+Gateway abgewiesen, bevor sie den Collector erreichen. Für diese Ingest-Pfade
+sind Nginx-Tracing und die Verarbeitung des Trace-Kontexts abgeschaltet. Alle
+anderen Pfade unter `/otel/` antworten unmittelbar mit HTTP
 `404` und fallen weder auf `location /` zurück noch erzeugen sie Nginx-Spans.
 
 Hinweis zu [ADR-003](adr/ADR-003-single-port-otel-gateway.md): Die dort
@@ -217,6 +219,19 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
   weiterleitet; eingespeiste Traces sind nicht kryptografisch an den Sender
   gebunden ([Observability](observability.md),
   [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md)).
+- **Workload-Token-Abruf über Klartext-HTTP:** Die OTLP-Sender (`frontend`,
+  `backend`, `calcops`) holen ihr Workload-Token per Client-Credentials von
+  `http://frontend:8000/auth/workload-token` (`OTLP_TOKEN_URL`); Client-ID,
+  Client-Secret und das ausgestellte Token reisen dabei unverschlüsselt durch
+  das Container-Netz, während der Collector-Eingang selbst TLS verwendet. Das
+  Restrisiko wird bewusst getragen: Die Tokens sind kurzlebig (60 s), das
+  Frontend hat keinen Host-Port, und der Verkehr bleibt auf `core_net` und
+  `edge_net` beschränkt. Wer dort Verkehr mitschneiden oder einen Container
+  kompromittieren kann, liest Client-Secret und Tokens im Klartext; das
+  Client-Secret selbst ist langlebig und nur durch die Host-Dateirechte
+  geschützt. TLS am Token-Endpunkt oder eine kurzlebigere, rotierende
+  Client-Anmeldung bleibt offen
+  ([Auth](auth.md#restrisiken-und-offene-punkte)).
 - **Collector im `edge_net` und `stub_status` auf `8081`:** Nur so sind die
   Nginx-Performance-Metriken scrapebar. `8081` ist nicht am Host veröffentlicht,
   und die Location ist exakt begrenzt; es entsteht keine neue Host-Fläche.

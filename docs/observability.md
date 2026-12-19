@@ -82,11 +82,25 @@ Telemetrie somit keine zusätzlichen Ingest- oder Weiterleitungs-Spans.
   deaktiviert. Details zur Umschaltung stehen unter
   [Debugging mit `otel-mcp`](#debugging-mit-otel-mcp).
 
-Der Trace-Filter verwirft Spans für `/healthz`, sowohl anhand der URL-Attribute
-(`url.path`, `http.target`, `http.route`) als auch anhand des Span-Namens. Damit
-werden auch ASGI-Unterspans wie `GET /healthz http send` herausgefiltert. Der
-Filter ist ausschließlich in der `traces`-Pipeline eingebunden; Metriken und
-Logs durchlaufen ihn nicht.
+Der Trace-Filter `filter/drop_healthz` ist ausschließlich in der
+`traces`-Pipeline eingebunden; Metriken und Logs durchlaufen ihn nicht. Trotz
+seines Namens verwirft er neben Health- auch SQL-Probe-Spans. Konfiguriert ist
+`error_mode: ignore`; die Regeln in
+`services/otel/otel-collector-config.yaml` sind:
+
+- **`/healthz`:** Spans, deren `url.path`, `http.target` oder `http.route`
+  gleich `/healthz` ist, sowie Span-Namen, die auf ` /healthz` oder
+  ` /healthz http send` enden. Damit werden auch ASGI-Unterspans wie
+  `GET /healthz http send` herausgefiltert.
+- **PostgreSQL-Probe-Spans:** Spans mit
+  `service.name=calculator-postgresql`, `db.operation.name=SELECT` und der
+  Null-`parent_span_id` (Wurzel-Spans ohne eingehendes `traceparent`) sowie
+  Spans desselben Service mit `db.user=otel_monitor`. Das erfasst die
+  Health-Probes und die Receiver-Scrapes der Monitoring-Rolle; echte
+  `INSERT`/`SELECT`-Spans aus dem Rechenpfad erben einen Parent aus der
+  Anwendung und bleiben erhalten.
+- **`SELECT 1`:** Spans mit `db.statement` oder `db.query.text` gleich
+  `SELECT 1`.
 
 Die PostgreSQL-Monitoring-Rolle `otel_monitor` hat ausschließlich `pg_monitor`.
 Das Redis-Passwort wird über die Umgebung bereitgestellt und nicht im
