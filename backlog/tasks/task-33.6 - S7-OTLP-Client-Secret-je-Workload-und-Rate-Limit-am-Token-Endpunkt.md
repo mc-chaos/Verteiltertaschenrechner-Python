@@ -1,10 +1,10 @@
 ---
 id: TASK-33.6
 title: 'S7: OTLP-Client-Secret je Workload und Rate-Limit am Token-Endpunkt'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 19:18'
-updated_date: '2026-12-19 00:24'
+updated_date: '2026-12-19 05:34'
 labels:
   - sicherheit
   - auth
