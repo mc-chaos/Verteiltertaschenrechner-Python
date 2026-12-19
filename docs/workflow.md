@@ -174,14 +174,17 @@ werden in diesem Abschnitt dokumentiert.
 | `smith` | `services/`, `pyproject.toml`, `uv.lock` | `smith` |
 | `prover` | `tests/` | `prover` |
 | `judge` | `review/judge/` (nur Vote-Files) | `judge` |
-| `warden` | `podman-compose.yml`, `config/`, `scripts/`, `.githooks/`, `.tools/`, `opencode.jsonc`, `.megalinter.yaml`, `.yamllint`, `.markdownlint.yaml`, `.editorconfig`, `.gitignore`, `.dockerignore`, `.containerignore`, `.opencode/`, `Makefile`, `skills-lock.json`, `.github/workflows/`, `.github/dependabot.yml` | `warden` |
+| `warden` | `podman-compose.yml`, `config/`, `scripts/`, `.githooks/`, `.tools/`, `opencode.jsonc`, `.megalinter.yaml`, `.yamllint`, `.markdownlint.yaml`, `.editorconfig`, `.gitignore`, `.dockerignore`, `.containerignore`, `.opencode/`, `Makefile`, `VERSION`, `skills-lock.json`, `.github/workflows/`, `.github/dependabot.yml` | `warden` |
 | `backlog` | `backlog/` | `fast-generic` |
 
 - Jeder Commit trägt einen `Role:`-Trailer; der Hook
   `.githooks/hooks/commit-msg/060-role-write-scope` prüft ihn.
-- Der Hook ordnet `warden` zusätzlich die Beispiel-Umgebungsdatei auf oberster
-  Ebene zu (Eintrag in seiner Pfadliste); die Datei ist derzeit nicht im
-  Repository vorhanden.
+- Der Hook ordnet `warden` zusätzlich die Beispiel-Vorlage der Umgebungsdatei
+  auf oberster Ebene zu (Eintrag in seiner Pfadliste); die Datei ist derzeit
+  nicht im Repository vorhanden. Sie gehört zu `warden`, weil sie nur
+  Platzhalter und keine echten Secrets enthält; die echte lokale Secrets-Datei
+  bleibt git-ignoriert und ist für Agenten read-denied. Die im Repository
+  versionierte Vorlage liegt als `config/env-template` unter `config/`.
 - `.opencode/` gehört `warden`, weil die projektlokale oh-my-opencode-Konfiguration
   dort versioniert wird.
 - Offene Abweichungen zwischen Hook und Laufzeit-Sicht:
