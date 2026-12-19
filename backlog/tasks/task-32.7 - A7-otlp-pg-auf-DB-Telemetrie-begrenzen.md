@@ -1,9 +1,10 @@
 ---
 id: TASK-32.7
 title: 'A7: otlp/pg auf DB-Telemetrie begrenzen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:20'
+updated_date: '2026-12-19 03:10'
 labels:
   - architektur
 dependencies: []

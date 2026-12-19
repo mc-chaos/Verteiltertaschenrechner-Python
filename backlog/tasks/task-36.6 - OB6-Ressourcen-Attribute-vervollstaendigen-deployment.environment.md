@@ -1,9 +1,10 @@
 ---
 id: TASK-36.6
 title: 'OB6: Ressourcen-Attribute vervollstaendigen (deployment.environment)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:39'
+updated_date: '2026-12-19 03:10'
 labels:
   - observability
 dependencies: []

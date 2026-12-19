@@ -1,9 +1,10 @@
 ---
 id: TASK-39.25
 title: 'V25: test_frontend_api.py aufteilen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 03:10'
 labels:
   - vereinfachung
   - tests

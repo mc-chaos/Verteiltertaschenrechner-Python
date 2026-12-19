@@ -1,9 +1,10 @@
 ---
 id: TASK-36.1
 title: 'OB1: Signalvollstaendigkeit praezisieren oder nachruesten'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:38'
+updated_date: '2026-12-19 03:10'
 labels:
   - observability
 dependencies: []
