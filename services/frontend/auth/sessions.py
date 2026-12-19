@@ -23,7 +23,7 @@ _RAW_ID_BYTES = 32
 _CSRF_SECRET_BYTES = 32
 
 _SELECT_SESSION = """
-SELECT s.user_id, u.role, s.csrf_secret, s.expires_at, s.last_seen
+SELECT s.user_id, u.username, u.role, s.csrf_secret, s.expires_at, s.last_seen
 FROM sessions AS s
 JOIN users AS u ON u.id = s.user_id
 WHERE s.id_hash = $1 AND NOT u.disabled
@@ -70,6 +70,7 @@ class SessionIdentity:
     """Geprüfte Identität einer gültigen Session."""
 
     user_id: int
+    username: str
     role: str
     csrf_secret: str
 
@@ -131,8 +132,9 @@ class SessionStore:
 
         Args:
             user_id: Primärschlüssel des Nutzers.
-            role: Rolle des Nutzers; sie wird nicht in ``sessions`` dupliziert,
-                sondern beim Lesen aus ``users`` gejoint.
+            role: Rolle des Nutzers; Rolle und Name werden nicht in
+                ``sessions`` dupliziert, sondern beim Lesen aus ``users``
+                gejoint.
 
         Returns:
             Tupel aus roher Session-ID und CSRF-Secret.
@@ -183,15 +185,22 @@ class SessionStore:
             await self._pool.execute(_TOUCH_SESSION, now, id_hash)
 
         user_id = row.get("user_id")
+        username = row.get("username")
         role = row.get("role")
         csrf_secret = row.get("csrf_secret")
         if (
             not isinstance(user_id, int)
+            or not isinstance(username, str)
             or not isinstance(role, str)
             or not isinstance(csrf_secret, str)
         ):
             return None
-        return SessionIdentity(user_id=user_id, role=role, csrf_secret=csrf_secret)
+        return SessionIdentity(
+            user_id=user_id,
+            username=username,
+            role=role,
+            csrf_secret=csrf_secret,
+        )
 
     async def delete(self, raw_id: str) -> None:
         """Löscht eine Session anhand des Hashes der rohen ID."""

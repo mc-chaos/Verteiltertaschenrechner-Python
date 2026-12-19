@@ -1093,7 +1093,10 @@ def create_frontend_app(
         await cast(SessionInvalidatorProtocol, store).delete_for_user(user_id)
 
     async def _otlp_bearer_token(session: SessionIdentity) -> str:
-        """Prüft Nutzer und Minting-Limit und stellt ein Collector-Token aus.
+        """Prüft das Minting-Limit und stellt ein Collector-Token aus.
+
+        Die Session-Abfrage hat Nutzer und Rolle bereits geladen; hier ist kein
+        weiterer Datenbankzugriff nötig.
 
         Args:
             session: Bereits geprüfte Session-Identität.
@@ -1102,13 +1105,9 @@ def create_frontend_app(
             Kurzlebiges Token für den OTLP-Collector.
 
         Raises:
-            HTTPException: ``401`` bei unbekanntem oder deaktiviertem Nutzer,
-                ``429`` bei erschöpftem Budget, ``503`` ohne gebundenen Dienst.
+            HTTPException: ``429`` bei erschöpftem Budget, ``503`` ohne
+                gebundenen Dienst.
         """
-        repository = _require(services.user_repository, "Nutzer-Repository")
-        user = await repository.get_by_id(session.user_id)
-        if user is None or user.disabled:
-            raise _unauthorized()
         limiter = _require(services.otlp_rate_limiter, "OTLP-Rate-Limiter")
         retry_after = limiter.allow(str(session.user_id))
         if retry_after is not None:
@@ -1120,8 +1119,8 @@ def create_frontend_app(
         issuer = _require(services.token_issuer, "Token-Aussteller")
         return issuer.issue(
             subject=str(session.user_id),
-            name=user.username,
-            role=user.role,
+            name=session.username,
+            role=session.role,
             audience="otlp-collector",
         )
 
@@ -1149,15 +1148,11 @@ def create_frontend_app(
         """Führt eine Berechnung über SOAP und den Redis-Stream aus."""
         soap = _require(services.soap_client, "SOAP-Client")
         mq = _require(services.mq_reader, "Redis-Stream-Reader")
-        repository = _require(services.user_repository, "Nutzer-Repository")
-        user = await repository.get_by_id(session.user_id)
-        if user is None or user.disabled:
-            raise _unauthorized()
         issuer = _require(services.token_issuer, "Token-Aussteller")
         bearer_token = issuer.issue(
             subject=str(session.user_id),
-            name=user.username,
-            role=user.role,
+            name=session.username,
+            role=session.role,
             audience="backend",
         )
         calculation_id = uuid4()
@@ -1426,19 +1421,10 @@ def create_frontend_app(
 
     @app.get("/api/session")
     async def read_session(
-        request: Request,
         session: Annotated[SessionIdentity, Depends(require_session)],
     ) -> dict[str, dict[str, str]]:
-        """Liefert Name und Rolle der angemeldeten Person."""
-        repository = _require(services.user_repository, "Nutzer-Repository")
-        store = _require(services.session_store, "Session-Store")
-        record = await repository.get_by_id(session.user_id)
-        if record is None or record.disabled:
-            raw_id = request.cookies.get(_SESSION_COOKIE)
-            if raw_id:
-                await store.delete(raw_id)
-            raise _unauthorized()
-        return {"user": {"name": record.username, "role": record.role}}
+        """Liefert Name und Rolle der angemeldeten Person aus der Session-Abfrage."""
+        return {"user": {"name": session.username, "role": session.role}}
 
     @app.post("/api/logout", status_code=204)
     async def logout(
