@@ -1,9 +1,10 @@
 ---
 id: TASK-32.4
 title: 'A4: Backend-Start nicht an alle vier calcops koppeln'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:20'
+updated_date: '2026-12-19 02:27'
 labels:
   - architektur
 dependencies: []
