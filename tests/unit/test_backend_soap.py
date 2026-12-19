@@ -1247,6 +1247,89 @@ async def test_missing_token_is_rejected_without_injected_validator() -> None:
     assert response.status_code == 401
 
 
+# ---------------------------------------------------------------------------
+# Content-Type-Prüfung des SOAP-Endpunkts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "application/json",
+        "application/json; charset=utf-8",
+        "text/plain",
+        "application/x-www-form-urlencoded",
+    ],
+)
+async def test_submit_with_non_xml_content_type_returns_415_fault(content_type: str) -> None:
+    """Ein gesetzter Nicht-XML-Content-Type wird mit 415 und SOAP-Client-Fault abgewiesen."""
+    events: list[str] = []
+    repository = FakeRepository(events)
+    publisher = FakePublisher(events)
+    app = _make_app(repository, publisher)
+    calc_client = FakeCalculationClient(events)
+    _install_calc_client(app, calc_client)
+    content, headers = _submit_request()
+    headers["Content-Type"] = content_type
+
+    async with _client(app) as client:
+        response = await client.post("/ws/calculator", content=content, headers=headers)
+
+    assert response.status_code == 415
+    assert response.headers["content-type"].startswith("text/xml")
+    assert "Fault" in response.text
+    assert "soapenv:Client" in response.text
+    assert calc_client.calls == []
+    assert repository.calls == []
+    assert publisher.success == []
+    assert publisher.errors == []
+    assert events == []
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "text/xml",
+        "text/xml; charset=utf-8",
+        "application/soap+xml",
+        "application/soap+xml; charset=utf-8",
+    ],
+)
+async def test_submit_accepts_xml_content_types(content_type: str) -> None:
+    """XML-Content-Types (auch mit charset und SOAP-1.2-Typ) werden weiterhin angenommen."""
+    events: list[str] = []
+    repository = FakeRepository(events)
+    publisher = FakePublisher(events)
+    app = _make_app(repository, publisher)
+    _install_calc_client(app, FakeCalculationClient(events))
+    content, headers = _submit_request()
+    headers["Content-Type"] = content_type
+
+    async with _client(app) as client:
+        response = await client.post("/ws/calculator", content=content, headers=headers)
+
+    assert response.status_code == 202
+    await _await_event(publisher.success_event)
+    assert len(repository.calls) == 1
+
+
+async def test_submit_without_content_type_stays_tolerant() -> None:
+    """Fehlt der Content-Type, bleibt der Endpunkt tolerant und verarbeitet den Request."""
+    events: list[str] = []
+    repository = FakeRepository(events)
+    publisher = FakePublisher(events)
+    app = _make_app(repository, publisher)
+    _install_calc_client(app, FakeCalculationClient(events))
+    content, _headers = _submit_request()
+
+    async with _client(app) as client:
+        response = await client.post("/ws/calculator", content=content)
+
+    assert response.status_code == 202
+    await _await_event(publisher.success_event)
+    assert len(repository.calls) == 1
+
+
 def test_backend_settings_default_auth_endpoints() -> None:
     """Die Auth-Endpunkte haben die dokumentierten internen Standardwerte."""
     settings = BackendSettings()
