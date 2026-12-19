@@ -805,6 +805,88 @@ def test_login_rate_limiter_keeps_live_keys_when_pruning() -> None:
     assert len(limiter._windows) <= 2
 
 
+def _next_lockout(limiter: Any, key: str) -> int:
+    """Löst die nächste Sperre für ``key`` aus und liefert ihr Retry-After."""
+    for _ in range(10):
+        retry = limiter.allow(key)
+        if retry is not None:
+            return retry
+    raise AssertionError(f"Für {key} wurde keine Sperre ausgelöst")
+
+
+def test_login_rate_limiter_backoff_doubles_across_lockouts_and_caps() -> None:
+    """Aufeinanderfolgende Sperrperioden verdoppeln das Retry-After bis zur Kappung."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    key = "client-a|ada"
+    assert limiter.allow(key) is None
+
+    retries: list[int] = []
+    for _ in range(5):
+        retry = _next_lockout(limiter, key)
+        retries.append(retry)
+        clock.advance(float(retry))
+
+    assert retries == [60, 120, 240, 480, 900]
+
+
+@pytest.mark.parametrize("rejections", [0, 1, 5, 10])
+def test_login_rate_limiter_rejections_within_lockout_do_not_grow_backoff(
+    rejections: int,
+) -> None:
+    """Abgelehnte Versuche während einer Sperre zählen nur einmal."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    key = "client-a|ada"
+    assert limiter.allow(key) is None
+    assert limiter.allow(key) == 60
+
+    for _ in range(rejections):
+        clock.advance(1.0)
+        assert limiter.allow(key) is not None
+
+    clock.advance(60.0)
+
+    assert _next_lockout(limiter, key) == 120
+
+
+def test_login_rate_limiter_reset_clears_backoff() -> None:
+    """Nach erfolgreichem Login beginnt der Backoff wieder bei 60 Sekunden."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    key = "client-a|ada"
+    assert limiter.allow(key) is None
+    assert limiter.allow(key) == 60
+    clock.advance(60.0)
+    assert _next_lockout(limiter, key) == 120
+
+    limiter.reset(key)
+
+    assert limiter.allow(key) is None
+    assert _next_lockout(limiter, key) == 60
+
+
+def test_login_rate_limiter_prunes_backoff_state_with_expired_keys() -> None:
+    """Die Bereinigung vergisst auch den Backoff abgelaufener Schlüssel."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    repeated = "client-a|repeat"
+    assert limiter.allow(repeated) is None
+    assert limiter.allow(repeated) == 60
+    clock.advance(60.0)
+    assert _next_lockout(limiter, repeated) == 120
+
+    clock.advance(120.0)
+    for index in range(_TRACKED_KEY_CAP):
+        other = f"client-a|user-{index}"
+        limiter.allow(other)
+        limiter.allow(other)
+    limiter.allow("client-a|late")
+
+    assert limiter.allow(repeated) is None
+    assert _next_lockout(limiter, repeated) == 60
+
+
 # ---------------------------------------------------------------------------
 # GET /api/session
 # ---------------------------------------------------------------------------
