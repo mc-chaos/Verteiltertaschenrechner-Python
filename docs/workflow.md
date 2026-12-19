@@ -160,7 +160,12 @@ Details und Prüfungen: [`quality.md`](quality.md).
 
 ## Schreibhoheit
 
-Die folgende Tabelle ist für dieses Projekt verbindlich.
+Die folgende Tabelle ist für dieses Projekt verbindlich und die kanonische
+Rollen-Tabelle: Der Commit-Hook
+`.githooks/hooks/commit-msg/060-role-write-scope` setzt sie technisch durch. Die
+Berechtigungen der Agenten in `.opencode/oh-my-opencode-slim.json` sind die
+Laufzeit-Sicht davon und dürfen bewusst enger oder breiter sein; Abweichungen
+werden in diesem Abschnitt dokumentiert.
 
 | Rolle | Schreibrecht | Agent |
 | --- | --- | --- |
@@ -168,6 +173,7 @@ Die folgende Tabelle ist für dieses Projekt verbindlich.
 | `governance` | `docs/`, `README.md`, `CHANGELOG.md`, `.agents/`, `CLAUDE.md`, `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/CODEOWNERS` | `chronicler`, `documenter` |
 | `smith` | `services/`, `pyproject.toml`, `uv.lock` | `smith` |
 | `prover` | `tests/` | `prover` |
+| `judge` | `review/judge/` (nur Vote-Files) | `judge` |
 | `warden` | `podman-compose.yml`, `config/`, `scripts/`, `.githooks/`, `.tools/`, `opencode.jsonc`, `.megalinter.yaml`, `.yamllint`, `.markdownlint.yaml`, `.editorconfig`, `.gitignore`, `.dockerignore`, `.containerignore`, `.opencode/`, `Makefile`, `skills-lock.json`, `.github/workflows/`, `.github/dependabot.yml` | `warden` |
 | `backlog` | `backlog/` | `fast-generic` |
 
@@ -178,3 +184,11 @@ Die folgende Tabelle ist für dieses Projekt verbindlich.
   Repository vorhanden.
 - `.opencode/` gehört `warden`, weil die projektlokale oh-my-opencode-Konfiguration
   dort versioniert wird.
+- Offene Abweichungen zwischen Hook und Laufzeit-Sicht:
+  - `.opencode`-`warden` darf zusätzlich `.github/**` schreiben (der Hook nur
+    `.github/workflows/` und `.github/dependabot.yml`) sowie `services/db/**`
+    und `services/otel/**`, die der Hook für `warden` nicht kennt.
+  - `.opencode`-`smith` darf mehr als der Hook: neben `services/`,
+    `pyproject.toml` und `uv.lock` auch `src/`, `crates/`, `Cargo.toml`,
+    `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`,
+    `tsconfig.*.json`, `eslint.config.js` und `.prettierrc.json`.
