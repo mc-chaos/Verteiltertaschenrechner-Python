@@ -1,9 +1,10 @@
 ---
 id: TASK-33.2
 title: 'S3: Bash-Blacklist durch Default-Deny mit Allowlist ersetzen'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-18 19:18'
+updated_date: '2026-12-19 06:03'
 labels:
   - sicherheit
   - agenten
@@ -24,3 +25,9 @@ Mittel: Die Rollen-Schreibhoheit wird ueber edit/write erzwungen, aber bash erla
 - [ ] #2 Die Rollen-Schreibhoheit ist auch ueber Bash nachweislich nicht umgehbar
 - [ ] #3 Die betroffenen RollenTests sind gruen
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Bash-Default-Deny braucht eine durchdachte Allowlist; Entscheidung mit dem Menschen ausstehend.
+<!-- SECTION:NOTES:END -->

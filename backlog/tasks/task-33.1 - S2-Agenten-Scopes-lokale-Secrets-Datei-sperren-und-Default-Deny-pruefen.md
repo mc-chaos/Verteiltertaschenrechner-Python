@@ -1,9 +1,10 @@
 ---
 id: TASK-33.1
 title: 'S2: Agenten-Scopes - lokale Secrets-Datei sperren und Default-Deny pruefen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:18'
+updated_date: '2026-12-19 06:03'
 labels:
   - sicherheit
   - agenten

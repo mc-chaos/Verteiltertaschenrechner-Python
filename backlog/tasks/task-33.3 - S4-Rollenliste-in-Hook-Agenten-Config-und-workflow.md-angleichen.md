@@ -1,9 +1,10 @@
 ---
 id: TASK-33.3
 title: 'S4: Rollenliste in Hook, Agenten-Config und workflow.md angleichen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:18'
+updated_date: '2026-12-19 06:03'
 labels:
   - sicherheit
   - agenten
