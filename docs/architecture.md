@@ -30,9 +30,10 @@ Traces-Pipeline hängt: Der OTel-Exporter der Nginx-Seite sendet gRPC an
 `frontend:4317`; das Frontend betreibt dort ein transparentes TCP-Relay ohne
 TLS und Token, das die Verbindung an `otel-collector:4320` weiterleitet
 (Listen-Port `4317`, Ziel-Default `4320`; `services/frontend/config.py`,
-`services/shared/otel.py`). `4319` und `4320` sind nie am Host veröffentlicht;
-erreichbar sind sie aus `core_net` und – weil der Collector auch im `edge_net`
-hängt – technisch auch aus `edge_net` ([Sicherheit](security.md),
+`services/shared/otel.py`). Die Container-Ports `4319` und `4320` sind nie am
+Host veröffentlicht; erreichbar sind sie aus `core_net` und – weil der Collector
+auch im `edge_net` hängt – technisch auch aus `edge_net`
+([Sicherheit](security.md),
 [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md)). Hinzu kommen der
 Healthcheck auf `13133` und die Collector-Selbstmetriken auf `8888`. Details
 stehen in [Observability](observability.md).
@@ -304,11 +305,13 @@ Formatierung und Serialisierung identisch sind.
 - [`ADR-002`](adr/ADR-002-soap-frontend-backend.md) — SOAP 1.1 zwischen
   `frontend` und `backend`.
 - [`ADR-003`](adr/ADR-003-single-port-otel-gateway.md) — Single-Port-Expose mit
-  internem OTel-Gateway.
+  internem OTel-Gateway (teilweise abgelöst durch
+  [`ADR-012`](adr/ADR-012-collector-edge-net-and-otlp-tls.md)).
 - [`ADR-004`](adr/ADR-004-otel-mcp-debug-exporter.md) — schaltbarer Debug-Exporter
   für `otel-mcp`.
 - [`ADR-005`](adr/ADR-005-pg-otel-and-full-otlp-signals.md) — PostgreSQL-OTel-
-  Integration und OTLP-Traces, -Metriken und -Logs.
+  Integration und OTLP-Traces, -Metriken und -Logs (teilweise abgelöst durch
+  [`ADR-012`](adr/ADR-012-collector-edge-net-and-otlp-tls.md)).
 - [`ADR-006`](adr/ADR-006-berechnungs-microservices.md) —
   Berechnungs-Microservices für die Grundrechenarten.
 - [`ADR-007`](adr/ADR-007-oeffentliches-github-repository.md) — öffentliches

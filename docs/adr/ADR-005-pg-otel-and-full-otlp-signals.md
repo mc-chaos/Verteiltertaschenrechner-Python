@@ -3,6 +3,11 @@
 - Datum: 2026-12-06
 - Status: Akzeptiert
 
+> **Teilweise abgelöst:** [ADR-012](ADR-012-collector-edge-net-and-otlp-tls.md)
+> präzisiert diese Entscheidung: Der Collector liegt zusätzlich im `edge_net`,
+> und die OTLP-Haupteingänge `4317`/`4318` sind TLS-terminiert und OIDC-geschützt.
+> Der [ADR-Index](index.md) führt den aktuellen Status.
+
 ## Kontext
 
 Die bisherige Telemetrie verband Anwendungsanfragen über Traces und erfasste

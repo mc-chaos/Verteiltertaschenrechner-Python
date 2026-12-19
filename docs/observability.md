@@ -224,9 +224,22 @@ gestartet.
 ## Debugging mit `otel-mcp`
 
 Der Collector enthält den optionalen OTLP/HTTP-JSON-Exporter `otlphttp/otel_mcp`
-mit dem Endpoint `http://host.containers.internal:4319`. Er sendet JSON ohne
-Kompression und wiederholt fehlgeschlagene Exporte nicht. Der Exporter ist
-standardmäßig deaktiviert; `oteltui` bleibt der normale Exportpfad.
+mit dem Endpoint `http://host.containers.internal:4319` (Host-Port des
+Debug-Werkzeugs `otel-mcp`). Er sendet JSON ohne Kompression und wiederholt
+fehlgeschlagene Exporte nicht. Der Exporter ist standardmäßig deaktiviert;
+`oteltui` bleibt der normale Exportpfad.
+
+Die Portnummer `4319` hat dabei zwei getrennte Bedeutungen: Der **Host-Port
+`4319`** gehört dem Debug-Werkzeug `otel-mcp`, das auf dem Host-Loopback lauscht
+und nicht Teil des Compose-Stacks ist
+([ADR-004](adr/ADR-004-otel-mcp-debug-exporter.md)). Der **Container-Port
+`4319`** ist der OTLP/HTTP-Receiver `otlp/pg` des `otel-collector` für
+`pg_otel`. Ein Konflikt ist ausgeschlossen, solange der Collector-Port nie am
+Host veröffentlicht wird: Der Collector hat keinen Host-Port
+([ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md)), und der Container
+erreicht `otel-mcp` über `host.containers.internal`. Würde `4319` künftig am
+Host veröffentlicht, müsste der Konflikt mit dem Debug-Port neu bewertet
+werden.
 
 Mit dem Toggle lässt sich die markierte Zeile in der Traces-Pipeline aktivieren,
 deaktivieren oder der Zustand abfragen:
