@@ -1,9 +1,10 @@
 ---
 id: TASK-36.13
 title: 'OB14: Workload-Token ueber Klartext-HTTP dokumentieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:39'
+updated_date: '2026-12-19 01:04'
 labels:
   - observability
 dependencies: []
