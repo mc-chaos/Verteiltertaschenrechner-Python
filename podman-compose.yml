@@ -78,6 +78,8 @@ services:
     environment:
       <<: *otel-client-env
       OTEL_SERVICE_NAME: calculator-frontend
+      # Optional, nur waehrend einer Secret-Rotation gesetzt (TASK-33.6).
+      OTLP_CLIENT_SECRET_PREVIOUS: ${OTLP_CLIENT_SECRET_PREVIOUS:-}
       BACKEND_SOAP_URL: http://backend:8001/ws/calculator
       # Nur die vom Frontend tatsaechlich gelesenen Secrets (TASK-33.5).
       POSTGRES_USER: ${POSTGRES_USER}
