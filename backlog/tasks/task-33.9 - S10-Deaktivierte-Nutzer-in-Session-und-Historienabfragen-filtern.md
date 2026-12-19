@@ -1,9 +1,10 @@
 ---
 id: TASK-33.9
 title: 'S10: Deaktivierte Nutzer in Session- und Historienabfragen filtern'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:18'
+updated_date: '2026-12-19 00:18'
 labels:
   - sicherheit
   - auth

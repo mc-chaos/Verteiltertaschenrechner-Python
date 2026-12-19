@@ -1,9 +1,10 @@
 ---
 id: TASK-34.13
 title: 'D13: Dependabot-Gruppenbeschreibung in quality.md korrigieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
+updated_date: '2026-12-19 00:18'
 labels:
   - dokumentation
 dependencies: []

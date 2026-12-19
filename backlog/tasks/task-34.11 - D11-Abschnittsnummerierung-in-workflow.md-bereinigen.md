@@ -1,9 +1,10 @@
 ---
 id: TASK-34.11
 title: 'D11: Abschnittsnummerierung in workflow.md bereinigen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
+updated_date: '2026-12-19 00:18'
 labels:
   - dokumentation
 dependencies: []
