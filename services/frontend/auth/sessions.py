@@ -37,6 +37,7 @@ VALUES ($1, $2, $3, $4, $5)
 _TOUCH_SESSION = "UPDATE sessions SET last_seen = $1 WHERE id_hash = $2"
 _DELETE_SESSION = "DELETE FROM sessions WHERE id_hash = $1"
 _DELETE_USER_SESSIONS = "DELETE FROM sessions WHERE user_id = $1"
+_DELETE_EXPIRED_SESSIONS = "DELETE FROM sessions WHERE expires_at < $1"
 
 
 def _utc_now() -> datetime:
@@ -88,6 +89,10 @@ class SessionStoreProtocol(Protocol):
 
     async def delete(self, raw_id: str) -> None:
         """Löscht eine Session anhand ihrer rohen ID."""
+        ...
+
+    async def purge_expired(self) -> None:
+        """Löscht alle abgelaufenen Sessions."""
         ...
 
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
@@ -209,6 +214,14 @@ class SessionStore:
     async def delete_for_user(self, user_id: int) -> None:
         """Löscht alle Sessions eines Nutzers (Logout, Rollenwechsel, Deaktivierung)."""
         await self._pool.execute(_DELETE_USER_SESSIONS, user_id)
+
+    async def purge_expired(self) -> None:
+        """Löscht alle Sessions, deren absolute Lebensdauer abgelaufen ist.
+
+        Stichtag ist die aktuelle UTC-Zeit der injizierten Uhr. Der Aufruf
+        beim Start ist best effort; Fehler behandelt der Aufrufer.
+        """
+        await self._pool.execute(_DELETE_EXPIRED_SESSIONS, _as_utc(self._clock()))
 
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Vergleicht den ``X-CSRF-Token``-Header mit dem Session-Secret.

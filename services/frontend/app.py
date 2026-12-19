@@ -903,6 +903,14 @@ def _build_lifespan(
                 runtime.tracer_provider,
                 closers,
             )
+            # Best effort: ein Fehler beim Aufräumen darf den Start nicht verhindern.
+            # Stores ohne Bereinigungsmethode werden übersprungen.
+            purge = getattr(services.session_store, "purge_expired", None)
+            if purge is not None:
+                try:
+                    await purge()
+                except Exception:
+                    runtime.logger.exception("Abgelaufene Sessions konnten nicht bereinigt werden.")
             await _seed_startup_users(services, settings, runtime.logger)
             yield
         finally:
