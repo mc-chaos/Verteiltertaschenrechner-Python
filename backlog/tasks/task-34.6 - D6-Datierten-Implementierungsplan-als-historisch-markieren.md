@@ -1,9 +1,10 @@
 ---
 id: TASK-34.6
 title: 'D6: Datierten Implementierungsplan als historisch markieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
+updated_date: '2026-12-19 00:28'
 labels:
   - dokumentation
 dependencies: []

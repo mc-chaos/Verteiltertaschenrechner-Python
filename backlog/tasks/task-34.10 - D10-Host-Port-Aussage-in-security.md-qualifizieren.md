@@ -1,9 +1,10 @@
 ---
 id: TASK-34.10
 title: 'D10: Host-Port-Aussage in security.md qualifizieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
+updated_date: '2026-12-19 00:28'
 labels:
   - dokumentation
 dependencies: []
