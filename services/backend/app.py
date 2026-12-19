@@ -182,6 +182,7 @@ def create_backend_app(
             issuer=resolved_settings.auth_issuer,
         )
     )
+    owns_tracer_provider = tracer_provider is None
     provider = tracer_provider or configure_otel(
         service_name=resolved_settings.service_name,
         otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
@@ -222,7 +223,7 @@ def create_backend_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
-        """Öffnet bei Bedarf echte Ressourcen und fährt Hintergrund-Tasks sauber herunter."""
+        """Öffnet bei Bedarf echte Ressourcen und fährt Tasks sowie eigene Provider herunter."""
         current_settings = cast(BackendSettings, application.state.settings)
         pool = cast(asyncpg.Pool | None, application.state.pool)
         redis_client = cast(Redis | None, application.state.redis)
@@ -309,6 +310,8 @@ def create_backend_app(
                 await redis_client.aclose()
             if pool is not None:
                 await pool.close()
+            if owns_tracer_provider:
+                provider.shutdown()
             if owns_logger_provider:
                 resolved_logger_provider.shutdown()
             if owns_meter_provider:

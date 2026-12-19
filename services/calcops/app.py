@@ -116,6 +116,7 @@ def create_calcops_app(
             issuer=resolved_settings.auth_issuer,
         )
     )
+    owns_tracer_provider = tracer_provider is None
     provider = tracer_provider or configure_otel(
         service_name=resolved_settings.service_name,
         otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
@@ -146,6 +147,8 @@ def create_calcops_app(
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         """Fährt selbst erzeugte SDK-Provider beim Herunterfahren sauber herunter."""
         yield
+        if owns_tracer_provider:
+            provider.shutdown()
         if owns_logger_provider:
             resolved_logger_provider.shutdown()
         if owns_meter_provider:
