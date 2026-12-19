@@ -1,9 +1,10 @@
 ---
 id: TASK-39.26
 title: 'V26: Ueberlappende Auth-Matrix-Tests zusammenfuehren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 02:23'
 labels:
   - vereinfachung
   - tests
