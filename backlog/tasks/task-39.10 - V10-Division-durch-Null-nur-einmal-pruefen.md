@@ -1,9 +1,10 @@
 ---
 id: TASK-39.10
 title: 'V10: Division-durch-Null nur einmal pruefen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 01:03'
 labels:
   - vereinfachung
   - code

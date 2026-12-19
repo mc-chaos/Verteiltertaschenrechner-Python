@@ -1,9 +1,10 @@
 ---
 id: TASK-38.8
 title: 'API8: OTLP-Proxy reicht Antwortbody und Content-Encoding durch'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 01:03'
 labels:
   - api
 dependencies: []

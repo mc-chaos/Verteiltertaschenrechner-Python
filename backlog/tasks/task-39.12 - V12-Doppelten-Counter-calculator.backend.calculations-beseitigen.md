@@ -1,9 +1,10 @@
 ---
 id: TASK-39.12
 title: 'V12: Doppelten Counter calculator.backend.calculations beseitigen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 01:03'
 labels:
   - vereinfachung
   - code
