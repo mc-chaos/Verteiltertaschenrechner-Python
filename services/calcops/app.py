@@ -5,7 +5,6 @@
 """FastAPI-Anwendung der Berechnungs-Microservices (calcops)."""
 
 import json
-import logging
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -33,10 +32,10 @@ from services.shared.decimal_math import (
     parse_operand,
 )
 from services.shared.otel import (
-    OtelStdlibLoggingHandler,
     configure_otel,
     configure_otel_logs,
     configure_otel_metrics,
+    ensure_otel_log_handler,
 )
 
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
@@ -59,28 +58,6 @@ _INVALID_OPERAND_DETAIL = (
 _FIELDS_DETAIL = "Der Request-Body darf genau operand_a und operand_b enthalten."
 _DIVISION_BY_ZERO_DETAIL = "Division durch Null ist nicht erlaubt."
 _BAD_JSON_DETAIL = "Der Request-Body ist kein gültiges JSON."
-
-
-def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
-    """Hängt den OTel-Bridge-Handler höchstens einmal an den calcops-Logger.
-
-    Args:
-        logger_provider: Ziel-Provider für die korrelierten LogRecords.
-
-    Returns:
-        Der konfigurierte ``calculator.calcops``-Logger.
-    """
-    logger = logging.getLogger(_LOGGER_NAME)
-    existing = next(
-        (handler for handler in logger.handlers if isinstance(handler, OtelStdlibLoggingHandler)),
-        None,
-    )
-    if existing is None:
-        logger.addHandler(OtelStdlibLoggingHandler(logger_provider))
-    else:
-        existing.set_logger_provider(logger_provider)
-    logger.setLevel(logging.INFO)
-    return logger
 
 
 def create_calcops_app(
@@ -131,7 +108,7 @@ def create_calcops_app(
         service_name=resolved_settings.service_name,
         otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
     )
-    logger = _ensure_otel_log_handler(resolved_logger_provider)
+    logger = ensure_otel_log_handler(_LOGGER_NAME, resolved_logger_provider)
     meter = resolved_meter_provider.get_meter(_METER_NAME)
     computations_counter: Counter = meter.create_counter(
         "calculator.calcops.computations",

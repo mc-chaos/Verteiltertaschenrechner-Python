@@ -51,10 +51,10 @@ from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.migrations import MigrationConnection, ensure_schema
 from services.shared.models import Operator
 from services.shared.otel import (
-    OtelStdlibLoggingHandler,
     configure_otel,
     configure_otel_logs,
     configure_otel_metrics,
+    ensure_otel_log_handler,
 )
 from services.shared.soap_protocol import (
     SoapClientFaultError,
@@ -78,28 +78,6 @@ _BEARER_CHALLENGE = 'Bearer realm="verteilter-taschenrechner", error="invalid_to
 _UNAUTHORIZED_STATUS = 401
 _FORBIDDEN_STATUS = 403
 _ALLOWED_ROLES = frozenset({"admin", "user"})
-
-
-def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
-    """Hängt den OTel-Bridge-Handler höchstens einmal an den Backend-Logger.
-
-    Args:
-        logger_provider: Ziel-Provider für die korrelierten LogRecords.
-
-    Returns:
-        Der konfigurierte ``calculator.backend``-Logger.
-    """
-    logger = logging.getLogger(_BACKEND_LOGGER_NAME)
-    existing = next(
-        (handler for handler in logger.handlers if isinstance(handler, OtelStdlibLoggingHandler)),
-        None,
-    )
-    if existing is None:
-        logger.addHandler(OtelStdlibLoggingHandler(logger_provider))
-    else:
-        existing.set_logger_provider(logger_provider)
-    logger.setLevel(logging.INFO)
-    return logger
 
 
 def _operator_from_body(body: bytes) -> str:
@@ -197,7 +175,7 @@ def create_backend_app(
         service_name=resolved_settings.service_name,
         otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
     )
-    logger = _ensure_otel_log_handler(resolved_logger_provider)
+    logger = ensure_otel_log_handler(_BACKEND_LOGGER_NAME, resolved_logger_provider)
     meter = resolved_meter_provider.get_meter(_METER_NAME)
     calculations_counter: Counter = meter.create_counter(
         "calculator.backend.calculations",
@@ -206,13 +184,12 @@ def create_backend_app(
     tracer = provider.get_tracer(__name__)
     worker_tasks: set[asyncio.Task[None]] = set()
     worker: CalculationWorker | None = (
-        CalculationWorker(
+        CalculationWorker.from_settings(
+            resolved_settings,
             repository,
             publisher,
             tracer,
             worker_tasks,
-            max_concurrency=resolved_settings.worker_max_concurrency,
-            max_pending=resolved_settings.worker_max_pending,
             meter_provider=resolved_meter_provider,
             calculations_counter=calculations_counter,
             logger=logger,
@@ -283,13 +260,12 @@ def create_backend_app(
                 endpoints,
                 max_attempts=current_settings.calc_client_max_attempts,
             )
-            active_worker = CalculationWorker(
+            active_worker = CalculationWorker.from_settings(
+                current_settings,
                 repository_instance,
                 publisher_instance,
                 cast(Tracer, application.state.tracer),
                 cast(set[asyncio.Task[None]], application.state.worker_tasks),
-                max_concurrency=current_settings.worker_max_concurrency,
-                max_pending=current_settings.worker_max_pending,
                 meter_provider=resolved_meter_provider,
                 calculations_counter=calculations_counter,
                 logger=cast(logging.Logger, application.state.logger),

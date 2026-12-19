@@ -215,6 +215,32 @@ class OtelStdlibLoggingHandler(logging.Handler):
             self.handleError(record)
 
 
+def ensure_otel_log_handler(
+    logger_name: str,
+    logger_provider: LoggerProvider,
+) -> logging.Logger:
+    """Hängt den OTel-Bridge-Handler höchstens einmal an einen Logger.
+
+    Args:
+        logger_name: Name des zu konfigurierenden ``logging``-Loggers.
+        logger_provider: Ziel-Provider für die korrelierten LogRecords.
+
+    Returns:
+        Der konfigurierte Logger mit Level ``INFO``.
+    """
+    logger = logging.getLogger(logger_name)
+    existing = next(
+        (handler for handler in logger.handlers if isinstance(handler, OtelStdlibLoggingHandler)),
+        None,
+    )
+    if existing is None:
+        logger.addHandler(OtelStdlibLoggingHandler(logger_provider))
+    else:
+        existing.set_logger_provider(logger_provider)
+    logger.setLevel(logging.INFO)
+    return logger
+
+
 _TRACEPARENT_PATTERN = re.compile(r"^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 
 

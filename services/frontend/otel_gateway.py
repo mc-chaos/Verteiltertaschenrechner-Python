@@ -83,18 +83,19 @@ class OtelGatewayProtocol(Protocol):
         ...
 
 
-def _sum_metric(metrics_text: str, metric_name: str) -> int:
-    """Summiert alle Werte einer Prometheus-Metrik über alle Label-Kombinationen."""
-    total = 0.0
+def _metric_sums(metrics_text: str) -> dict[str, float]:
+    """Summiert alle Werte je Prometheus-Metrikname über alle Label-Kombinationen."""
+    totals: dict[str, float] = {}
     for raw_line in metrics_text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
         match = _METRIC_LINE.match(line)
-        if match is None or match.group("name") != metric_name:
+        if match is None:
             continue
-        total += float(match.group("value"))
-    return int(total)
+        name = match.group("name")
+        totals[name] = totals.get(name, 0.0) + float(match.group("value"))
+    return totals
 
 
 class OtelGateway:
@@ -200,21 +201,14 @@ class OtelGateway:
         accepted_metric_points = 0
         accepted_log_records = 0
         if not isinstance(metrics_response, BaseException) and metrics_response.status_code == 200:
-            accepted_spans = _sum_metric(
-                metrics_response.text,
-                "otelcol_receiver_accepted_spans",
+            metric_sums = _metric_sums(metrics_response.text)
+            accepted_spans = int(metric_sums.get("otelcol_receiver_accepted_spans", 0.0))
+            failed_spans = int(metric_sums.get("otelcol_exporter_send_failed_spans", 0.0))
+            accepted_metric_points = int(
+                metric_sums.get("otelcol_receiver_accepted_metric_points", 0.0)
             )
-            failed_spans = _sum_metric(
-                metrics_response.text,
-                "otelcol_exporter_send_failed_spans",
-            )
-            accepted_metric_points = _sum_metric(
-                metrics_response.text,
-                "otelcol_receiver_accepted_metric_points",
-            )
-            accepted_log_records = _sum_metric(
-                metrics_response.text,
-                "otelcol_receiver_accepted_log_records",
+            accepted_log_records = int(
+                metric_sums.get("otelcol_receiver_accepted_log_records", 0.0)
             )
 
         return CollectorStatus(

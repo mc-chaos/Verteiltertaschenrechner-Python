@@ -11,7 +11,6 @@ sowie den OTLP/gRPC-Relay. Tests injizieren Fakes und laufen ohne I/O.
 """
 
 import asyncio
-import logging
 import math
 import secrets
 import time
@@ -96,10 +95,10 @@ from services.shared.models import (
 )
 from services.shared.otel import (
     AsyncTcpRelay,
-    OtelStdlibLoggingHandler,
     configure_otel,
     configure_otel_logs,
     configure_otel_metrics,
+    ensure_otel_log_handler,
 )
 from services.shared.soap_protocol import (
     SoapClientFaultError,
@@ -127,7 +126,6 @@ _WORKLOAD_TOKEN_AUDIENCE = "otlp-collector"
 _WORKLOAD_TOKEN_SCOPE = "otlp.export"
 _WORKLOAD_TOKEN_FAILED = "Client-Anmeldung fehlgeschlagen."
 _WORKLOAD_TOKEN_CHALLENGE = {"WWW-Authenticate": "Bearer"}
-_WORKLOAD_TOKEN_FALLBACK_TTL_SECONDS = 60
 _SESSION_POLICY = SessionPolicy(
     absolute_lifetime=timedelta(hours=12),
     inactivity_timeout=timedelta(minutes=30),
@@ -256,28 +254,6 @@ def _form_value(fields: dict[str, list[str]], name: str) -> str | None:
     """Liefert den ersten Wert eines Formularfelds oder ``None``."""
     values = fields.get(name)
     return values[0] if values else None
-
-
-def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
-    """Hängt den OTel-Bridge-Handler höchstens einmal an den Frontend-Logger.
-
-    Args:
-        logger_provider: Ziel-Provider für die korrelierten LogRecords.
-
-    Returns:
-        Der konfigurierte ``calculator.frontend``-Logger.
-    """
-    logger = logging.getLogger(_FRONTEND_LOGGER_NAME)
-    existing = next(
-        (handler for handler in logger.handlers if isinstance(handler, OtelStdlibLoggingHandler)),
-        None,
-    )
-    if existing is None:
-        logger.addHandler(OtelStdlibLoggingHandler(logger_provider))
-    else:
-        existing.set_logger_provider(logger_provider)
-    logger.setLevel(logging.INFO)
-    return logger
 
 
 async def _forward_otlp(
@@ -486,6 +462,11 @@ class AccessTokenIssuer(Protocol):
         """Liefert die öffentliche JWKS des Ausstellers."""
         ...
 
+    @property
+    def ttl_seconds(self) -> int:
+        """Liefert die Lebensdauer neu ausgestellter Tokens in Sekunden."""
+        ...
+
 
 class DiscoveryIssuer(AccessTokenIssuer, Protocol):
     """Token-Aussteller, der seinen konfigurierten Issuer offenlegt."""
@@ -593,23 +574,6 @@ async def _urlencoded_form(request: Request) -> dict[str, str]:
     body = await _read_limited_body(request, _MAX_AUTH_BODY_BYTES)
     parsed = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
     return {key: values[-1] for key, values in parsed.items() if values}
-
-
-def _token_lifetime_seconds(token: str) -> int:
-    """Liest die Lebensdauer aus den Claims eines selbst ausgestellten Tokens.
-
-    Args:
-        token: Kompaktes JWT des lokalen Ausstellers.
-
-    Returns:
-        Differenz aus ``exp`` und ``iat``; bei unlesbaren Claims ein Fallback.
-    """
-    try:
-        claims = jwt.decode(token, options={"verify_signature": False})
-        lifetime = int(claims["exp"]) - int(claims["iat"])
-    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
-        return _WORKLOAD_TOKEN_FALLBACK_TTL_SECONDS
-    return lifetime if lifetime > 0 else _WORKLOAD_TOKEN_FALLBACK_TTL_SECONDS
 
 
 async def _start_runtime(
@@ -783,7 +747,7 @@ def create_frontend_app(
         otlp_grpc_endpoint=effective_settings.otlp_grpc_endpoint,
         enable_export=effective_settings.enable_trace_export,
     )
-    logger = _ensure_otel_log_handler(resolved_logger_provider)
+    logger = ensure_otel_log_handler(_FRONTEND_LOGGER_NAME, resolved_logger_provider)
     meter = resolved_meter_provider.get_meter(_METER_NAME)
     requests_counter: Counter = meter.create_counter(
         "calculator.frontend.requests",
@@ -961,7 +925,7 @@ def create_frontend_app(
             content={
                 "access_token": token,
                 "token_type": "Bearer",
-                "expires_in": _token_lifetime_seconds(token),
+                "expires_in": issuer.ttl_seconds,
             },
             headers=_NO_STORE_HEADERS,
         )

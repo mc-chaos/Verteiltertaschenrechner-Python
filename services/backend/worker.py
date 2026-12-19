@@ -20,6 +20,7 @@ from services.backend.calc_client import (
     BearerCalculationClientProtocol,
     CalculationClientProtocol,
 )
+from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisherProtocol
 from services.backend.repository import CalculationRepositoryProtocol
 from services.backend.token_exchange import TokenExchangerProtocol
@@ -106,6 +107,52 @@ class CalculationWorker:
                 "calculator.backend.compute.duration",
                 unit="ms",
             )
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: BackendSettings,
+        repository: CalculationRepositoryProtocol,
+        publisher: ResultStreamPublisherProtocol,
+        tracer: Tracer,
+        tasks: set[asyncio.Task[None]],
+        *,
+        meter_provider: MeterProvider | None = None,
+        calculations_counter: Counter | None = None,
+        logger: logging.Logger | None = None,
+        calc_client: CalculationClientProtocol | None = None,
+        token_exchanger: TokenExchangerProtocol | None = None,
+    ) -> "CalculationWorker":
+        """Erzeugt den Worker aus Laufzeitkonfiguration und gebundenen Diensten.
+
+        Args:
+            settings: Laufzeitkonfiguration mit den Worker-Grenzen.
+            repository: Persistenz-Schnittstelle für Berechnungen.
+            publisher: MQ-Schnittstelle für Ergebnis- und Fehlermeldungen.
+            tracer: Tracer für den ``calculator.dispatch``-Span.
+            tasks: Gemeinsame Menge laufender Hintergrund-Tasks.
+            meter_provider: Optionaler MeterProvider für Custom-Metriken.
+            calculations_counter: Optionaler, bereits registrierter Zähler.
+            logger: Optionaler Logger; sonst der Modul-Logger.
+            calc_client: Optionaler Client für den Dispatch an die calcops-Services.
+            token_exchanger: Optionaler Tausch-Client für das calcops-Token.
+
+        Returns:
+            Der konfigurierte Berechnungs-Worker.
+        """
+        return cls(
+            repository,
+            publisher,
+            tracer,
+            tasks,
+            max_concurrency=settings.worker_max_concurrency,
+            max_pending=settings.worker_max_pending,
+            meter_provider=meter_provider,
+            calculations_counter=calculations_counter,
+            logger=logger,
+            calc_client=calc_client,
+            token_exchanger=token_exchanger,
+        )
 
     def schedule(
         self,
