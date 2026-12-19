@@ -12,18 +12,12 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GIT_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
-COMMON_DIR="$(git -C "${GIT_ROOT}" rev-parse --git-common-dir)"
-case "${COMMON_DIR}" in
-  /*) ;;
-  *) COMMON_DIR="${GIT_ROOT}/${COMMON_DIR}" ;;
-esac
-MAIN_ROOT="$(cd "${COMMON_DIR}/.." && pwd -P)"
-readonly SCRIPT_DIR GIT_ROOT MAIN_ROOT
-readonly OTEL_CONFIG_PATH="/etc/otelcol-contrib/otel-collector-config.yaml"
+# shellcheck source=lib/common.sh
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/lib/common.sh"
+resolve_project_paths
 
-export TMPDIR="${MAIN_ROOT}/tmp"
-mkdir -p "${TMPDIR}"
+readonly OTEL_CONFIG_PATH="/etc/otelcol-contrib/otel-collector-config.yaml"
 
 usage() {
   cat <<'USAGE'

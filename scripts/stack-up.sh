@@ -6,9 +6,14 @@
 # Startet den kompletten Podman-Compose-Stack. Ohne gueltige lokale
 # Konfiguration bricht das Skript fail-fast ab; mit --init-local-secrets werden
 # zufaellige lokale Passwoerter unter config/local-secrets.conf (chmod 600)
-# erzeugt. Anschliessend wird bis zu 90 Sekunden auf /api/health gewartet.
+# erzeugt. Vorhandene Images werden wiederverwendet (podman-compose baut nur
+# fehlende Images); --rebuild erzwingt einen Neubau aller Images. Anschliessend
+# wird bis zu 90 Sekunden auf /api/health gewartet.
 set -euo pipefail
 
+# Pfade bewusst lokal aufgeloest statt ueber scripts/lib/common.sh:
+# tests/unit/test_stack_up_secrets.bats kopiert dieses Skript als Einzeldatei
+# in eine Sandbox, in der die Bibliothek nicht existiert.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GIT_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
 COMMON_DIR="$(git -C "${GIT_ROOT}" rev-parse --git-common-dir)"
@@ -37,13 +42,15 @@ printf '[network]\npasta_options = ["--map-host-loopback", "%s.1.2"]\n' "${PASTA
 export CONTAINERS_CONF_OVERRIDE="${PASTA_CONF}"
 
 init_secrets=false
+rebuild=false
 health_timeout="${HEALTH_TIMEOUT_DEFAULT}"
 
 usage() {
   cat <<'USAGE'
-Verwendung: scripts/stack-up.sh [--init-local-secrets] [--timeout SEKUNDEN]
+Verwendung: scripts/stack-up.sh [--init-local-secrets] [--rebuild] [--timeout SEKUNDEN]
 
   --init-local-secrets  Erzeugt fehlende lokale Secrets mit Zufallswerten.
+  --rebuild             Baut alle Images vor dem Start neu (podman-compose --build).
   --timeout SEKUNDEN    Wartezeit auf /api/health (Standard: 90).
 USAGE
 }
@@ -52,6 +59,9 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --init-local-secrets)
       init_secrets=true
+      ;;
+    --rebuild)
+      rebuild=true
       ;;
     --timeout)
       if [[ $# -lt 2 ]]; then
@@ -323,8 +333,12 @@ export OTLP_TLS_DIR="${TMPDIR}/otlp-tls"
 compose_args=(-f "${COMPOSE_FILE}" -p "${PROJECT_NAME}")
 ensure_otlp_tls
 grant_otlp_tls_access "${OTLP_TLS_DIR}"
+up_args=(up -d)
+if [[ "${rebuild}" == true ]]; then
+  up_args+=(--build)
+fi
 printf 'Starte Stack mit podman-compose (Projekt %s) ...\n' "${PROJECT_NAME}"
-podman-compose "${compose_args[@]}" up -d --build
+podman-compose "${compose_args[@]}" "${up_args[@]}"
 
 printf 'Warte bis zu %s s auf http://localhost:%s/api/health ...\n' \
   "${health_timeout}" "${WEBUI_PORT}"
