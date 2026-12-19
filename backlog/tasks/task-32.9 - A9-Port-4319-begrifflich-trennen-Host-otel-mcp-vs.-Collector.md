@@ -1,9 +1,10 @@
 ---
 id: TASK-32.9
 title: 'A9: Port 4319 begrifflich trennen (Host otel-mcp vs. Collector)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:20'
+updated_date: '2026-12-19 02:58'
 labels:
   - architektur
 dependencies: []

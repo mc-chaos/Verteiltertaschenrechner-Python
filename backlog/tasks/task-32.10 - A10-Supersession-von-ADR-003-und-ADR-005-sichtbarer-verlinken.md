@@ -1,9 +1,10 @@
 ---
 id: TASK-32.10
 title: 'A10: Supersession von ADR-003 und ADR-005 sichtbarer verlinken'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:20'
+updated_date: '2026-12-19 02:58'
 labels:
   - architektur
 dependencies: []

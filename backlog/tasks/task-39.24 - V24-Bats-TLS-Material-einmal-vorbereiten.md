@@ -1,9 +1,10 @@
 ---
 id: TASK-39.24
 title: 'V24: Bats - TLS-Material einmal vorbereiten'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 02:58'
 labels:
   - vereinfachung
   - tests
