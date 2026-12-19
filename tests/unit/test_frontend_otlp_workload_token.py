@@ -30,6 +30,7 @@ _ENDPOINT = "/auth/workload-token"
 _ISSUER = "http://frontend:8000"
 _CLIENT_ID = "otlp-sender"
 _CLIENT_CREDENTIAL = "otlp-super-secret"
+_PREVIOUS_CREDENTIAL = "otlp-super-secret-alt"
 _COLLECTOR_AUDIENCE = "otlp-collector"
 _EXPORT_SCOPE = "otlp.export"
 _GRANT_TYPE = "client_credentials"
@@ -98,11 +99,20 @@ def _settings(
     monkeypatch: pytest.MonkeyPatch,
     *,
     configured: bool = True,
+    previous_secret: str | None = None,
 ) -> FrontendSettings:
-    """Baut Settings aus kontrollierter Umgebung ohne Relay, Export und Instrumentierung."""
+    """Baut Settings aus kontrollierter Umgebung ohne Relay, Export und Instrumentierung.
+
+    ``previous_secret`` wird nur gesetzt, wenn es übergeben wird; ``None``
+    entfernt die Variable, damit kein Wert aus der Laufumgebung durchsickert.
+    """
     monkeypatch.setenv("OTEL_GRPC_RELAY", "0")
     monkeypatch.setenv("OTEL_TRACE_EXPORT", "0")
     monkeypatch.setenv("OTEL_INSTRUMENTATION", "0")
+    if previous_secret is None:
+        monkeypatch.delenv("OTLP_CLIENT_SECRET_PREVIOUS", raising=False)
+    else:
+        monkeypatch.setenv("OTLP_CLIENT_SECRET_PREVIOUS", previous_secret)
     if configured:
         monkeypatch.setenv("OTLP_CLIENT_ID", _CLIENT_ID)
         monkeypatch.setenv("OTLP_CLIENT_SECRET", _CLIENT_CREDENTIAL)
@@ -116,11 +126,16 @@ def _make_app(
     monkeypatch: pytest.MonkeyPatch,
     *,
     configured: bool = True,
+    previous_secret: str | None = None,
 ) -> tuple[FastAPI, RecordingTokenIssuer]:
     """Baut eine App mit Umgebungs-Settings und einem protokollierenden Aussteller."""
     issuer = RecordingTokenIssuer(_token_issuer())
     app = create_frontend_app(
-        settings=_settings(monkeypatch, configured=configured),
+        settings=_settings(
+            monkeypatch,
+            configured=configured,
+            previous_secret=previous_secret,
+        ),
         token_issuer=issuer,
     )
     return app, issuer
@@ -307,5 +322,83 @@ async def test_unconfigured_client_credentials_fail_closed_with_503(
     assert _CLIENT_CREDENTIAL not in response.text
     error, _ = _oauth_error(response)
     assert error in {"temporarily_unavailable", "server_error"}, error
+    _assert_token_error_headers(response)
+    assert issuer.issued == []
+
+
+async def test_previous_client_secret_is_accepted_during_rotation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Während einer Rotation wird neben dem neuen auch das alte Secret akzeptiert."""
+    app, issuer = _make_app(monkeypatch, previous_secret=_PREVIOUS_CREDENTIAL)
+
+    async with _client(app) as client:
+        response = await client.post(
+            _ENDPOINT,
+            data=_form(client_secret=_PREVIOUS_CREDENTIAL),
+        )
+
+    assert response.status_code == 200, response.text
+    assert _json_body(response)["access_token"]
+    assert _PREVIOUS_CREDENTIAL not in response.text
+    assert len(issuer.issued) == 1
+
+
+async def test_previous_client_secret_is_rejected_without_rotation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne ``OTLP_CLIENT_SECRET_PREVIOUS`` gilt ausschließlich das aktuelle Secret."""
+    app, issuer = _make_app(monkeypatch)
+
+    async with _client(app) as client:
+        response = await client.post(
+            _ENDPOINT,
+            data=_form(client_secret=_PREVIOUS_CREDENTIAL),
+        )
+
+    assert response.status_code == 401, response.text
+    assert "access_token" not in _json_body(response)
+    assert _PREVIOUS_CREDENTIAL not in response.text
+    assert _CLIENT_CREDENTIAL not in response.text
+    error, _ = _oauth_error(response)
+    assert error == "invalid_client"
+    assert response.headers.get("www-authenticate") == "Bearer", response.headers
+    _assert_token_error_headers(response)
+    assert issuer.issued == []
+
+
+@pytest.mark.parametrize(
+    "previous_secret",
+    [None, _PREVIOUS_CREDENTIAL],
+    ids=["ohne-rotation", "mit-rotation"],
+)
+async def test_current_client_secret_is_accepted_regardless_of_rotation(
+    monkeypatch: pytest.MonkeyPatch,
+    previous_secret: str | None,
+) -> None:
+    """Das aktuelle Secret funktioniert immer, unabhängig von einer Rotation."""
+    app, issuer = _make_app(monkeypatch, previous_secret=previous_secret)
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form())
+
+    assert response.status_code == 200, response.text
+    assert _json_body(response)["access_token"]
+    assert len(issuer.issued) == 1
+
+
+async def test_empty_previous_client_secret_does_not_authenticate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ein leerer Previous-Wert darf kein leeres Secret akzeptieren."""
+    app, issuer = _make_app(monkeypatch, previous_secret="")
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form(client_secret=""))
+
+    assert response.status_code == 401, response.text
+    assert "access_token" not in _json_body(response)
+    error, _ = _oauth_error(response)
+    assert error == "invalid_client"
     _assert_token_error_headers(response)
     assert issuer.issued == []
