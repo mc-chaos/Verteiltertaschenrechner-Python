@@ -13,7 +13,8 @@ weiterführende Autorisierungsentscheidungen.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -29,6 +30,8 @@ _BEARER_PREFIX = "Bearer "
 _ALGORITHMS = ["RS256"]
 _REQUIRED_CLAIMS = ["exp", "iat", "iss", "aud", "sub"]
 _JWKS_TIMEOUT_SECONDS = 1.0
+_JWKS_RELOAD_COOLDOWN_SECONDS = 30.0
+_MAX_UNKNOWN_KIDS = 256
 
 
 class TokenAuthError(Exception):
@@ -102,48 +105,120 @@ class JwksKeyResolver:
     """Lädt öffentliche Signaturschlüssel vom JWKS-Endpunkt eines Ausstellers.
 
     Die Schlüssel werden im Speicher gehalten. Ist ein ``kid`` unbekannt, wird
-    die JWKS genau einmal neu geladen. Netzwerk- und Konfigurationsfehler
-    führen zu ``None`` und damit fail-closed zu einer Ablehnung des Tokens.
+    die JWKS höchstens einmal pro Abkühlzeit neu geladen; wiederholte
+    unbekannte ``kid``s und Netzwerkfehler lösen innerhalb dieses Fensters
+    keinen weiteren Abruf aus. Netzwerk- und Konfigurationsfehler führen zu
+    ``None`` und damit fail-closed zu einer Ablehnung des Tokens.
     """
 
-    def __init__(self, jwks_url: str, *, timeout: float = _JWKS_TIMEOUT_SECONDS) -> None:
-        """Speichert URL und Timeout des JWKS-Abrufs.
+    def __init__(
+        self,
+        jwks_url: str,
+        *,
+        timeout: float = _JWKS_TIMEOUT_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Speichert URL, Timeout und die injizierbare Uhr des JWKS-Abrufs.
 
         Args:
             jwks_url: Vollständige URL des öffentlichen JWKS-Endpunkts.
             timeout: Timeout eines einzelnen Abrufs in Sekunden.
+            clock: Zeitquelle in Sekunden; Tests injizieren eine Fake-Uhr.
         """
         self._jwks_url = jwks_url
         self._timeout = timeout
+        self._clock = clock
         self._keys: dict[str, object] = {}
+        self._last_attempt: float | None = None
+        self._unknown_kids: dict[str, float] = {}
 
     def resolve(self, kid: str | None) -> object | None:
         """Liefert den öffentlichen Schlüssel zum ``kid``.
+
+        Ein unbekannter ``kid`` löst höchstens einen JWKS-Abruf pro Abkühlzeit
+        aus; das Ergebnis wird negativ zwischengespeichert. Nach einem
+        erfolgreichen Abruf werden negative Einträge für inzwischen
+        vorhandene ``kid``s verworfen, damit Schlüsselrotation sichtbar wird.
 
         Args:
             kid: Schlüssel-ID aus dem Token-Header.
 
         Returns:
-            Der Prüfschlüssel oder ``None``, wenn er unbekannt ist oder die
-            JWKS nicht geladen werden kann.
+            Der Prüfschlüssel oder ``None``, wenn er unbekannt ist, die
+            Abkühlzeit läuft oder die JWKS nicht geladen werden kann.
         """
         if kid is None:
             return None
         cached = self._keys.get(kid)
         if cached is not None:
             return cached
+
+        now = self._clock()
+        if self._is_throttled(kid, now):
+            return None
+        self._last_attempt = now
         try:
             self._reload()
         except Exception:
             # Fail-closed: ein nicht erreichbarer Aussteller macht das Token
             # ungültig, aber nicht den gesamten Dienst unbrauchbar.
+            self._remember_unknown(kid, now)
             return None
-        return self._keys.get(kid)
+
+        for stale in [known for known in self._unknown_kids if known in self._keys]:
+            del self._unknown_kids[stale]
+        key = self._keys.get(kid)
+        if key is None:
+            self._remember_unknown(kid, now)
+        return key
+
+    def _is_throttled(self, kid: str, now: float) -> bool:
+        """Prüft, ob ``kid`` innerhalb der Abkühlzeit bereits versucht wurde.
+
+        Args:
+            kid: Schlüssel-ID aus dem Token-Header.
+            now: Aktueller Zeitpunkt in Sekunden.
+
+        Returns:
+            ``True``, wenn weder ein Abruf für ``kid`` noch generell fällig ist.
+        """
+        seen = self._unknown_kids.get(kid)
+        if seen is not None and now - seen < _JWKS_RELOAD_COOLDOWN_SECONDS:
+            return True
+        return (
+            self._last_attempt is not None
+            and now - self._last_attempt < _JWKS_RELOAD_COOLDOWN_SECONDS
+        )
+
+    def _remember_unknown(self, kid: str, now: float) -> None:
+        """Merkt einen erfolglos aufgelösten ``kid`` größenbegrenzt vor.
+
+        Args:
+            kid: Schlüssel-ID aus dem Token-Header.
+            now: Zeitpunkt des erfolglosen Versuchs in Sekunden.
+        """
+        if len(self._unknown_kids) >= _MAX_UNKNOWN_KIDS:
+            self._prune_unknown(now)
+        self._unknown_kids[kid] = now
+
+    def _prune_unknown(self, now: float) -> None:
+        """Entfernt abgelaufene negative Einträge und notfalls die ältesten.
+
+        Args:
+            now: Aktueller Zeitpunkt in Sekunden.
+        """
+        for seen_kid, seen in list(self._unknown_kids.items()):
+            if now - seen >= _JWKS_RELOAD_COOLDOWN_SECONDS:
+                del self._unknown_kids[seen_kid]
+        while len(self._unknown_kids) >= _MAX_UNKNOWN_KIDS:
+            oldest = min(self._unknown_kids, key=self._unknown_kids.__getitem__)
+            del self._unknown_kids[oldest]
 
     def _reload(self) -> None:
         """Lädt die JWKS neu und baut die öffentlichen RSA-Schlüssel auf."""
         response = httpx.get(self._jwks_url, timeout=self._timeout)
-        response.raise_for_status()
+        if not response.is_success:
+            response.raise_for_status()
         payload = cast(dict[str, object], response.json())
         raw_entries = payload.get("keys", [])
         entries = cast(list[object], raw_entries) if isinstance(raw_entries, list) else []
