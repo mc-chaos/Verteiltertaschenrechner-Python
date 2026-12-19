@@ -26,7 +26,7 @@ _SELECT_SESSION = """
 SELECT s.user_id, u.role, s.csrf_secret, s.expires_at, s.last_seen
 FROM sessions AS s
 JOIN users AS u ON u.id = s.user_id
-WHERE s.id_hash = $1
+WHERE s.id_hash = $1 AND NOT u.disabled
 """
 
 _INSERT_SESSION = """
@@ -159,8 +159,8 @@ class SessionStore:
             raw_id: Rohe Session-ID aus dem Cookie.
 
         Returns:
-            Die Identität oder ``None`` bei unbekannter, abgelaufener oder
-            inaktiver Session.
+            Die Identität oder ``None`` bei unbekannter, abgelaufener,
+            inaktiver Session oder deaktiviertem Nutzer.
         """
         id_hash = _hash_session_id(raw_id)
         row = await self._pool.fetchrow(_SELECT_SESSION, id_hash)
