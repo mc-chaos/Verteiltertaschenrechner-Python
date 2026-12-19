@@ -281,6 +281,15 @@ Die Tabellen entstehen über die Migrationen in
   Altzeilen ohne Eigentümer tragen aus den Migrationen den historischen
   Platzhalter `owner_sub='admin'`; er bezeichnet keinen realen Nutzer,
   sondern nur die vor der Multi-User-Umstellung herrenlosen Einträge.
+  `owner_sub` hat bewusst **keinen** Fremdschlüssel auf `users.id`: Die
+  Spalte ist TEXT (die Nutzer-ID als String) und enthält die genannten
+  `admin`-Altzeilen, ein FK wäre also nicht ohne Datenänderung setzbar.
+  Außerdem soll die Historie eine Kontolöschung überleben
+  (Nachvollziehbarkeit): `DELETE /api/admin/users/{id}` entfernt Konto und
+  Sessions, nicht die `calculations`-Zeilen; die Admin-Ansicht zeigt sie
+  weiterhin. `users.id` ist BIGSERIAL, dessen Sequenz beim Löschen nicht
+  zurückgesetzt wird; eine Wiederverwendung alter IDs wäre nur nach
+  manuellem Sequenz-Reset möglich.
 
 ### Fehlersemantik 401/403/404
 
