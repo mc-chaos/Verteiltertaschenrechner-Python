@@ -235,7 +235,9 @@ Die HTTP-Verträge tragen derzeit kein gemeinsames Versions-Präfix:
 
 - **Browser-API (`frontend`):** `/api/*` ist unversioniert.
 - **Token-Endpunkte (`frontend`):** `/auth/jwks`, `/auth/workload-token` und
-  `/auth/token-exchange` sind unversioniert.
+  `/auth/token-exchange` sind unversioniert. Sie sind rein interne Endpunkte
+  des Compose-Netzes: `webui` (nginx) proxyt ausschließlich `/api/*` und die
+  drei OTLP-Signalpfade, nicht `/auth/*` (`services/webui/nginx.conf`).
 - **OTLP-Proxy:** `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs`
   tragen die OTLP-Protokollversion `v1` im Pfad.
 - **SOAP (`frontend` → `backend`):** Der Pfad `/ws/calculator` ist

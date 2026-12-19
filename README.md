@@ -108,7 +108,8 @@ nicht im Browser-JavaScript. Es gibt die Rollen `admin` und `user`: Wer
 die Union der neuesten 10 Einträge je Nutzer (höchstens 30 Zeilen), und
 fremde Einzelabrufe antworten einheitlich mit `404`. Zwischen den Diensten
 stellt das Frontend kurzlebige RS256-Bearer-Tokens aus (JWKS unter
-`GET /auth/jwks`). Details, Bedrohungsmodell und Umsetzungsstand stehen in
+`GET /auth/jwks`, nur intern für Backend und calcops erreichbar). Details,
+Bedrohungsmodell und Umsetzungsstand stehen in
 [`docs/auth.md`](docs/auth.md).
 
 ## Projektstruktur (Auszug)

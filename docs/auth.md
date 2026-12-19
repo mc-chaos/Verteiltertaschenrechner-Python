@@ -151,7 +151,12 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
   PEM. Öffentlich wird nur der öffentliche Schlüssel über `GET /auth/jwks`
   veröffentlicht (Schlüssel-ID `kid` als gekürzter Fingerprint des
   öffentlichen Schlüssels; eine Instanz veröffentlicht genau einen
-  Schlüssel).
+  Schlüssel). Der Endpunkt ist **intern**: Er ist im Compose-Netz unter
+  `http://frontend:8000/auth/jwks` erreichbar; `webui` (nginx) proxyt nur
+  `/api/*` und die OTLP-Pfade und reicht `/auth/*` nicht durch
+  (`services/webui/nginx.conf`). Nutzer sind ausschließlich die Empfänger
+  `backend` und `calcops`, die ihre JWKS-URL über `AUTH_JWKS_URL`
+  konfigurieren (Standard `http://frontend:8000/auth/jwks`).
 - **Claims:** `iss` (stabiler lokaler Issuer), `sub` (stabile
   Nutzer-Identität, im Code die `users.id` als String), `aud` (genau ein
   Ziel), `typ=at+jwt`, `iat`, `exp` (Lebensdauer standardmäßig 60 s),
@@ -176,7 +181,7 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
 
 | Komponente | Rolle im Auth-Modell |
 |---|---|
-| `webui` (nginx) | Statische SPA und Reverse-Proxy; keine Token-Prüfung, keine Session-Kenntnis. Reicht `/api/*` und die OTLP-Pfade `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs` an `frontend` weiter; alle anderen `/otel/`-Pfade antworten `404` (`services/webui/nginx.conf`). |
+| `webui` (nginx) | Statische SPA und Reverse-Proxy; keine Token-Prüfung, keine Session-Kenntnis. Reicht `/api/*` und die OTLP-Pfade `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs` an `frontend` weiter; alle anderen `/otel/`-Pfade antworten `404`, und die Token-Endpunkte unter `/auth/*` (samt OIDC-Discovery) werden nicht durchgereicht (`services/webui/nginx.conf`). |
 | `frontend` (BFF) | Session-Inhaber und lokaler Token-Aussteller. Prüft Browser-Sessions und CSRF, setzt den Eigentümer aus der Session, stellt JWKS bereit und ruft Backend und OTLP-Eingang mit dienst-internen Tokens auf. |
 | `backend` | Prüft Bearer-Tokens mit `aud=backend` selbst, leitet `owner_sub`/`owner_name` aus dem verifizierten Token ab, validiert Eingaben, persistiert und publiziert. |
 | `calcops` (`calc-add` usw.) | Reine Rechenfunktion ohne Benutzerkontext. `/compute` verlangt ein Bearer-Token mit `aud=calcops` und Scope `invoke` und prüft es selbst (fail closed). |
@@ -210,7 +215,6 @@ proxied) und antworten JSON. Zustandsändernde Requests erfordern
 | `DELETE /api/admin/users/{id}` | Session + Admin + CSRF | Nutzer löschen (`204`); `400` für das eigene Konto, `404` bei unbekannter ID |
 | `GET /api/otlp/token` | Session | *Spezifikation:* kurzlebigen OTLP-Token für direkt sendendes Browser-OTLP — im Code nicht vorhanden, stattdessen proxyt das Frontend (siehe Umsetzungsstand) |
 | `GET /api/health` | keine | Readiness/Liveness wie bisher |
-| `GET /auth/jwks` | keine (nur öffentliche Schlüssel) | JWKS des lokalen Ausstellers |
 
 ### Admin-Endpunkte und Startnutzer-Seed
 
@@ -241,6 +245,7 @@ Namen bleiben unverändert (`ON CONFLICT DO NOTHING`).
 |---|---|
 | `frontend` → `backend`, SOAP `POST /ws/calculator` | `Authorization: Bearer <jwt>` mit `aud=backend`, `typ=at+jwt`; Identität (`sub`, `name`) reist im Token, der SOAP-Body erhält kein Client-`owner`-Feld |
 | `backend` → `calcops`, `POST /compute` | `Authorization: Bearer <jwt>` mit `aud=calcops`, `scope=invoke`, `typ=at+jwt`; das Token stammt aus dem RFC-8693-Token-Exchange am BFF. Der bestehende JSON-Vertrag (`operand_a`, `operand_b`) bleibt unverändert |
+| `backend`/`calcops` → `frontend`, `GET /auth/jwks` | Keine Authentifizierung; nur öffentliche Signaturschlüssel. Konfiguration über `AUTH_JWKS_URL` (Standard `http://frontend:8000/auth/jwks`); nur intern erreichbar, `webui` proxyt den Pfad nicht |
 | `frontend` → OTLP-Collector | `Authorization: Bearer <jwt>` mit `aud=otlp-collector`, `typ=at+jwt` |
 | Sender (`frontend`/`backend`/`calcops`) → OTLP-Collector | Kurzlebige Workload-Tokens (`aud=otlp-collector`) per Client-Credentials über `POST /auth/workload-token` am Frontend; Konfiguration über `credentials_from_env` (`OTLP_TOKEN_URL`, `OTLP_CLIENT_ID`, `OTLP_CLIENT_SECRET`, CA über `OTLP_CA_CERT_FILE`). Ohne diese Konfiguration baut der Sender einen ungesicherten Kanal ohne Token auf; gegen die TLS+OIDC-Eingänge schlägt der Export fehl |
 
@@ -400,7 +405,8 @@ OTLP-Proxy) stehen in [Architektur](architecture.md).
 - **Token-Aussteller und JWKS:** Das Frontend stellt RS256-Tokens mit
   `typ=at+jwt` und je einer Audience aus (`aud=backend`,
   `aud=otlp-collector`, `aud=calcops` über den Token-Exchange; `scope` wird
-  unterstützt) und veröffentlicht die öffentliche JWKS unter `GET /auth/jwks`.
+  unterstützt) und veröffentlicht die öffentliche JWKS unter `GET /auth/jwks`
+  (intern; `webui` proxyt den Pfad nicht).
 - **Backend-Bearer-Prüfung:** `POST /ws/calculator` verlangt ein
   `aud=backend`-Token, prüft Signatur/Claims selbst (JWKS-Abruf mit
   einmaligem Reload bei unbekanntem `kid`, fail closed), verlangt eine
