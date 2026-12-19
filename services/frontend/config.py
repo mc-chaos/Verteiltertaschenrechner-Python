@@ -116,6 +116,7 @@ class FrontendSettings:
 
     otlp_client_id: str | None = None
     otlp_client_secret: str | None = None
+    otlp_client_secret_previous: str | None = None
 
     @classmethod
     def from_env(cls) -> "FrontendSettings":
@@ -167,6 +168,7 @@ class FrontendSettings:
             seed_user2_password=os.environ.get("SEED_USER2_PASSWORD") or None,
             otlp_client_id=os.environ.get("OTLP_CLIENT_ID") or None,
             otlp_client_secret=os.environ.get("OTLP_CLIENT_SECRET") or None,
+            otlp_client_secret_previous=os.environ.get("OTLP_CLIENT_SECRET_PREVIOUS") or None,
         )
 
     def redis_url(self) -> str:

@@ -1135,6 +1135,12 @@ async def workload_token(request: Request) -> JSONResponse:
     provided_secret = fields.get("client_secret", "")
     id_matches = secrets.compare_digest(provided_id.encode(), client_id.encode())
     secret_matches = secrets.compare_digest(provided_secret.encode(), client_secret.encode())
+    previous_secret = settings.otlp_client_secret_previous
+    if previous_secret:
+        previous_matches = secrets.compare_digest(
+            provided_secret.encode(), previous_secret.encode()
+        )
+        secret_matches = secret_matches or previous_matches
     if not (id_matches and secret_matches):
         return _oauth_error(
             401,
