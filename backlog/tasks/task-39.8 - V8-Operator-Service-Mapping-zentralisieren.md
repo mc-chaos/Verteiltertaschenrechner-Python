@@ -1,9 +1,10 @@
 ---
 id: TASK-39.8
 title: 'V8: Operator-Service-Mapping zentralisieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 02:08'
 labels:
   - vereinfachung
   - code

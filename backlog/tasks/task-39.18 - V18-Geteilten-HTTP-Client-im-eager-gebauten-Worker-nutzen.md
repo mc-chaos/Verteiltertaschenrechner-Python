@@ -1,9 +1,10 @@
 ---
 id: TASK-39.18
 title: 'V18: Geteilten HTTP-Client im eager gebauten Worker nutzen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 02:08'
 labels:
   - vereinfachung
   - laufzeit
