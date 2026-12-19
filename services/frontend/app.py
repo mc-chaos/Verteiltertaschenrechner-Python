@@ -336,8 +336,8 @@ class OtlpRateLimiterProtocol(Protocol):
         ...
 
 
-class MintRateLimiter:
-    """Begrenzt Token-Minting pro Schlüssel in einem festen Zeitfenster."""
+class _FixedWindowLimiter:
+    """Gemeinsame Basis für feste Zeitfenster pro Schlüssel."""
 
     def __init__(
         self,
@@ -345,39 +345,44 @@ class MintRateLimiter:
         window_seconds: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Speichert Limit, Fensterlänge und die injizierbare Uhr.
-
-        Args:
-            max_requests: Erlaubte Anfragen pro Schlüssel und Fenster.
-            window_seconds: Länge des festen Fensters in Sekunden.
-            clock: Zeitquelle in Sekunden; Tests injizieren eine Fake-Uhr.
-        """
+        """Speichert Limit, Fensterlänge und die injizierbare Uhr."""
         self._max_requests = max_requests
         self._window_seconds = window_seconds
         self._clock = clock
         self._windows: dict[str, tuple[float, int]] = {}
 
     def allow(self, key: str) -> int | None:
-        """Prüft eine Anfrage und liefert Retry-After oder ``None``.
-
-        Args:
-            key: Schlüssel des Budgets, hier die Nutzer-ID als String.
-
-        Returns:
-            ``None``, wenn die Anfrage erlaubt ist; sonst die verbleibenden
-            Sekunden bis zum Fensterende (mindestens eins).
-        """
+        """Prüft eine Anfrage und liefert Retry-After oder ``None``."""
         now = self._clock()
         if len(self._windows) >= _MAX_TRACKED_KEYS:
-            _prune_expired(self._windows, now, self._window_seconds)
+            self._prune(now)
+        retry_after = self._precheck(key, now)
+        if retry_after is not None:
+            return retry_after
         window_start, count = self._windows.get(key, (now, 0))
         if now - window_start >= self._window_seconds:
             window_start, count = now, 0
         if count >= self._max_requests:
             self._windows[key] = (window_start, count)
-            return max(1, math.ceil(window_start + self._window_seconds - now))
+            return self._on_reject(key, window_start, now)
         self._windows[key] = (window_start, count + 1)
         return None
+
+    def _precheck(self, key: str, now: float) -> int | None:
+        """Prüft eine laufende Sperre; die Basis kennt keine."""
+        return None
+
+    def _on_reject(self, key: str, window_start: float, now: float) -> int:
+        """Liefert die Restzeit des Fensters als Retry-After."""
+        return max(1, math.ceil(window_start + self._window_seconds - now))
+
+    def _prune(self, now: float) -> None:
+        """Entfernt abgelaufene Fenster."""
+        _prune_expired(self._windows, now, self._window_seconds)
+
+
+class MintRateLimiter(_FixedWindowLimiter):
+    """Begrenzt Token-Minting pro Schlüssel in einem festen Zeitfenster."""
 
 
 class LoginRateLimiterProtocol(Protocol):
@@ -392,7 +397,7 @@ class LoginRateLimiterProtocol(Protocol):
         ...
 
 
-class LoginRateLimiter:
+class LoginRateLimiter(_FixedWindowLimiter):
     """Begrenzt Login-Versuche pro Schlüssel mit wachsendem Sperr-Backoff.
 
     Aufeinanderfolgende Sperrperioden desselben Schlüssels verdoppeln das
@@ -407,48 +412,25 @@ class LoginRateLimiter:
         window_seconds: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Speichert Limit, Fensterlänge und die injizierbare Uhr.
-
-        Args:
-            max_attempts: Erlaubte Versuche pro Schlüssel und Fenster.
-            window_seconds: Länge des festen Fensters und Basis der Sperre.
-            clock: Zeitquelle in Sekunden; Tests injizieren eine Fake-Uhr.
-        """
-        self._max_attempts = max_attempts
-        self._window_seconds = window_seconds
-        self._clock = clock
-        self._windows: dict[str, tuple[float, int]] = {}
+        """Speichert Limit, Fensterlänge und die injizierbare Uhr."""
+        super().__init__(max_attempts, window_seconds, clock)
         self._blocked_until: dict[str, float] = {}
         self._strikes: dict[str, int] = {}
 
-    def allow(self, key: str) -> int | None:
-        """Prüft einen Login-Versuch und liefert Retry-After oder ``None``.
-
-        Args:
-            key: Schlüssel des Budgets, hier Client-Adresse und Nutzername.
-
-        Returns:
-            ``None``, wenn der Versuch erlaubt ist und zählt; sonst die
-            verbleibenden Sekunden bis zum Ende der Sperre (mindestens eins).
-        """
-        now = self._clock()
-        if len(self._windows) >= _MAX_TRACKED_KEYS:
-            self._prune(now)
+    def _precheck(self, key: str, now: float) -> int | None:
+        """Liefert die Restzeit einer laufenden Sperre oder ``None``."""
         blocked_until = self._blocked_until.get(key, 0.0)
         if blocked_until > now:
             return max(1, math.ceil(blocked_until - now))
-        window_start, count = self._windows.get(key, (now, 0))
-        if now - window_start >= self._window_seconds:
-            window_start, count = now, 0
-        if count >= self._max_attempts:
-            self._windows[key] = (window_start, count)
-            strikes = self._strikes.get(key, 0)
-            penalty = min(self._window_seconds * 2**strikes, _MAX_BACKOFF_SECONDS)
-            self._strikes[key] = strikes + 1
-            self._blocked_until[key] = window_start + penalty
-            return max(1, math.ceil(self._blocked_until[key] - now))
-        self._windows[key] = (window_start, count + 1)
         return None
+
+    def _on_reject(self, key: str, window_start: float, now: float) -> int:
+        """Verlängert den Backoff und liefert dessen Restzeit."""
+        strikes = self._strikes.get(key, 0)
+        penalty = min(self._window_seconds * 2**strikes, _MAX_BACKOFF_SECONDS)
+        self._strikes[key] = strikes + 1
+        self._blocked_until[key] = window_start + penalty
+        return max(1, math.ceil(self._blocked_until[key] - now))
 
     def reset(self, key: str) -> None:
         """Löscht Zähler, Sperre und Strike-Stand eines Schlüssels."""
@@ -457,12 +439,8 @@ class LoginRateLimiter:
         self._strikes.pop(key, None)
 
     def _prune(self, now: float) -> None:
-        """Entfernt abgelaufene Fenster samt zugehörigem Backoff-Zustand.
-
-        Args:
-            now: Aktuelle Zeit der Limiter-Uhr.
-        """
-        _prune_expired(self._windows, now, self._window_seconds)
+        """Entfernt abgelaufene Fenster samt Backoff-Zustand."""
+        super()._prune(now)
         expired = [key for key, until in self._blocked_until.items() if until <= now]
         for key in expired:
             del self._blocked_until[key]
