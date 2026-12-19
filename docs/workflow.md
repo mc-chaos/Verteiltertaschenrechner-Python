@@ -14,16 +14,19 @@ git worktree add worktrees/task-02-shared-core -b feature/TASK-02-shared-core
 ```
 
 - `main` ist geschützt. `.githooks/hooks/pre-push/010-prevent-main-push` blockiert
-  jeden Push auf `refs/heads/main` und verweist auf den lokalen Merge.
+  jeden Push auf `refs/heads/main` und verweist auf den lokalen Merge. Einzige
+  Ausnahme ist der unten dokumentierte Veröffentlichungs-Push mit `--no-verify`.
 - Feature-Branches folgen dem Muster `feature/TASK-<nr>-<slug>`.
 - `worktrees/` ist git-ignoriert und bleibt unter der Git-Wurzel.
 
 ## Veröffentlichen (öffentliches GitHub-Remote)
 
 Das öffentliche Remote dient ausschließlich der Veröffentlichung. Die
-Integration bleibt lokal (siehe Merge-Gate). Regelfall für `origin/main` ist der
-Pull-Request-Weg
-([ADR-008](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)).
+Integration bleibt lokal (siehe Merge-Gate). Für `origin/main` gilt
+[ADR-008](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md):
+Der Pull-Request-Weg ist der Regelweg. ADR-008 wird nicht umgeschrieben (ADRs
+sind unveränderlich) und gilt für den PR-Weg weiter; die in `AGENTS.md` benannte
+Direkt-Push-Ausnahme wird hier dokumentiert.
 
 - Einmalig in der Git-Wurzel das Remote anlegen:
 
@@ -31,9 +34,9 @@ Pull-Request-Weg
   git remote add origin https://github.com/mc-chaos/Verteiltertaschenrechner-Python.git
   ```
 
-- Benannte Ausnahme (AGENTS.md): Nach grünem Merge nach `main` und
-  ausdrücklicher Anweisung des Menschen den aktuellen Stand von `main` direkt
-  veröffentlichen:
+- Benannte Ausnahme (AGENTS.md), nur auf ausdrückliche Anweisung des Menschen:
+  Nach grünem Merge nach `main` darf der aktuelle Stand von `main` direkt
+  veröffentlicht werden, wenn der Mensch die Veröffentlichung anordnet:
 
   ```bash
   git push --no-verify origin main
@@ -42,12 +45,12 @@ Pull-Request-Weg
   Begründung des Bypasses: `.githooks/hooks/pre-push/010-prevent-main-push`
   schützt `main` vor versehentlichen Pushes. Die Veröffentlichung ist ein
   bewusster, vom Menschen angeordneter Vorgang, der in `AGENTS.md` ausdrücklich
-  als Ausnahme zum PR-Weg benannt ist. Ohne Anweisung des Menschen findet kein
-  Push statt.
+  als Ausnahme zum PR-Weg benannt ist. Ohne ausdrückliche Anweisung des Menschen
+  findet kein Push statt.
 
-- Alternativer Veröffentlichungsweg per Pull Request (ebenfalls nur auf
-  Anweisung des Menschen): Branch von `main` anlegen, pushen und einen PR gegen
-  `main` öffnen; nach grünen Checks als Merge-Commit integrieren.
+- Regelweg per Pull Request (gemäß ADR-008, ebenfalls nur auf Anweisung des
+  Menschen): Branch von `main` anlegen, pushen und einen PR gegen `main` öffnen;
+  nach grünen Checks als Merge-Commit integrieren.
 
   ```bash
   git switch -c release/<name> main
@@ -58,8 +61,10 @@ Pull-Request-Weg
   git branch -d release/<name>  # falls lokal noch vorhanden
   ```
 
-- Nur `main` wird veröffentlicht. Tags (`milestone-1`, `milestone-2`,
-  `v0.1.0`) und weitere Branches bleiben lokal.
+- Veröffentlicht wird ausschließlich der Stand von `main`. Tags
+  (`milestone-1`, `milestone-2`, `v0.1.0`) und weitere Branches bleiben lokal;
+  ein für den PR gepushter `release/<name>`-Branch ist nur ein temporärer
+  PR-Zweig und wird nach dem Merge gelöscht.
 - Das Repository ist öffentlich: Nichts Vertrauliches committen;
   `config/local-secrets.conf` bleibt ignoriert.
 
