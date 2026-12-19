@@ -26,7 +26,7 @@ LIMIT 10
 _HISTORY_USER_QUERY = """
 SELECT calculation_id, operand_a, operator, operand_b, result, created_at
 FROM calculations
-WHERE COALESCE(owner_sub, 'admin') = $1
+WHERE owner_sub = $1
 ORDER BY created_at DESC, id DESC
 LIMIT 10
 """
@@ -41,7 +41,7 @@ WITH ranked AS (
         result,
         created_at,
         ROW_NUMBER() OVER (
-            PARTITION BY COALESCE(owner_sub, 'admin')
+            PARTITION BY owner_sub
             ORDER BY created_at DESC, id DESC
         ) AS rn
     FROM calculations
@@ -61,7 +61,7 @@ SELECT
     operand_b,
     result,
     created_at,
-    COALESCE(owner_sub, 'admin') AS owner_sub,
+    owner_sub,
     status
 FROM calculations
 WHERE calculation_id = $1
