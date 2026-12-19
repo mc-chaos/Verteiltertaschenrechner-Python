@@ -1545,6 +1545,7 @@ async def health(request: Request) -> JSONResponse:
         "collector_healthy": collector.healthy,
         "accepted_spans": collector.accepted_spans,
         "failed_spans": collector.failed_spans,
+        "refused_spans": collector.refused_spans,
         "accepted_metric_points": collector.accepted_metric_points,
         "accepted_log_records": collector.accepted_log_records,
     }

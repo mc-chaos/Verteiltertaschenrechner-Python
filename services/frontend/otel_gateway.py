@@ -60,6 +60,7 @@ class CollectorStatus:
     healthy: bool
     accepted_spans: int
     failed_spans: int
+    refused_spans: int = 0
     accepted_metric_points: int = 0
     accepted_log_records: int = 0
 
@@ -198,12 +199,14 @@ class OtelGateway:
         )
         accepted_spans = 0
         failed_spans = 0
+        refused_spans = 0
         accepted_metric_points = 0
         accepted_log_records = 0
         if not isinstance(metrics_response, BaseException) and metrics_response.status_code == 200:
             metric_sums = _metric_sums(metrics_response.text)
             accepted_spans = int(metric_sums.get("otelcol_receiver_accepted_spans", 0.0))
             failed_spans = int(metric_sums.get("otelcol_exporter_send_failed_spans", 0.0))
+            refused_spans = int(metric_sums.get("otelcol_receiver_refused_spans", 0.0))
             accepted_metric_points = int(
                 metric_sums.get("otelcol_receiver_accepted_metric_points", 0.0)
             )
@@ -215,6 +218,7 @@ class OtelGateway:
             healthy=healthy,
             accepted_spans=accepted_spans,
             failed_spans=failed_spans,
+            refused_spans=refused_spans,
             accepted_metric_points=accepted_metric_points,
             accepted_log_records=accepted_log_records,
         )
