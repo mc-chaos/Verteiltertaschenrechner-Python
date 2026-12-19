@@ -24,11 +24,16 @@ psql -v ON_ERROR_STOP=1 \
   --username "$POSTGRES_USER" \
   --dbname "$POSTGRES_DB" \
   -v otel_user="$otel_monitor_user" \
-  -v otel_pw="$OTEL_MONITOR_PASSWORD" <<'SQL'
+  -v otel_pw="$OTEL_MONITOR_PASSWORD" \
+  -v app_db="$POSTGRES_DB" <<'SQL'
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'otel_user', :'otel_pw')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'otel_user')
 \gexec
 
 ALTER ROLE :"otel_user" WITH LOGIN PASSWORD :'otel_pw';
 GRANT pg_monitor TO :"otel_user";
+
+-- search_path fest pinnen, damit nutzerbeschreibbare Schemas die eingebauten
+-- Funktionen/Objekte (z. B. public, pg_catalog) nicht überlagern können.
+ALTER DATABASE :"app_db" SET search_path = public, pg_catalog;
 SQL
