@@ -137,6 +137,7 @@ _TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"
 _ACCESS_TOKEN_TYPE_URN = "urn:ietf:params:oauth:token-type:access_token"
 _TOKEN_EXCHANGE_AUDIENCE = "calcops"
 _TOKEN_EXCHANGE_SCOPE = "invoke"
+_MAX_AUTH_BODY_BYTES = 64 * 1024
 
 
 class LoginRequest(BaseModel):
@@ -554,7 +555,7 @@ async def _read_limited_body(request: Request, limit: int) -> bytes:
         if declared > limit:
             raise HTTPException(
                 status_code=413,
-                detail=f"OTLP-Payload überschreitet das Limit von {limit} Bytes.",
+                detail=f"Der Request-Body überschreitet das Limit von {limit} Bytes.",
             )
 
     chunks: list[bytes] = []
@@ -564,7 +565,7 @@ async def _read_limited_body(request: Request, limit: int) -> bytes:
         if total > limit:
             raise HTTPException(
                 status_code=413,
-                detail=f"OTLP-Payload überschreitet das Limit von {limit} Bytes.",
+                detail=f"Der Request-Body überschreitet das Limit von {limit} Bytes.",
             )
         chunks.append(chunk)
     return b"".join(chunks)
@@ -579,7 +580,7 @@ async def _urlencoded_form(request: Request) -> dict[str, str]:
     Returns:
         Feldnamen auf ihren letzten Wert abgebildet; leere Werte bleiben erhalten.
     """
-    body = await request.body()
+    body = await _read_limited_body(request, _MAX_AUTH_BODY_BYTES)
     parsed = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
     return {key: values[-1] for key, values in parsed.items() if values}
 
@@ -956,8 +957,9 @@ def create_frontend_app(
             HTTPException: ``503``, wenn der Aussteller Subjekt-Tokens nicht
                 prüfen kann.
         """
+        body = await _read_limited_body(request, _MAX_AUTH_BODY_BYTES)
         try:
-            fields = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
+            fields = parse_qs(body.decode("utf-8"), keep_blank_values=True)
         except UnicodeDecodeError:
             return _oauth_error(400, "invalid_request")
         grant_type = _form_value(fields, "grant_type")
