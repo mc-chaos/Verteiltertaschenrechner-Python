@@ -1,9 +1,10 @@
 ---
 id: TASK-38.11
 title: 'API11: SOAP-Fault-HTTP-Codes begruenden und WSDL-Fault ergaenzen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 04:11'
 labels:
   - api
 dependencies: []
