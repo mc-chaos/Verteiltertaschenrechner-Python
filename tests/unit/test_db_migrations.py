@@ -136,6 +136,20 @@ def _calls_matching(
     return [args for sql, args in conn.calls if fragment in sql.lower()]
 
 
+def _normalized(sql: str) -> str:
+    """Normalisiert SQL für robuste Textvergleiche (Großschreibung, ohne Leerraum)."""
+    return "".join(sql.upper().split()).replace('"', "")
+
+
+def _session_column_checks(conn: FakeMigrationConnection) -> str:
+    """Sammelt alle CHECK-Constraints auf der Tabelle ``sessions`` als normalisiertes SQL."""
+    return " ".join(
+        _normalized(sql)
+        for sql in conn.executed_sql
+        if "ALTERTABLESESSIONS" in _normalized(sql) and "CHECK" in sql.upper()
+    )
+
+
 @pytest.fixture()
 def migration_dir() -> Iterator[Path]:
     """Legt ein temporäres Migrationsverzeichnis unterhalb der Git-Wurzel an."""
@@ -287,6 +301,33 @@ async def test_users_username_not_empty_check_migration_is_applied_once() -> Non
     assert len(check_sqls) == 1
     check_sql = check_sqls[0].upper().replace('"', "")
     assert "USERNAME <> ''" in check_sql
+    # Idempotenz: die Version ist eingetragen, ein zweiter Lauf führt nichts aus.
+    assert await apply_migrations(conn) == []
+
+
+async def test_sessions_id_hash_sha256_check_migration_is_applied_once() -> None:
+    """Eine Migration erzwingt per CHECK, dass der Session-Hash ein 64-stelliger Hex-String ist."""
+    conn = FakeMigrationConnection()
+
+    await apply_migrations(conn)
+
+    checks = _session_column_checks(conn)
+    assert "ID_HASH" in checks
+    # SHA-256 als Hex: genau 64 Zeichen aus dem Hex-Alphabet.
+    assert "64" in checks
+    assert "0-9A-F" in checks
+    # Idempotenz: die Version ist eingetragen, ein zweiter Lauf führt nichts aus.
+    assert await apply_migrations(conn) == []
+
+
+async def test_sessions_expires_at_after_created_at_check_migration_is_applied_once() -> None:
+    """Eine Migration erzwingt per CHECK, dass ``expires_at`` nach ``created_at`` liegt."""
+    conn = FakeMigrationConnection()
+
+    await apply_migrations(conn)
+
+    checks = _session_column_checks(conn)
+    assert "EXPIRES_AT>CREATED_AT" in checks
     # Idempotenz: die Version ist eingetragen, ein zweiter Lauf führt nichts aus.
     assert await apply_migrations(conn) == []
 
