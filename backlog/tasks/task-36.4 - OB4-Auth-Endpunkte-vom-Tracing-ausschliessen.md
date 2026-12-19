@@ -1,9 +1,10 @@
 ---
 id: TASK-36.4
 title: 'OB4: Auth-Endpunkte vom Tracing ausschliessen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:38'
+updated_date: '2026-12-19 00:42'
 labels:
   - observability
 dependencies: []

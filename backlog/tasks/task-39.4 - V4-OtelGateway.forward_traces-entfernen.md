@@ -1,9 +1,10 @@
 ---
 id: TASK-39.4
 title: 'V4: OtelGateway.forward_traces entfernen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 00:42'
 labels:
   - vereinfachung
   - code

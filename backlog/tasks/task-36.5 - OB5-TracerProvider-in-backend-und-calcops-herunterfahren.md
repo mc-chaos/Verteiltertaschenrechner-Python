@@ -1,9 +1,10 @@
 ---
 id: TASK-36.5
 title: 'OB5: TracerProvider in backend und calcops herunterfahren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:38'
+updated_date: '2026-12-19 00:42'
 labels:
   - observability
 dependencies: []
