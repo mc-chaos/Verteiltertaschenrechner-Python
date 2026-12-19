@@ -4,7 +4,7 @@ title: 'S3: Bash-Blacklist durch Default-Deny mit Allowlist ersetzen'
 status: In Progress
 assignee: []
 created_date: '2026-12-18 19:18'
-updated_date: '2026-12-19 09:33'
+updated_date: '2026-12-19 14:41'
 labels:
   - sicherheit
   - agenten
@@ -29,5 +29,5 @@ Mittel: Die Rollen-Schreibhoheit wird ueber edit/write erzwungen, aber bash erla
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Variante C: Schritt 1 (B) umgesetzt - 22 Umgehungs-Denies je Rolle (judge/smith/prover/warden), Matrix in docs/workflow.md. Offen: Schritt 2 (A per Rolle).
+Schritt 2 begonnen: judge ist default-deny mit Allowlist (Gate-Lauf auf TASK-34.12 PASS). Befund dokumentiert: Ketten nur segmentweise erlaubt; git branch bewusst gesperrt, git rev-parse als Lesealternative. Als Naechstes prover, dann smith, zuletzt warden. Uncommitted: review/judge/task-34.12.md bleibt als Nachweis liegen (nicht stagen).
 <!-- SECTION:NOTES:END -->
