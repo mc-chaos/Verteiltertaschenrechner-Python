@@ -1,9 +1,10 @@
 ---
 id: TASK-34.14
 title: 'D14: taplo-Pflichtbefehl um uv.toml ergaenzen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
+updated_date: '2026-12-19 00:44'
 labels:
   - dokumentation
 dependencies: []

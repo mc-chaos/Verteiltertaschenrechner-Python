@@ -1,9 +1,10 @@
 ---
 id: TASK-34.3
 title: 'D3: PROJECT.md-Ziel 4 auf per-User-Historie und Admin-Union aktualisieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
+updated_date: '2026-12-19 00:44'
 labels:
   - dokumentation
 dependencies: []
