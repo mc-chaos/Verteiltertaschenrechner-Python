@@ -4,7 +4,7 @@ title: 'S3: Bash-Blacklist durch Default-Deny mit Allowlist ersetzen'
 status: In Progress
 assignee: []
 created_date: '2026-12-18 19:18'
-updated_date: '2026-12-19 06:03'
+updated_date: '2026-12-19 09:33'
 labels:
   - sicherheit
   - agenten
@@ -29,5 +29,5 @@ Mittel: Die Rollen-Schreibhoheit wird ueber edit/write erzwungen, aber bash erla
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Bash-Default-Deny braucht eine durchdachte Allowlist; Entscheidung mit dem Menschen ausstehend.
+Variante C: Schritt 1 (B) umgesetzt - 22 Umgehungs-Denies je Rolle (judge/smith/prover/warden), Matrix in docs/workflow.md. Offen: Schritt 2 (A per Rolle).
 <!-- SECTION:NOTES:END -->
