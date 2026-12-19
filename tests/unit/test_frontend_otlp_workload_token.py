@@ -196,6 +196,21 @@ async def test_workload_token_returns_verifiable_collector_token(
     assert isinstance(subject, str) and _CLIENT_ID in subject
 
 
+async def test_workload_token_success_response_is_not_cacheable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Eine Token-Antwort darf laut RFC 6749 weder gespeichert noch zwischengespeichert werden."""
+    app, _ = _make_app(monkeypatch)
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form())
+
+    assert response.status_code == 200, response.text
+    assert _json_body(response)["access_token"]
+    assert response.headers.get("cache-control") == "no-store"
+    assert response.headers.get("pragma") == "no-cache"
+
+
 async def test_invalid_client_credentials_return_uniform_401_without_leak(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -173,6 +173,19 @@ async def test_token_exchange_issues_calcops_token(scope: str | None) -> None:
     assert claims["role"] == _ROLE
 
 
+async def test_token_exchange_success_response_is_not_cacheable() -> None:
+    """Eine Token-Antwort darf laut RFC 6749 weder gespeichert noch zwischengespeichert werden."""
+    issuer = _issuer()
+
+    async with _client(_app(issuer)) as client:
+        response = await client.post(_EXCHANGE_PATH, data=_form(_subject_token(issuer)))
+
+    assert response.status_code == 200, response.text
+    assert response.json()["access_token"]
+    assert response.headers.get("cache-control") == "no-store"
+    assert response.headers.get("pragma") == "no-cache"
+
+
 # ---------------------------------------------------------------------------
 # Ungültiges Subjekt-Token: einheitlich 401 invalid_token
 # ---------------------------------------------------------------------------
