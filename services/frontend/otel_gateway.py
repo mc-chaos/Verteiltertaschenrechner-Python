@@ -69,15 +69,6 @@ class OtelGatewayProtocol(Protocol):
         """Leitet einen OTLP-HTTP-Payload eines Signals weiter."""
         ...
 
-    async def forward_traces(
-        self,
-        body: bytes,
-        content_type: str,
-        bearer_token: str,
-    ) -> int:
-        """Leitet einen OTLP-HTTP-Payload weiter und liefert den Upstream-Status."""
-        ...
-
     async def check_collector_status(self) -> CollectorStatus:
         """Liest Health-Endpunkt und Signal-Zähler des Collectors."""
         ...
@@ -129,27 +120,6 @@ class OtelGateway:
         }
         self._health_url = health_url
         self._metrics_url = metrics_url
-
-    async def forward_traces(
-        self,
-        body: bytes,
-        content_type: str,
-        bearer_token: str,
-    ) -> int:
-        """Leitet einen OTLP-Payload an ``/v1/traces`` weiter.
-
-        Args:
-            body: Rohe OTLP-Bytes (maximal vom Aufrufer begrenzt).
-            content_type: Ursprünglicher ``Content-Type``-Header.
-            bearer_token: Kurzlebiges Token für den Collector.
-
-        Returns:
-            Der HTTP-Status des Collectors.
-
-        Raises:
-            OtelGatewayUnavailableError: Wenn der Collector nicht erreichbar ist.
-        """
-        return await self.forward_signal("traces", body, content_type, bearer_token)
 
     async def forward_signal(
         self,
