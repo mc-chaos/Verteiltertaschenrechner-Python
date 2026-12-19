@@ -1,9 +1,10 @@
 ---
 id: TASK-38.1
 title: 'API1: /auth/jwks als intern dokumentieren oder proxien'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:41'
+updated_date: '2026-12-19 04:13'
 labels:
   - api
 dependencies: []
