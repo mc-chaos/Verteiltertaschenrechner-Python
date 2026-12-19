@@ -19,16 +19,25 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypedDict, cast
+from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 import pytest
-from playwright.sync_api import BrowserContext, Page, Request, expect, sync_playwright
+from playwright.sync_api import (
+    BrowserContext,
+    Page,
+    Request,
+    Response,
+    expect,
+    sync_playwright,
+)
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 GIT_ROOT = Path(__file__).resolve().parents[2]
@@ -85,9 +94,41 @@ CSRF_COOKIE = "calc_csrf"
 # calculator.calculate, records.load); abgesichert durch
 # test_browser_otlp_spans_are_batched_per_interaction.
 BROWSER_SPANS_PER_CALCULATION = 3
+# Erwarteter Top-Level-Schlüssel je OTLP/HTTP-JSON-Signal.
+OTLP_SIGNAL_PAYLOAD_KEYS = {
+    "traces": "resourceSpans",
+    "metrics": "resourceMetrics",
+    "logs": "resourceLogs",
+}
+# Interne Dienst-Ports, die nie am Host veröffentlicht werden dürfen. Der
+# WebUI-Containerport 8080 kommt nur hinzu, wenn WEBUI_PORT ein anderer
+# Host-Port ist.
+INTERNAL_SERVICE_PORTS = (
+    4317,  # otel-collector OTLP/gRPC und Frontend-Relay
+    4318,  # otel-collector OTLP/HTTP
+    4319,  # otel-collector otlp/pg
+    4320,  # otel-collector otlp/nginx
+    13133,  # otel-collector Health-Check
+    8888,  # otel-collector Prometheus-Metriken
+    8000,  # frontend HTTP
+    8001,  # backend SOAP
+    8002,  # calcops HTTP
+    8081,  # webui stub_status (Nginx)
+    5432,  # PostgreSQL
+    6379,  # Redis
+)
 # BatchSpanProcessor der Anwendungs-SDKs exportiert standardmaessig alle 5 s;
 # nach dem Schliessen des Browsers wartet der Test so lange auf den Flush.
 OTEL_FLUSH_SECONDS = 6.0
+
+
+class OtlpExport(TypedDict):
+    """Ein beobachteter Browser-OTLP-Export samt Antwort des Gateways."""
+
+    signal: str
+    request_content_type: str
+    body: str | None
+    status: int
 
 
 def _prepare_temporary_directories() -> None:
@@ -250,6 +291,23 @@ def _wait_for_healthy_stack(timeout: float = 30.0) -> dict[str, Any]:
     return last
 
 
+def _base_host_and_port() -> tuple[str, int]:
+    """Liefert Host und Port des einzigen exponierten WebUI-Endpunkts."""
+    parsed = urlsplit(BASE_URL)
+    host = parsed.hostname or "localhost"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return host, port
+
+
+def _host_port_is_open(host: str, port: int, timeout: float = 1.0) -> bool:
+    """Meldet, ob am Host eine TCP-Verbindung zu ``host:port`` gelingt."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def _submit(page: Page, operand_a: str, operator: str, operand_b: str, result: str) -> None:
     """Füllt das Formular aus, sendet es und wartet auf das Ergebnis."""
     page.fill("#operand-a", operand_a)
@@ -296,6 +354,34 @@ def _install_request_recorder(page: Page) -> list[dict[str, str]]:
 
     page.on("request", record)
     return records
+
+
+def _otlp_signal_of(path: str) -> str | None:
+    """Liefert das OTLP-Signal eines ``/otel/v1/<signal>``-Pfads oder ``None``."""
+    match = re.fullmatch(r"/otel/v1/(traces|metrics|logs)", path)
+    return match.group(1) if match is not None else None
+
+
+def _install_otlp_export_recorder(page: Page) -> list[OtlpExport]:
+    """Zeichnet Browser-OTLP-Exports mit Payload, Content-Type und Antwortstatus auf."""
+    exports: list[OtlpExport] = []
+
+    def record(response: Response) -> None:
+        request = response.request
+        signal = _otlp_signal_of(urlsplit(request.url).path)
+        if request.method != "POST" or signal is None:
+            return
+        exports.append(
+            OtlpExport(
+                signal=signal,
+                request_content_type=request.headers.get("content-type", ""),
+                body=request.post_data,
+                status=response.status,
+            )
+        )
+
+    page.on("response", record)
+    return exports
 
 
 @pytest.mark.e2e
@@ -443,19 +529,32 @@ def test_browser_otlp_spans_are_batched_per_interaction(
         page.fill("#operand-a", "2")
         page.select_option("#operator", "+")
         page.fill("#operand-b", "3")
-        with page.expect_request(
-            lambda request: (
-                request.method == "POST"
-                and request.url.split("?", 1)[0].endswith("/otel/v1/traces")
-            ),
-            timeout=15_000,
-        ) as request_info:
+        with (
+            page.expect_response(
+                lambda response: (
+                    response.request.method == "POST"
+                    and response.url.split("?", 1)[0].endswith("/otel/v1/traces")
+                ),
+                timeout=15_000,
+            ) as response_info,
+            page.expect_request(
+                lambda request: (
+                    request.method == "POST"
+                    and request.url.split("?", 1)[0].endswith("/otel/v1/traces")
+                ),
+                timeout=15_000,
+            ) as request_info,
+        ):
             page.click("#calculate-btn")
         expect(page.locator("#current-result")).to_have_text("5", timeout=15_000)
         page.wait_for_timeout(500)
         raw_body = request_info.value.post_data
+        request_content_type = request_info.value.headers.get("content-type", "")
+        response_status = response_info.value.status
 
     assert raw_body is not None
+    assert request_content_type.startswith("application/json")
+    assert 200 <= response_status < 300, f"OTLP-Traces-POST antwortete {response_status}"
     body = cast(dict[str, Any], json.loads(raw_body))
     resource_spans = cast(list[dict[str, Any]], body.get("resourceSpans", []))
     spans = [
@@ -472,6 +571,74 @@ def test_browser_otlp_spans_are_batched_per_interaction(
         "ui.calculate",
     ]
     assert len({str(span["traceId"]) for span in spans}) == 1
+
+
+@pytest.mark.e2e
+def test_browser_otlp_exports_are_valid_and_acknowledged(
+    browser_context: BrowserContext,
+) -> None:
+    """Traces, Metriken und Logs des Browsers sind gültiges OTLP und werden mit 2xx beantwortet."""
+    username, password = _seed_credentials()
+
+    health = _wait_for_healthy_stack()
+    assert health["status"] == "ok"
+
+    with _browser_page(browser_context) as page:
+        page.goto(BASE_URL, wait_until="networkidle", timeout=30_000)
+        _login(page, username, password)
+        # Login und initiales Historienladen exportieren eigene Signale; erst
+        # nach deren Netzwerkruhe stammen alle Exporte aus der Berechnung.
+        page.wait_for_load_state("networkidle", timeout=15_000)
+
+        exports = _install_otlp_export_recorder(page)
+        exports.clear()
+        _submit(page, "2", "+", "3", "5")
+
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            if {export["signal"] for export in exports} == set(OTLP_SIGNAL_PAYLOAD_KEYS):
+                break
+            page.wait_for_timeout(100)
+
+    assert exports, "Kein Browser-OTLP-Export beobachtet"
+    observed_signals = {export["signal"] for export in exports}
+    assert observed_signals == set(OTLP_SIGNAL_PAYLOAD_KEYS), (
+        f"Nicht alle OTLP-Signale exportiert: {sorted(observed_signals)}"
+    )
+
+    for export in exports:
+        signal = export["signal"]
+        assert 200 <= export["status"] < 300, (
+            f"{signal}: OTLP-POST wurde mit HTTP {export['status']} beantwortet"
+        )
+        assert export["request_content_type"].startswith("application/json"), (
+            f"{signal}: unerwarteter Request-Content-Type {export['request_content_type']!r}"
+        )
+        body = export["body"]
+        assert body, f"{signal}: leerer OTLP-Payload"
+        payload = cast(dict[str, Any], json.loads(body))
+        assert payload.get(OTLP_SIGNAL_PAYLOAD_KEYS[signal]), (
+            f"{signal}: OTLP-Payload ohne {OTLP_SIGNAL_PAYLOAD_KEYS[signal]}"
+        )
+
+
+@pytest.mark.e2e
+def test_only_webui_host_port_is_reachable() -> None:
+    """Nur der WebUI-Port ist am Host erreichbar; interne Dienstports sind geschlossen."""
+    host, webui_port = _base_host_and_port()
+    assert _host_port_is_open(host, webui_port), (
+        f"WebUI-Port {host}:{webui_port} ist nicht erreichbar; ohne den einzigen "
+        "exponierten Port ist der Test nicht aussagekräftig."
+    )
+
+    internal_ports = [port for port in INTERNAL_SERVICE_PORTS if port != webui_port]
+    if webui_port != 8080:
+        internal_ports.append(8080)
+    reachable = [port for port in internal_ports if _host_port_is_open(host, port)]
+    assert reachable == [], (
+        f"Interne Dienstports sind am Host erreichbar: {reachable}; "
+        f"nur {webui_port} darf veröffentlicht sein."
+    )
 
 
 @pytest.mark.e2e
