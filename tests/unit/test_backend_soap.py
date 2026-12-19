@@ -21,6 +21,7 @@ from uuid import UUID
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import httpx
 import pytest
+from defusedxml import ElementTree as DefusedElementTree
 from jwt.algorithms import RSAAlgorithm
 from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
@@ -54,6 +55,7 @@ from tests.unit.support import metric_points as _metric_points
 
 _CALCULATION_ID = UUID("550e8400-e29b-41d4-a716-446655440000")
 _ISSUER = "http://frontend:8000"
+_WSDL_NAMESPACE = "http://schemas.xmlsoap.org/wsdl/"
 
 
 @cache
@@ -310,6 +312,39 @@ async def test_wsdl_endpoint_serves_submit_calculation_definition() -> None:
     assert "SubmitCalculation" in response.text
     assert "CalculatorSoapService" in response.text
     assert "urn:verteilter-taschenrechner:soap:v1" in response.text
+
+
+async def test_wsdl_endpoint_declares_submit_fault_and_fault_message() -> None:
+    """Die WSDL deklariert für SubmitCalculation einen Fault samt Fault-Message."""
+    app = _make_app(FakeRepository([]), FakePublisher([]))
+    async with _client(app) as client:
+        response = await client.get("/ws/calculator.wsdl")
+
+    assert response.status_code == 200
+    root = DefusedElementTree.fromstring(response.content)
+
+    port_type = root.find(f"{{{_WSDL_NAMESPACE}}}portType")
+    assert port_type is not None, "WSDL enthält keinen wsdl:portType"
+    operations = [
+        operation
+        for operation in port_type.findall(f"{{{_WSDL_NAMESPACE}}}operation")
+        if operation.get("name") == "SubmitCalculation"
+    ]
+    assert len(operations) == 1, "SubmitCalculation fehlt im portType"
+    faults = operations[0].findall(f"{{{_WSDL_NAMESPACE}}}fault")
+    assert faults, "SubmitCalculation deklariert keinen wsdl:fault"
+    fault = faults[0]
+    assert fault.get("name"), "wsdl:fault hat keinen Namen"
+
+    message_ref = fault.get("message")
+    assert message_ref, "wsdl:fault verweist auf keine Message"
+    message_name = message_ref.rsplit(":", 1)[-1]
+    messages = {
+        message.get("name"): message for message in root.findall(f"{{{_WSDL_NAMESPACE}}}message")
+    }
+    assert message_name in messages, f"Fault-Message {message_ref} fehlt in der WSDL"
+    parts = messages[message_name].findall(f"{{{_WSDL_NAMESPACE}}}part")
+    assert parts, f"Fault-Message {message_ref} enthält kein wsdl:part"
 
 
 async def test_submit_accepts_and_persists_before_publishing() -> None:
