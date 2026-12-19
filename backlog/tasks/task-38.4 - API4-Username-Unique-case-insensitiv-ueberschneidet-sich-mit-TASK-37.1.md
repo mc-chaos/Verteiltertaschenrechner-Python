@@ -1,9 +1,10 @@
 ---
 id: TASK-38.4
 title: 'API4: Username-Unique case-insensitiv (ueberschneidet sich mit TASK-37.1)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 04:24'
 labels:
   - api
 dependencies: []
