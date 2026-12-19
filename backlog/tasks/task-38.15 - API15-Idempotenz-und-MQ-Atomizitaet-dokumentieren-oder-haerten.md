@@ -1,9 +1,10 @@
 ---
 id: TASK-38.15
 title: 'API15: Idempotenz und MQ-Atomizitaet dokumentieren oder haerten'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 03:48'
 labels:
   - api
 dependencies: []
