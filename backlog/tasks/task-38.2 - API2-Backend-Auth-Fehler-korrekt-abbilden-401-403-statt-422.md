@@ -1,9 +1,10 @@
 ---
 id: TASK-38.2
 title: 'API2: Backend-Auth-Fehler korrekt abbilden (401/403 statt 422)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:41'
+updated_date: '2026-12-19 04:01'
 labels:
   - api
 dependencies: []
