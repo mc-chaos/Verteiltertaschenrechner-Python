@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/frontend/otel_gateway.py
-# Testing: pytest tests/unit/test_frontend_api.py
+# Testing: pytest tests/unit/test_frontend_otel_gateway.py tests/unit/test_frontend_otel_proxy.py tests/unit/test_frontend_otel_tls.py tests/unit/test_frontend_self_tracing.py
 # Frameworks: ruff, pytest
 """OTLP-HTTP-Weiterleitung und Collector-Statusabfrage."""
 

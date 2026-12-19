@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/frontend/app.py
-# Testing: pytest tests/unit/test_frontend_api.py
+# Testing: pytest tests/unit/test_frontend_runtime.py tests/unit/test_frontend_auth_api.py tests/unit/test_frontend_calculate_api.py tests/unit/test_frontend_history_api.py tests/unit/test_frontend_health_api.py tests/unit/test_frontend_jwks_api.py tests/unit/test_frontend_observability.py tests/unit/test_frontend_otel_proxy.py tests/unit/test_frontend_token_exchange.py tests/unit/test_frontend_discovery.py tests/unit/test_frontend_otlp_workload_token.py tests/unit/test_frontend_self_tracing.py
 # Frameworks: ruff, pytest
 """FastAPI-Anwendung des Frontend-Service.
 

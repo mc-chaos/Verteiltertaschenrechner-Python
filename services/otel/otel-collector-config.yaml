@@ -145,9 +145,14 @@ service:
         - otlp
         # - otlphttp/otel_mcp  #Debugging otel-traces
     metrics:
+      # Die Infrastruktur-Metriken der Receiver postgresql, redis und nginx
+      # tragen keine explizite service.name-Resource: Ein resource-Prozessor
+      # ist hier nicht konfiguriert, die Resource stammt allein aus dem
+      # jeweiligen Receiver (Zuordnung etwa ueber server.address/Port). Der
+      # Prometheus-Reader auf 8888 liefert nur Collector-Selbstmetriken fuer
+      # /api/health. Bewusst dokumentierte Luecke statt erfundener Zuordnung.
       receivers:
         - otlp
-        - otlp/pg
         - postgresql
         - redis
         - nginx

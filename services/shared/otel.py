@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import os
 import re
 import socket
 import time
@@ -36,6 +37,8 @@ from services.shared.otlp_auth import credentials_from_env
 
 _BUFFER_SIZE = 65536
 _DEFAULT_METRIC_EXPORT_INTERVAL_MILLIS = 5000
+_DEPLOYMENT_ENVIRONMENT_ENV = "DEPLOYMENT_ENVIRONMENT"
+_DEFAULT_DEPLOYMENT_ENVIRONMENT = "local"
 
 _SEVERITY_BY_LEVEL: dict[int, SeverityNumber] = {
     logging.DEBUG: SeverityNumber.DEBUG,
@@ -44,6 +47,34 @@ _SEVERITY_BY_LEVEL: dict[int, SeverityNumber] = {
     logging.ERROR: SeverityNumber.ERROR,
     logging.CRITICAL: SeverityNumber.FATAL,
 }
+
+
+def _resource(service_name: str) -> Resource:
+    """Erzeugt die OTel-Resource eines Dienstes.
+
+    Neben ``service.name`` wird ``deployment.environment`` gesetzt. Der Wert
+    kommt aus der Umgebungsvariable ``DEPLOYMENT_ENVIRONMENT`` (Default
+    ``local``), damit Telemetrie lokaler Läufe und späterer Umgebungen
+    unterscheidbar bleibt. Bewusst keine Resource-Zuordnung für die
+    Infrastruktur-Metriken des Collectors (PostgreSQL, Redis, Nginx): Diese
+    Metriken entstehen nicht hier; die Lücke ist in
+    ``services/otel/otel-collector-config.yaml`` dokumentiert.
+
+    Args:
+        service_name: Wert für das Resource-Attribut ``service.name``.
+
+    Returns:
+        Die zusammengesetzte Resource für Provider und Exporter.
+    """
+    return Resource.create(
+        {
+            "service.name": service_name,
+            "deployment.environment": os.environ.get(
+                _DEPLOYMENT_ENVIRONMENT_ENV,
+                _DEFAULT_DEPLOYMENT_ENVIRONMENT,
+            ),
+        }
+    )
 
 
 def _exporter_security_kwargs(
@@ -86,7 +117,7 @@ def configure_otel(
     Returns:
         Der konfigurierte, aufruferseitig herunterzufahrende Provider.
     """
-    provider = TracerProvider(resource=Resource.create({"service.name": service_name}))
+    provider = TracerProvider(resource=_resource(service_name))
     if enable_export and otlp_grpc_endpoint:
         exporter = OTLPSpanExporter(
             endpoint=otlp_grpc_endpoint,
@@ -132,7 +163,7 @@ def configure_otel_metrics(
         )
     return MeterProvider(
         metric_readers=readers,
-        resource=Resource.create({"service.name": service_name}),
+        resource=_resource(service_name),
     )
 
 
@@ -154,7 +185,7 @@ def configure_otel_logs(
     Returns:
         Der konfigurierte, aufruferseitig herunterzufahrende Provider.
     """
-    provider = LoggerProvider(resource=Resource.create({"service.name": service_name}))
+    provider = LoggerProvider(resource=_resource(service_name))
     if enable_export and otlp_grpc_endpoint:
         exporter = OTLPLogExporter(
             endpoint=otlp_grpc_endpoint,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/frontend/config.py
-# Testing: pytest tests/unit/test_frontend_api.py
+# Testing: pytest tests/unit/test_frontend_runtime.py tests/unit/test_frontend_discovery.py tests/unit/test_frontend_otel_tls.py
 # Frameworks: ruff, pytest
 """Konfiguration des Frontend-Service aus Umgebungsvariablen.
 

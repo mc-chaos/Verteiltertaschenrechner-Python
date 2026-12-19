@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/frontend/mq_reader.py
-# Testing: pytest tests/unit/test_frontend_api.py
+# Testing: pytest tests/unit/test_frontend_mq_reader.py
 # Frameworks: ruff, pytest
 """Abruf asynchroner Berechnungsergebnisse aus Redis Streams."""
 

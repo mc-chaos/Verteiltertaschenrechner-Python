@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/frontend/recent_records.py
-# Testing: pytest tests/unit/test_frontend_api.py tests/unit/test_history_read_rules.py
+# Testing: pytest tests/unit/test_frontend_history_api.py tests/unit/test_history_read_rules.py
 # Frameworks: ruff, pytest
 """Lesender Zugriff auf Berechnungen aus PostgreSQL."""
 

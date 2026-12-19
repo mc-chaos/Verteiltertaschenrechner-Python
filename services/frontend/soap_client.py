@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/frontend/soap_client.py
-# Testing: pytest tests/unit/test_frontend_api.py
+# Testing: pytest tests/unit/test_frontend_soap_client.py
 # Frameworks: ruff, pytest
 """Asynchroner SOAP-1.1-Client vom Frontend zum Backend."""
 
