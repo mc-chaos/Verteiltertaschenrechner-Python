@@ -109,6 +109,7 @@ from services.shared.soap_protocol import (
 
 _ALLOWED_OTLP_CONTENT_TYPES = {"application/json", "application/x-protobuf"}
 _MAX_TRACKED_KEYS = 4096
+_MAX_BACKOFF_SECONDS = 900
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _FRONTEND_LOGGER_NAME = "calculator.frontend"
 _METER_NAME = "calculator.frontend"
@@ -380,7 +381,13 @@ class LoginRateLimiterProtocol(Protocol):
 
 
 class LoginRateLimiter:
-    """Begrenzt Login-Versuche pro Schlüssel in einem festen Zeitfenster."""
+    """Begrenzt Login-Versuche pro Schlüssel mit wachsendem Sperr-Backoff.
+
+    Aufeinanderfolgende Sperrperioden desselben Schlüssels verdoppeln das
+    Retry-After (beginnend bei der Fensterlänge) bis zur Kappung durch
+    ``_MAX_BACKOFF_SECONDS``. Weitere Ablehnungen innerhalb einer laufenden
+    Sperre erhöhen den Backoff nicht.
+    """
 
     def __init__(
         self,
@@ -392,13 +399,15 @@ class LoginRateLimiter:
 
         Args:
             max_attempts: Erlaubte Versuche pro Schlüssel und Fenster.
-            window_seconds: Länge des festen Fensters in Sekunden.
+            window_seconds: Länge des festen Fensters und Basis der Sperre.
             clock: Zeitquelle in Sekunden; Tests injizieren eine Fake-Uhr.
         """
         self._max_attempts = max_attempts
         self._window_seconds = window_seconds
         self._clock = clock
         self._windows: dict[str, tuple[float, int]] = {}
+        self._blocked_until: dict[str, float] = {}
+        self._strikes: dict[str, int] = {}
 
     def allow(self, key: str) -> int | None:
         """Prüft einen Login-Versuch und liefert Retry-After oder ``None``.
@@ -408,23 +417,44 @@ class LoginRateLimiter:
 
         Returns:
             ``None``, wenn der Versuch erlaubt ist und zählt; sonst die
-            verbleibenden Sekunden bis zum Fensterende (mindestens eins).
+            verbleibenden Sekunden bis zum Ende der Sperre (mindestens eins).
         """
         now = self._clock()
         if len(self._windows) >= _MAX_TRACKED_KEYS:
-            _prune_expired(self._windows, now, self._window_seconds)
+            self._prune(now)
+        blocked_until = self._blocked_until.get(key, 0.0)
+        if blocked_until > now:
+            return max(1, math.ceil(blocked_until - now))
         window_start, count = self._windows.get(key, (now, 0))
         if now - window_start >= self._window_seconds:
             window_start, count = now, 0
         if count >= self._max_attempts:
             self._windows[key] = (window_start, count)
-            return max(1, math.ceil(window_start + self._window_seconds - now))
+            strikes = self._strikes.get(key, 0)
+            penalty = min(self._window_seconds * 2**strikes, _MAX_BACKOFF_SECONDS)
+            self._strikes[key] = strikes + 1
+            self._blocked_until[key] = window_start + penalty
+            return max(1, math.ceil(self._blocked_until[key] - now))
         self._windows[key] = (window_start, count + 1)
         return None
 
     def reset(self, key: str) -> None:
-        """Löscht den Zähler eines Schlüssels nach erfolgreichem Login."""
+        """Löscht Zähler, Sperre und Strike-Stand eines Schlüssels."""
         self._windows.pop(key, None)
+        self._blocked_until.pop(key, None)
+        self._strikes.pop(key, None)
+
+    def _prune(self, now: float) -> None:
+        """Entfernt abgelaufene Fenster samt zugehörigem Backoff-Zustand.
+
+        Args:
+            now: Aktuelle Zeit der Limiter-Uhr.
+        """
+        _prune_expired(self._windows, now, self._window_seconds)
+        expired = [key for key, until in self._blocked_until.items() if until <= now]
+        for key in expired:
+            del self._blocked_until[key]
+            self._strikes.pop(key, None)
 
 
 class AccessTokenIssuer(Protocol):
