@@ -166,6 +166,36 @@ sequenceDiagram
 Ungültige Eingaben liefern einen standardkonformen `<soapenv:Fault>`; das
 `frontend` bildet diesen auf `HTTP 422` ab.
 
+## API-Versionierung und Stabilität
+
+Die HTTP-Verträge tragen derzeit kein gemeinsames Versions-Präfix:
+
+- **Browser-API (`frontend`):** `/api/*` ist unversioniert.
+- **Token-Endpunkte (`frontend`):** `/auth/jwks`, `/auth/workload-token` und
+  `/auth/token-exchange` sind unversioniert.
+- **OTLP-Proxy:** `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs`
+  tragen die OTLP-Protokollversion `v1` im Pfad.
+- **SOAP (`frontend` → `backend`):** Der Pfad `/ws/calculator` ist
+  unversioniert; die Nachrichten sind über den Namespace
+  `urn:verteilter-taschenrechner:soap:v1` versioniert.
+- **CalcOps REST:** `/compute` ist unversioniert.
+
+**Stabilitätsversprechen:** Es gibt keinen separaten externen API-Konsumenten;
+SPA, Frontend, Backend, calcops und Collector werden gemeinsam aus demselben
+Stack ausgeliefert. Maßgeblich ist daher die Version des Gesamtprojekts und
+nicht eine Version je Pfad: Das Projekt folgt Semantic Versioning
+([Workflow](workflow.md#versionierung)) und dokumentiert Änderungen in
+[`CHANGELOG.md`](../CHANGELOG.md). Solange die Projektversion `0.x` ist, kann
+ein MINOR-Release inkompatible Änderungen enthalten; ab `1.0` gelten
+inkompatible Änderungen als MAJOR. Eine Pfad-Version wie `/api/v2` für den
+parallelen Betrieb mehrerer API-Stände ist derzeit nicht eingeführt.
+
+**Metadaten der Dienste:** `pyproject.toml` führt die Projektversion `0.1.0`.
+Die FastAPI-Anwendungen setzen `version` uneinheitlich: `backend` und
+`calcops` jeweils `1.0.0`, das `frontend` gar nicht. Diese Angabe erscheint
+nur in der OpenAPI-Beschreibung und ist nicht Teil des Wire-Vertrags; eine
+Vereinheitlichung steht aus.
+
 ## Fehlerhüllen je Schnittstelle
 
 Die Tabelle fasst die Fehlerhüllen der Schnittstellen im umgesetzten Stand

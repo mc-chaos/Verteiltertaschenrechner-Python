@@ -120,6 +120,27 @@ Fehlt die Session, antwortet der Schutz mit `401`; bei gültiger Session und
 fehlendem oder falschem CSRF-Token mit `403`. `POST /api/login` ist von
 diesem Session-CSRF ausgenommen, weil noch keine Session existiert.
 
+Die OTLP-Pfade `POST /otel/v1/traces`, `/metrics` und `/logs` prüfen
+ebenfalls nur die Session, nicht das CSRF-Token (`require_session` ohne
+`require_csrf`). Diese Ausnahme ist bewusst: Die Pfade ändern keine
+Nutzerdaten und keinen Auth-Zustand, sondern reichen Telemetrie an den
+Collector weiter. Mildernd wirken:
+
+- Beide Cookies tragen `SameSite=Lax`; ein Cross-Site-`POST` sendet das
+  Session-Cookie daher nicht mit, und ohne Session antwortet der Pfad mit
+  `401`.
+- Das Frontend akzeptiert nur `application/json` und
+  `application/x-protobuf` (`415` sonst) und begrenzt die Body-Größe
+  (Standard 256 KiB, `OTEL_MAX_PAYLOAD_BYTES`; `413` bei Überschreitung).
+- Das Gateway `webui` erlaubt auf den drei Pfaden nur `POST`, maximal
+  256 KiB sowie `30r/s` mit `burst=60 nodelay`; das Token-Minting ist pro
+  Nutzer zusätzlich auf 30 Anfragen je 60 s begrenzt (`429` mit
+  `Retry-After`).
+- Weitergeleitet wird nur mit einem kurzlebigen `aud=otlp-collector`-Token,
+  das der Collector per TLS/OIDC prüft.
+
+Details zum OTLP-Pfad stehen in [`security.md`](security.md).
+
 ### Token-Aussteller im BFF (RS256/JWKS)
 
 Zwischen den Diensten authentifiziert sich das Frontend nicht über die
