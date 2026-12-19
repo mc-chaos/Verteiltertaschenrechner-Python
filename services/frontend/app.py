@@ -1538,7 +1538,7 @@ async def login(
             detail=_LOGIN_FAILED,
             headers={"Retry-After": str(max(1, retry_after))},
         )
-    record = await repository.get_by_username(payload.username)
+    record = await repository.get_by_username(payload.username.strip().lower())
     stored_hash = record.password_hash if record is not None else _DUMMY_PASSWORD_HASH
     password_ok = verify_password(payload.password, stored_hash)
     if record is None or record.disabled or not password_ok:

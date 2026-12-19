@@ -30,7 +30,7 @@ WHERE id = $1
 _INSERT_USER = """
 INSERT INTO users (username, password_hash, role)
 VALUES ($1, $2, $3)
-ON CONFLICT (username) DO NOTHING
+ON CONFLICT (lower(username)) DO NOTHING
 RETURNING id AS user_id, username, role, password_hash, disabled
 """
 
@@ -208,10 +208,12 @@ class UserRepository:
     ) -> UserRecord | None:
         """Legt einen Nutzer an, ohne vorhandene Konten zu überschreiben.
 
-        Der Nutzername wird von Leerzeichen befreit, aber nicht in der
-        Schreibweise verändert; die Suche vergleicht bereits case-insensitiv.
-        Ein bereits vergebener Name führt dank ``ON CONFLICT DO NOTHING`` zu
-        ``None`` statt zu einer Ausnahme oder einem Update.
+        Der Nutzername wird von Leerzeichen befreit und kanonisch
+        kleingeschrieben gespeichert. Der Konflikt zielt auf
+        ``lower(username)``, damit auch ein vorhandener Name mit anderer
+        Schreibweise nicht überschrieben wird. Ein bereits vergebener Name
+        führt dank ``ON CONFLICT DO NOTHING`` zu ``None`` statt zu einer
+        Ausnahme oder einem Update.
 
         Args:
             username: Login-Name des neuen Kontos.
@@ -223,7 +225,7 @@ class UserRepository:
         """
         row = await self._pool.fetchrow(
             _INSERT_USER,
-            username.strip(),
+            username.strip().lower(),
             password_hash,
             role,
         )
