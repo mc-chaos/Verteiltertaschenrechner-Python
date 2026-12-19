@@ -66,6 +66,18 @@ class FakeSessionPool:
         return [(query, args) for query, args in self.queries if keyword in query.upper()]
 
 
+class DisabledAwareSessionPool(FakeSessionPool):
+    """Fake, der das WHERE auf ``users.disabled`` wie die Datenbank anwendet."""
+
+    async def fetchrow(self, query: str, *args: object) -> Mapping[str, object] | None:
+        """Liefert die Zeile nur, wenn die Abfrage einen deaktivierten Nutzer nicht ausschließt."""
+        row = await super().fetchrow(query, *args)
+        if row is None or row.get("disabled") is not True:
+            return row
+        where_clause = query.lower().split(" where ", 1)[-1]
+        return None if "disabled" in where_clause else row
+
+
 def _valid_row() -> dict[str, object]:
     """Eine gerade noch gültige Session-Zeile."""
     return {
@@ -113,6 +125,33 @@ async def test_get_returns_identity_for_valid_session() -> None:
     select_query, select_args = pool.queries[0]
     assert "sessions" in select_query.lower()
     assert "rohe-session-id" not in {str(arg) for arg in select_args}
+
+
+async def test_get_query_excludes_disabled_users() -> None:
+    """Die Session-Abfrage filtert deaktivierte Nutzer in der WHERE-Klausel."""
+    sessions = _sessions()
+    pool = FakeSessionPool(_valid_row())
+    store = sessions.SessionStore(pool, _policy(), clock=_clock)
+
+    await store.get("rohe-session-id")
+
+    select_query, _ = pool.queries[0]
+    normalized = " ".join(select_query.split()).lower()
+    where_clause = normalized.split(" where ", 1)[-1]
+    assert "users" in normalized
+    assert "disabled" in where_clause
+
+
+async def test_get_rejects_disabled_user_but_accepts_active_user() -> None:
+    """Eine gültige Session eines deaktivierten Nutzers ist ungültig; aktive bleiben erlaubt."""
+    sessions = _sessions()
+    disabled_pool = DisabledAwareSessionPool({**_valid_row(), "disabled": True})
+    active_pool = DisabledAwareSessionPool({**_valid_row(), "disabled": False})
+    disabled_store = sessions.SessionStore(disabled_pool, _policy(), clock=_clock)
+    active_store = sessions.SessionStore(active_pool, _policy(), clock=_clock)
+
+    assert await disabled_store.get("rohe-session-id") is None
+    assert await active_store.get("rohe-session-id") is not None
 
 
 async def test_get_returns_none_when_absolute_lifetime_is_exceeded() -> None:
