@@ -269,6 +269,17 @@ _ENDPOINTS: list[tuple[str, str, dict[str, object] | None]] = [
     ("DELETE", f"/api/admin/users/{_TARGET_ID}", None),
 ]
 
+# Nur die schreibenden Endpunkte: sie verlangen zusätzlich ein gültiges CSRF-Token.
+_WRITE_ENDPOINTS: list[tuple[str, str, dict[str, object] | None]] = [
+    (
+        "POST",
+        "/api/admin/users",
+        {"username": "carol", "password": "geheim123", "role": "user"},
+    ),
+    ("PATCH", f"/api/admin/users/{_TARGET_ID}", {"role": "admin"}),
+    ("DELETE", f"/api/admin/users/{_TARGET_ID}", None),
+]
+
 
 # ---------------------------------------------------------------------------
 # Authentifizierung und Autorisierung für alle Endpunkte
@@ -322,6 +333,39 @@ async def test_admin_endpoints_forbid_non_admin(
     assert repository.create_calls == []
     assert repository.update_calls == []
     assert repository.delete_calls == []
+    assert store.deleted_users == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "payload"),
+    _WRITE_ENDPOINTS,
+    ids=["create", "update", "delete"],
+)
+@pytest.mark.parametrize("csrf", [None, "", "falsch"], ids=["kein-header", "leer", "falsch"])
+async def test_admin_write_endpoints_require_csrf(
+    method: str,
+    path: str,
+    payload: dict[str, object] | None,
+    csrf: str | None,
+) -> None:
+    """Ohne gültiges CSRF-Token ändern alle schreibenden Endpunkte nichts (403)."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity())
+    app = _make_app(repository, store)
+
+    async with _client(app) as client:
+        response = await client.request(
+            method,
+            path,
+            cookies={_SESSION_COOKIE: "raw-session"},
+            **_request_options(payload, csrf=csrf),
+        )
+
+    assert response.status_code == 403
+    assert repository.create_calls == []
+    assert repository.update_calls == []
+    assert repository.delete_calls == []
+    assert repository.record(_TARGET_ID) is not None
     assert store.deleted_users == []
 
 
@@ -507,26 +551,6 @@ async def test_create_user_strips_username_before_persisting() -> None:
     assert created.username == "admin"
 
 
-@pytest.mark.parametrize("csrf", [None, "", "falsch"])
-async def test_create_user_requires_csrf(csrf: str | None) -> None:
-    """Ohne gültiges CSRF-Token wird nicht angelegt (403)."""
-    repository = _admin_only()
-    store = FakeSessionStore(identity=_identity())
-    app = _make_app(repository, store)
-
-    async with _client(app) as client:
-        response = await client.post(
-            "/api/admin/users",
-            json={"username": "carol", "password": "geheim123", "role": "user"},
-            cookies={_SESSION_COOKIE: "raw-session"},
-            **_request_options(None, csrf=csrf),
-        )
-
-    assert response.status_code == 403
-    assert repository.create_calls == []
-    assert store.deleted_users == []
-
-
 # ---------------------------------------------------------------------------
 # PATCH /api/admin/users/{user_id}
 # ---------------------------------------------------------------------------
@@ -694,26 +718,6 @@ async def test_update_prevents_self_lockout(payload: dict[str, object]) -> None:
     assert store.deleted_users == []
 
 
-@pytest.mark.parametrize("csrf", [None, "", "falsch"])
-async def test_update_requires_csrf(csrf: str | None) -> None:
-    """Ohne gültiges CSRF-Token wird nicht geändert (403)."""
-    repository = _admin_only()
-    store = FakeSessionStore(identity=_identity())
-    app = _make_app(repository, store)
-
-    async with _client(app) as client:
-        response = await client.patch(
-            f"/api/admin/users/{_TARGET_ID}",
-            json={"role": "admin"},
-            cookies={_SESSION_COOKIE: "raw-session"},
-            **_request_options(None, csrf=csrf),
-        )
-
-    assert response.status_code == 403
-    assert repository.update_calls == []
-    assert store.deleted_users == []
-
-
 # ---------------------------------------------------------------------------
 # DELETE /api/admin/users/{user_id}
 # ---------------------------------------------------------------------------
@@ -772,23 +776,4 @@ async def test_delete_own_account_is_rejected() -> None:
 
     assert response.status_code == 400
     assert repository.record(_ADMIN_ID) is not None
-    assert store.deleted_users == []
-
-
-@pytest.mark.parametrize("csrf", [None, "", "falsch"])
-async def test_delete_requires_csrf(csrf: str | None) -> None:
-    """Ohne gültiges CSRF-Token wird nicht gelöscht (403)."""
-    repository = _admin_only()
-    store = FakeSessionStore(identity=_identity())
-    app = _make_app(repository, store)
-
-    async with _client(app) as client:
-        response = await client.delete(
-            f"/api/admin/users/{_TARGET_ID}",
-            cookies={_SESSION_COOKIE: "raw-session"},
-            **_request_options(None, csrf=csrf),
-        )
-
-    assert response.status_code == 403
-    assert repository.record(_TARGET_ID) is not None
     assert store.deleted_users == []
