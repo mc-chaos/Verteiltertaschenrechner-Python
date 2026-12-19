@@ -97,11 +97,12 @@ def _hash_password(password: str) -> str:
 def _identity(
     *,
     user_id: int = 7,
+    username: str = "ada",
     role: str = "admin",
     csrf_secret: str = "csrf-secret",
 ) -> SessionIdentity:
     """Erzeugt eine geprüfte Session-Identität."""
-    return SessionIdentity(user_id=user_id, role=role, csrf_secret=csrf_secret)
+    return SessionIdentity(user_id=user_id, username=username, role=role, csrf_secret=csrf_secret)
 
 
 def _set_cookie_headers(response: httpx.Response) -> list[str]:
@@ -893,9 +894,9 @@ def test_login_rate_limiter_prunes_backoff_state_with_expired_keys() -> None:
 
 
 async def test_session_returns_current_identity() -> None:
-    """Eine gültige Session liefert Name und Rolle aus dem Nutzer-Datensatz."""
+    """Eine gültige Session liefert Name und Rolle aus der Session-Abfrage."""
     repository = FakeUserRepository([_user_record(user_id=7, username="ada", role="admin")])
-    store = FakeSessionStore(identity=_identity(user_id=7, role="admin"))
+    store = FakeSessionStore(identity=_identity(user_id=7, username="ada", role="admin"))
     app = _make_app(repository, store)
 
     async with _client(app) as client:
@@ -903,8 +904,9 @@ async def test_session_returns_current_identity() -> None:
 
     assert response.status_code == 200
     assert response.json() == {"user": {"name": "ada", "role": "admin"}}
+    # Eine Session-Abfrage pro Request; kein zusätzliches Nutzer-Laden.
     assert store.get_calls == ["raw-session"]
-    assert repository.id_calls == [7]
+    assert repository.id_calls == []
     assert store.deleted == []
 
 
@@ -934,34 +936,6 @@ async def test_session_with_expired_cookie_is_unauthorized() -> None:
     assert response.status_code == 401
     assert response.headers.get("www-authenticate")
     assert store.get_calls == ["raw-session"]
-
-
-async def test_session_of_disabled_user_is_rejected_and_deleted() -> None:
-    """Ein zwischenzeitlich deaktivierter Nutzer verliert die Session mit 401."""
-    repository = FakeUserRepository([_user_record(user_id=7, username="ada", disabled=True)])
-    store = FakeSessionStore(identity=_identity(user_id=7))
-    app = _make_app(repository, store)
-
-    async with _client(app) as client:
-        response = await client.get("/api/session", cookies={_SESSION_COOKIE: "raw-session"})
-
-    assert response.status_code == 401
-    assert response.headers.get("www-authenticate")
-    assert store.deleted == ["raw-session"]
-
-
-async def test_session_of_deleted_user_is_rejected_and_deleted() -> None:
-    """Ein gelöschter Nutzer verliert die Session mit 401."""
-    repository = FakeUserRepository()
-    store = FakeSessionStore(identity=_identity(user_id=7))
-    app = _make_app(repository, store)
-
-    async with _client(app) as client:
-        response = await client.get("/api/session", cookies={_SESSION_COOKIE: "raw-session"})
-
-    assert response.status_code == 401
-    assert response.headers.get("www-authenticate")
-    assert store.deleted == ["raw-session"]
 
 
 # ---------------------------------------------------------------------------

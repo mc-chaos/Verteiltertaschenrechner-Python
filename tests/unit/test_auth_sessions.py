@@ -82,6 +82,7 @@ def _valid_row() -> dict[str, object]:
     """Eine gerade noch gültige Session-Zeile."""
     return {
         "user_id": 7,
+        "username": "ada",
         "role": "admin",
         "csrf_secret": "csrf-abc",
         "expires_at": _NOW + timedelta(hours=1),
@@ -120,8 +121,11 @@ async def test_get_returns_identity_for_valid_session() -> None:
 
     identity = await store.get("rohe-session-id")
 
-    expected = sessions.SessionIdentity(user_id=7, role="admin", csrf_secret="csrf-abc")
+    expected = sessions.SessionIdentity(
+        user_id=7, username="ada", role="admin", csrf_secret="csrf-abc"
+    )
     assert identity == expected
+    assert len(pool.queries) == 1
     select_query, select_args = pool.queries[0]
     assert "sessions" in select_query.lower()
     assert "rohe-session-id" not in {str(arg) for arg in select_args}
@@ -152,6 +156,15 @@ async def test_get_rejects_disabled_user_but_accepts_active_user() -> None:
 
     assert await disabled_store.get("rohe-session-id") is None
     assert await active_store.get("rohe-session-id") is not None
+
+
+async def test_get_returns_none_when_user_no_longer_exists() -> None:
+    """Liefert der JOIN keinen Nutzer mehr (gelöscht), ist die Session ungültig."""
+    sessions = _sessions()
+    pool = FakeSessionPool(None)
+    store = sessions.SessionStore(pool, _policy(), clock=_clock)
+
+    assert await store.get("rohe-session-id") is None
 
 
 async def test_get_returns_none_when_absolute_lifetime_is_exceeded() -> None:
@@ -236,7 +249,9 @@ def test_validate_csrf_accepts_exact_match() -> None:
     """Nur der exakt passende Header-Wert wird akzeptiert."""
     sessions = _sessions()
     store = sessions.SessionStore(FakeSessionPool(), _policy(), clock=_clock)
-    session = sessions.SessionIdentity(user_id=1, role="user", csrf_secret="csrf-abc")
+    session = sessions.SessionIdentity(
+        user_id=1, username="ada", role="user", csrf_secret="csrf-abc"
+    )
 
     assert store.validate_csrf("csrf-abc", session) is True
 
@@ -246,6 +261,8 @@ def test_validate_csrf_rejects_missing_or_wrong_value(header_value: str | None) 
     """Fehlende, abweichende oder nur ähnliche Werte werden abgelehnt."""
     sessions = _sessions()
     store = sessions.SessionStore(FakeSessionPool(), _policy(), clock=_clock)
-    session = sessions.SessionIdentity(user_id=1, role="user", csrf_secret="csrf-abc")
+    session = sessions.SessionIdentity(
+        user_id=1, username="ada", role="user", csrf_secret="csrf-abc"
+    )
 
     assert store.validate_csrf(header_value, session) is False

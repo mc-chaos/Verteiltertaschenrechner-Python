@@ -361,7 +361,9 @@ def _default_user() -> UserRecord:
 @cache
 def _default_identity() -> SessionIdentity:
     """Liefert die Standard-Session für nicht explizit gesetzte Fakes."""
-    return SessionIdentity(user_id=_DEFAULT_USER_ID, role="admin", csrf_secret="csrf-secret")
+    return SessionIdentity(
+        user_id=_DEFAULT_USER_ID, username="ada", role="admin", csrf_secret="csrf-secret"
+    )
 
 
 def _make_app(
@@ -817,28 +819,10 @@ async def test_calculate_without_session_is_unauthorized() -> None:
     assert soap.commands == []
 
 
-@pytest.mark.parametrize(
-    "records",
-    [
-        [],
-        [
-            UserRecord(
-                user_id=_DEFAULT_USER_ID,
-                username="ada",
-                role="admin",
-                password_hash="",
-                disabled=True,
-            )
-        ],
-    ],
-    ids=["unknown", "disabled"],
-)
-async def test_calculate_rejects_missing_or_disabled_user(
-    records: list[UserRecord],
-) -> None:
-    """Ein unbekannter oder deaktivierter Nutzer beendet die Session mit 401."""
+async def test_calculate_rejects_invalid_session() -> None:
+    """Eine Session, die der Store nicht kennt (deaktiviert/gelöscht), ergibt 401."""
     soap = FakeSoapClient()
-    app = _make_app(soap=soap, user_repository=FakeUserRepository(records))
+    app = _make_app(soap=soap, session_store=FakeSessionStore(identity=None))
 
     async with _client(app) as client:
         response = await client.post(
@@ -860,13 +844,11 @@ async def test_calculate_sends_minted_backend_token_to_soap_client() -> None:
         password_hash="",
         disabled=False,
     )
-    app = _make_app(
-        soap=soap,
-        user_repository=FakeUserRepository([user]),
-        session_store=FakeSessionStore(
-            SessionIdentity(user_id=9, role="user", csrf_secret="csrf-secret")
-        ),
+    repository = FakeUserRepository([user])
+    store = FakeSessionStore(
+        SessionIdentity(user_id=9, username="grace", role="user", csrf_secret="csrf-secret")
     )
+    app = _make_app(soap=soap, user_repository=repository, session_store=store)
 
     async with _client(app) as client:
         response = await client.post(
@@ -875,6 +857,9 @@ async def test_calculate_sends_minted_backend_token_to_soap_client() -> None:
         )
 
     assert response.status_code == 200
+    # Eine Session-Abfrage pro Berechnung; kein zusätzliches Nutzer-Laden.
+    assert store.get_calls == ["raw-session"]
+    assert repository.id_calls == []
     assert len(soap.bearer_tokens) == 1
     payload = _decode_backend_token(soap.bearer_tokens[0])
     assert payload["sub"] == "9"

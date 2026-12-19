@@ -85,7 +85,7 @@ def _identity(
     csrf_secret: str = _CSRF_SECRET,
 ) -> SessionIdentity:
     """Erzeugt eine geprüfte Session-Identität."""
-    return SessionIdentity(user_id=user_id, role=role, csrf_secret=csrf_secret)
+    return SessionIdentity(user_id=user_id, username="admin", role=role, csrf_secret=csrf_secret)
 
 
 def _admin_only(*, user_id: int = _ADMIN_ID) -> FakeUserRepository:

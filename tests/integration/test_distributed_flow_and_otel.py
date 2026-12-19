@@ -471,6 +471,7 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
         )
         session_identity = SessionIdentity(
             user_id=_TEST_USER_ID,
+            username=_TEST_USERNAME,
             role="user",
             csrf_secret=_CSRF_TOKEN,
         )

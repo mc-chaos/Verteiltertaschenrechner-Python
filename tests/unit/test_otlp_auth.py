@@ -51,10 +51,11 @@ def _settings() -> FrontendSettings:
 def _identity(
     *,
     user_id: int = _USER_ID,
+    username: str = _USERNAME,
     role: str = _ROLE,
 ) -> SessionIdentity:
     """Erzeugt eine geprüfte Session-Identität."""
-    return SessionIdentity(user_id=user_id, role=role, csrf_secret=_CSRF_TOKEN)
+    return SessionIdentity(user_id=user_id, username=username, role=role, csrf_secret=_CSRF_TOKEN)
 
 
 def _user(
@@ -309,10 +310,14 @@ async def test_otlp_with_session_mints_bearer_token_and_forwards(
     otel = FakeOtelGateway()
     issuer = FakeTokenIssuer()
     limiter = FakeRateLimiter()
+    repository = FakeUserRepository([_user()])
+    store = FakeSessionStore(_identity())
     app = _make_app(
         otel=otel,
         token_issuer=issuer,
         otlp_rate_limiter=limiter,
+        user_repository=repository,
+        session_store=store,
     )
 
     async with _client(app) as client:
@@ -323,6 +328,9 @@ async def test_otlp_with_session_mints_bearer_token_and_forwards(
         )
 
     assert response.status_code == _FORWARD_STATUS
+    # Eine Session-Abfrage pro Minting; kein zusätzliches Nutzer-Laden.
+    assert store.get_calls == ["raw-session"]
+    assert repository.id_calls == []
     assert otel.forward_signals == [(signal, payload, content_type)]
     assert otel.bearer_tokens == [issuer.token]
     assert issuer.issued == [

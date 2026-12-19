@@ -63,7 +63,7 @@ def _identity(
     csrf_secret: str = _CSRF_SECRET,
 ) -> SessionIdentity:
     """Erzeugt eine geprüfte Session-Identität."""
-    return SessionIdentity(user_id=user_id, role=role, csrf_secret=csrf_secret)
+    return SessionIdentity(user_id=user_id, username="ada", role=role, csrf_secret=csrf_secret)
 
 
 def _user(
