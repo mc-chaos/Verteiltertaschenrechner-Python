@@ -76,8 +76,8 @@ async def test_fetch_history_user_filters_by_owner_and_limits_ten() -> None:
     assert args == ("user-1",)
 
 
-async def test_fetch_history_admin_uses_window_union_and_limits_thirty() -> None:
-    """Admin-Rolle nutzt die Window-Funktion pro Eigentümer und LIMIT 30."""
+async def test_fetch_history_admin_uses_lateral_and_limits_thirty() -> None:
+    """Admin-Rolle wählt Top 10 je Eigentümer per LATERAL und LIMIT 30."""
     pool = RecordingPool([_row(uuid4(), owner_sub="admin")])
     reader = RecentCalculationsReader(pool)
 
@@ -86,11 +86,27 @@ async def test_fetch_history_admin_uses_window_union_and_limits_thirty() -> None
     assert len(pool.calls) == 1
     query, args = pool.calls[0]
     normalized = " ".join(query.split()).upper()
-    assert "ROW_NUMBER()" in normalized
-    assert "PARTITION BY" in normalized
+    assert "LATERAL" in normalized
+    assert "ROW_NUMBER" not in normalized
     assert "LIMIT 30" in normalized
-    # Admin-Query braucht keinen owner_sub-Filterparameter.
+    assert "ORDER BY" in normalized
+    assert "CREATED_AT DESC" in normalized
+    assert "ID DESC" in normalized
+    # Admin-Query braucht keinen owner_sub-Filterparameter (alle Eigentümer).
     assert args == ()
+
+
+async def test_fetch_history_admin_query_uses_lateral_without_row_number() -> None:
+    """Die Admin-Abfrage wählt Top 10 je Eigentümer per LATERAL statt ROW_NUMBER."""
+    pool = RecordingPool([_row(uuid4(), owner_sub="admin")])
+    reader = RecentCalculationsReader(pool)
+
+    await cast(Any, reader).fetch_history(role="admin", owner_sub="admin")
+
+    query, _ = pool.calls[0]
+    normalized = " ".join(query.split()).upper()
+    assert "LATERAL" in normalized
+    assert "ROW_NUMBER" not in normalized
 
 
 async def test_fetch_history_user_query_uses_owner_sub_without_coalesce() -> None:
@@ -106,8 +122,8 @@ async def test_fetch_history_user_query_uses_owner_sub_without_coalesce() -> Non
     assert "WHERE OWNER_SUB = $1" in normalized
 
 
-async def test_fetch_history_admin_query_partitions_by_owner_sub_without_coalesce() -> None:
-    """Die Admin-Abfrage partitioniert direkt nach owner_sub statt über COALESCE."""
+async def test_fetch_history_admin_query_uses_owner_sub_without_coalesce() -> None:
+    """Die Admin-Abfrage bezieht owner_sub per LATERAL direkt statt über COALESCE."""
     pool = RecordingPool([_row(uuid4(), owner_sub="admin")])
     reader = RecentCalculationsReader(pool)
 
@@ -116,7 +132,8 @@ async def test_fetch_history_admin_query_partitions_by_owner_sub_without_coalesc
     query, _ = pool.calls[0]
     normalized = " ".join(query.split()).upper()
     assert "COALESCE" not in normalized
-    assert "PARTITION BY OWNER_SUB" in normalized
+    assert "LATERAL" in normalized
+    assert "OWNER_SUB" in normalized
 
 
 async def test_fetch_history_rejects_unknown_role() -> None:
