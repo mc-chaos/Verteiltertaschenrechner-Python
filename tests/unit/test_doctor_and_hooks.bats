@@ -139,6 +139,41 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
+@test "otel-collector otlp/pg und otlp/nginx begrenzen die Anfragegroesse" {
+  config="$(pwd)/services/otel/otel-collector-config.yaml"
+
+  # otlp/pg ist OTLP/HTTP: max_request_body_size in Bytes, hoechstens das
+  # Stack-Limit von 256 KiB (262144 Bytes) aus dem Frontend-Proxy.
+  run awk '
+    /^  otlp\/pg:$/ { in_r = 1; next }
+    in_r && /^  [^ ]/ { in_r = 0 }
+    in_r && /^[[:space:]]*#/ { next }
+    in_r && /^[[:space:]]+max_request_body_size:[[:space:]]*[0-9]+$/ {
+      v = $2; ok = (v > 0 && v <= 262144)
+    }
+    in_r && /^[[:space:]]+max_recv_msg_size_mib:[[:space:]]*[0-9]+$/ {
+      v = $2; ok = (v > 0 && v <= 1)
+    }
+    END { exit(ok ? 0 : 1) }
+  ' "${config}"
+  [ "$status" -eq 0 ]
+
+  # otlp/nginx ist OTLP/gRPC: max_recv_msg_size_mib in MiB, hoechstens 1 MiB.
+  run awk '
+    /^  otlp\/nginx:$/ { in_r = 1; next }
+    in_r && /^  [^ ]/ { in_r = 0 }
+    in_r && /^[[:space:]]*#/ { next }
+    in_r && /^[[:space:]]+max_request_body_size:[[:space:]]*[0-9]+$/ {
+      v = $2; ok = (v > 0 && v <= 262144)
+    }
+    in_r && /^[[:space:]]+max_recv_msg_size_mib:[[:space:]]*[0-9]+$/ {
+      v = $2; ok = (v > 0 && v <= 1)
+    }
+    END { exit(ok ? 0 : 1) }
+  ' "${config}"
+  [ "$status" -eq 0 ]
+}
+
 @test "reload-otel-collector.sh --help zeigt Verwendung" {
   [ -x scripts/reload-otel-collector.sh ]
   run scripts/reload-otel-collector.sh --help
