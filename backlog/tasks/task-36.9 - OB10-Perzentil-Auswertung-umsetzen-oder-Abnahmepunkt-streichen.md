@@ -1,9 +1,10 @@
 ---
 id: TASK-36.9
 title: 'OB10: Perzentil-Auswertung umsetzen oder Abnahmepunkt streichen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:39'
+updated_date: '2026-12-19 05:27'
 labels:
   - observability
 dependencies: []
