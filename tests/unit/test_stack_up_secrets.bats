@@ -7,10 +7,61 @@
 # beruehrt. Werte von Secrets werden nie ausgegeben, nur Key-Namen und
 # Dateieigenschaften geprueft.
 
+# TLS-Material einmal je Datei erzeugen (RSA-Erzeugung ist teuer) und in
+# Tests, die nicht die Erzeugung selbst pruefen, in die Sandbox kopieren.
+setup_file() {
+  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+  export TMPDIR="${REPO_ROOT}/tmp"
+  mkdir -p "${TMPDIR}"
+  export TLS_FIXTURE="${TMPDIR}/stack-up-tls-fixture"
+  local tls="${TLS_FIXTURE}/otlp-tls"
+  local private="${TLS_FIXTURE}/otlp-tls-private"
+  rm -rf "${TLS_FIXTURE}"
+  mkdir -p "${tls}" "${private}"
+
+  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 30 \
+    -keyout "${private}/ca.key" -out "${tls}/ca.crt" \
+    -subj '/CN=calc-local-ca' \
+    -addext 'basicConstraints=critical,CA:TRUE' \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' >/dev/null 2>&1
+  openssl req -newkey rsa:2048 -nodes -sha256 \
+    -keyout "${tls}/server.key" -out "${tls}/server.csr" \
+    -subj '/CN=otel-collector' >/dev/null 2>&1
+  cat >"${tls}/server.ext" <<'EOF'
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:otel-collector,DNS:frontend,DNS:localhost,IP:127.0.0.1
+EOF
+  openssl x509 -req -sha256 -days 30 -in "${tls}/server.csr" \
+    -CA "${tls}/ca.crt" -CAkey "${private}/ca.key" -CAcreateserial \
+    -out "${tls}/server.crt" -extfile "${tls}/server.ext" >/dev/null 2>&1
+  rm -f "${tls}/server.csr" "${tls}/server.ext" "${tls}"/*.srl
+}
+
+teardown_file() {
+  rm -rf "${TLS_FIXTURE}"
+}
+
 setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   export TMPDIR="${REPO_ROOT}/tmp"
   mkdir -p "${TMPDIR}"
+}
+
+# Kopiert gueltiges TLS-Material in die Sandbox, damit stack-up.sh es
+# wiederverwendet statt neu zu erzeugen. Der Server-Schluessel wird bewusst auf
+# 644 gesetzt, damit der chmod-600-Test die Rechte-Korrektur durch stack-up.sh
+# tatsaechlich beobachtet.
+_seed_tls() {
+  local sandbox="$1"
+  mkdir -p "${sandbox}/tmp/otlp-tls" "${sandbox}/tmp/otlp-tls-private"
+  cp "${TLS_FIXTURE}/otlp-tls/ca.crt" "${sandbox}/tmp/otlp-tls/ca.crt"
+  cp "${TLS_FIXTURE}/otlp-tls/server.crt" "${sandbox}/tmp/otlp-tls/server.crt"
+  cp "${TLS_FIXTURE}/otlp-tls/server.key" "${sandbox}/tmp/otlp-tls/server.key"
+  cp "${TLS_FIXTURE}/otlp-tls-private/ca.key" \
+    "${sandbox}/tmp/otlp-tls-private/ca.key"
+  chmod 644 "${sandbox}/tmp/otlp-tls/server.key"
 }
 
 # Wegwerf-Repository mit Kopie des Skripts und Stubs fuer die Kommandos, die
@@ -62,6 +113,7 @@ _key_files() {
 @test "stack-up.sh --init-local-secrets ergaenzt OTLP- und Seed-User-Keys" {
   sandbox="${TMPDIR}/stack-up-keys"
   _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
 
   _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
   [ "$status" -eq 0 ]
@@ -83,6 +135,7 @@ _key_files() {
 @test "stack-up.sh --init-local-secrets laesst vorhandene Werte unveraendert und ergaenzt fehlende Keys" {
   sandbox="${TMPDIR}/stack-up-preserve"
   _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
   secrets="${sandbox}/config/local-secrets.conf"
   mkdir -p "${sandbox}/config"
   {
@@ -118,6 +171,7 @@ _key_files() {
 @test "stack-up.sh --init-local-secrets ist idempotent" {
   sandbox="${TMPDIR}/stack-up-idempotent"
   _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
   secrets="${sandbox}/config/local-secrets.conf"
 
   _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
@@ -193,6 +247,7 @@ _key_files() {
 @test "TLS-Schluesseldateien sind nicht weltlesbar (chmod 600)" {
   sandbox="${TMPDIR}/stack-up-key-modes"
   _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
 
   _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
   [ "$status" -eq 0 ]
@@ -211,6 +266,7 @@ _key_files() {
 @test "stack-up.sh --init-local-secrets legt Seed-Passwoerter fuer admin, user1 und user2 an" {
   sandbox="${TMPDIR}/stack-up-seed-users"
   _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
 
   _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
   [ "$status" -eq 0 ]
@@ -225,6 +281,7 @@ _key_files() {
 @test "stack-up.sh --init-local-secrets laesst vorhandene Seed-Passwoerter unveraendert" {
   sandbox="${TMPDIR}/stack-up-seed-preserve"
   _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
   secrets="${sandbox}/config/local-secrets.conf"
   mkdir -p "${sandbox}/config"
   {
@@ -329,6 +386,7 @@ EOF
 @test "stack-up.sh --init-local-secrets ueberschreibt vorhandene TLS-Zertifikate nicht" {
   sandbox="${TMPDIR}/stack-up-cert-idempotent"
   _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
 
   _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
   [ "$status" -eq 0 ]
