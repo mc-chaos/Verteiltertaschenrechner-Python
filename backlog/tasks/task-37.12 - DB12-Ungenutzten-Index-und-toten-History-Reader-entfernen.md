@@ -1,9 +1,10 @@
 ---
 id: TASK-37.12
 title: 'DB12: Ungenutzten Index und toten History-Reader entfernen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:33'
+updated_date: '2026-12-19 00:51'
 labels:
   - datenbank
 dependencies: []

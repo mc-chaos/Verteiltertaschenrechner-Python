@@ -1,9 +1,10 @@
 ---
 id: TASK-38.6
 title: 'API6: Cache-Control no-store fuer Workload-Token-Antworten'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 00:51'
 labels:
   - api
 dependencies: []
