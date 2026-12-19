@@ -97,7 +97,9 @@ flowchart LR
 5. Bei erfolgreicher Antwort persistiert der Worker zuerst in PostgreSQL
    (`INSERT ... RETURNING created_at`) und stellt das Ergebnis **danach** in
    Redis Streams bereit (`XADD calc:result:<calculation_id>` mit `EXPIRE 60`).
-   `XADD` und `EXPIRE` werden gemeinsam in einer Redis-Pipeline ausgeführt.
+   `XADD` und `EXPIRE` laufen gemeinsam in einer transaktionalen
+   Redis-Pipeline (`MULTI`/`EXEC`) und damit atomar in einem Round-Trip
+   ([Observability](observability.md#laufzeitoptimierungen)).
 6. Das `frontend` wartet mit `XREAD COUNT 1 BLOCK 5000 STREAMS ... 0-0` auf das
    Ergebnis und gibt es an die WebUI zurück.
 7. Für den unteren UI-Bereich liest das `frontend` die Historie direkt aus
@@ -129,6 +131,50 @@ nicht an und antwortet mit HTTP `503`, einem SOAP-`soapenv:Server`-Fault und
 dem Header `Retry-After: 5` (Sekunden). Das `frontend` bildet das auf `503` ab
 und übernimmt den `Retry-After`-Wert des Backends; fehlt der Header, gilt ein
 Fallback von 5 s.
+
+### Idempotenz und Teilfehler
+
+Die Berechnungskette ist weder idempotent noch atomar; ein Ergebnis erreicht den
+Aufrufer höchstens einmal.
+
+- **Kein Idempotency-Key:** Das `frontend` erzeugt die `calculation_id` pro
+  Anfrage neu (`uuid4()`, `services/frontend/app.py`). Ein wiederholter
+  `POST /api/calculate` – etwa nach einem `504` – ist ein neuer Auftrag mit
+  neuer UUID, neuer DB-Zeile und neuem Stream. Die `UNIQUE`-Bedingung auf
+  `calculations.calculation_id` dedupliziert nur exakt dieselbe UUID, nicht
+  dieselbe Rechnung.
+- **Reihenfolge DB vor MQ:** Der Worker persistiert zuerst
+  (`INSERT ... RETURNING created_at`) und veröffentlicht danach
+  (`services/backend/worker.py`). Ein Erfolgsereignis existiert daher nur für
+  bereits gespeicherte Ergebnisse.
+- **`504` trotz gespeichertem Ergebnis:** Das `frontend` wartet `MQ_TIMEOUT_MS`
+  (Default 5000 ms, `services/frontend/config.py`) auf das `XREAD` und
+  antwortet danach mit `504`. Der Worker läuft weiter: Ein später persistiertes
+  und veröffentlichtes Ergebnis erscheint in der Historie, der Stream-Eintrag
+  verfällt nach 60 s ungelesen, weil der Schlüssel pro Anfrage eindeutig ist.
+  Der Aufrufer sieht den Fehler, die Rechnung ist dennoch ausgeführt.
+- **Teilfehler nach dem Insert:** Schlägt nur die Veröffentlichung fehl,
+  protokolliert der Worker den Fehler und veröffentlicht kein Fehlerereignis;
+  das `frontend` läuft in den `504`. Ebenso hinterlässt ein Abbruch zwischen
+  Insert und Publish eine DB-Zeile ohne Stream-Eintrag. Schlägt der Insert
+  fehl, veröffentlicht der Worker `status="error"`, und das `frontend`
+  antwortet sofort mit `502`.
+- **Ein Eintrag pro Schlüssel:** `XADD ... MAXLEN 1` und `XREAD COUNT 1` ab
+  `0-0` liefern genau einen Eintrag. Meldet ein zweiter Auftrag mit derselben
+  UUID – nur über die SOAP-Schnittstelle direkt möglich – einen Fehler, kann
+  sein Eintrag einen bereits veröffentlichten Erfolg überschreiben; das
+  `frontend` meldet dann `502`, obwohl die Berechnung gespeichert ist.
+- **`XADD` und `EXPIRE` atomar:** Beide laufen in einer transaktionalen
+  Pipeline (`pipeline(transaction=True)`, `MULTI`/`EXEC`). Entweder werden
+  Eintrag und Ablaufzeit gemeinsam übernommen, oder beide bleiben aus; ein
+  Eintrag ohne TTL kann dadurch nicht entstehen. Schlägt die Transaktion fehl,
+  erhält der Aufrufer den `504`.
+
+Für den Aufrufer ergibt sich daraus eine Höchstens-einmal-Zustellung: Ein
+Ergebnis kommt an oder nicht, aber nie zweimal, und ein `504` schließt eine
+erfolgreiche Ausführung nicht aus. Nach einem `504` ist die Historie
+(`GET /api/history`) bzw. der Einzelabruf (`GET /api/results/{id}`) in
+PostgreSQL die verlässlichere Quelle als die Stream-Antwort.
 
 ### Datenflussdiagramm
 

@@ -351,8 +351,8 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
   tatsächlich eine Transaktion offen ist. Projektabfragen sind zustandslos;
   beim normalen Zurücklegen entfällt dadurch der zusätzliche Reset-Round-Trip.
 - Redis veröffentlicht den Stream-Eintrag (`XADD`) und setzt dessen Ablaufzeit
-  (`EXPIRE`) in einer nicht-transaktionalen Pipeline und damit in einem
-  Round-Trip.
+  (`EXPIRE`) in einer transaktionalen Pipeline (`MULTI`/`EXEC`) und damit
+  atomar in einem Round-Trip.
 - `GET /api/health` startet Datenbank-, Redis- und Collector-Prüfungen parallel.
   Die Collector-Statusabfrage holt Health- und Metrikdaten ebenfalls parallel.
 - FastAPI-Instrumentierung lässt die ASGI-Span-Arten `receive` und `send` aus.
