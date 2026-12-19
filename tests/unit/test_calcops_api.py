@@ -648,6 +648,46 @@ async def test_lifespan_keeps_injected_tracer_provider_open(
     assert shutdown_calls == 0
 
 
+@pytest.mark.parametrize("preload_ok", [True, False])
+async def test_lifespan_preloads_jwks_best_effort(
+    monkeypatch: pytest.MonkeyPatch, preload_ok: bool
+) -> None:
+    """Der Lifespan lädt die JWKS vor; ein Fehler verhindert den Start nicht."""
+    preloads: list[bool] = []
+
+    class _RecordingResolver:
+        """JWKS-Resolver-Ersatz, der den Preload protokolliert."""
+
+        def __init__(self, jwks_url: str) -> None:
+            """Speichert die konfigurierte JWKS-URL."""
+            self.jwks_url = jwks_url
+
+        async def preload(self) -> bool:
+            """Protokolliert den Preload und meldet das konfigurierte Ergebnis."""
+            preloads.append(preload_ok)
+            return preload_ok
+
+        async def resolve(self, kid: str | None) -> object | None:
+            """Meldet jeden Schlüssel als unbekannt."""
+            del kid
+            return None
+
+    monkeypatch.setattr(calcops_app_module, "JwksKeyResolver", _RecordingResolver)
+    provider = TracerProvider()
+    app = create_calcops_app(
+        settings=_settings_from_env(monkeypatch, "+"),
+        tracer_provider=provider,
+    )
+    try:
+        async with app.router.lifespan_context(app):
+            pass
+    finally:
+        FastAPIInstrumentor.uninstrument_app(app)
+        provider.shutdown()
+
+    assert preloads == [preload_ok]
+
+
 # ---------------------------------------------------------------------------
 # parse_operand
 # ---------------------------------------------------------------------------

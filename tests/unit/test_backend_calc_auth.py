@@ -453,7 +453,7 @@ class _StaticValidator:
         """Speichert den erwarteten Authorization-Header."""
         self.expected_authorization = expected_authorization
 
-    def validate(
+    async def validate(
         self,
         authorization: str | None,
         *,

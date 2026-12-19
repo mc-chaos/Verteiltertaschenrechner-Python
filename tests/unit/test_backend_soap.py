@@ -108,7 +108,7 @@ class _RaisingValidator:
         self.error = error
         self.calls: list[tuple[str | None, str, str | None]] = []
 
-    def validate(
+    async def validate(
         self,
         authorization: str | None,
         *,
@@ -867,6 +867,7 @@ async def test_backend_lifespan_passes_stateless_pool_reset(
 
     app = create_backend_app(
         settings=BackendSettings(),
+        token_validator=_auth()[1],
         tracer_provider=TracerProvider(),
     )
     monkeypatch.setattr(asyncpg, "create_pool", fake_create_pool)
@@ -922,7 +923,7 @@ async def test_backend_lifespan_shuts_down_self_created_tracer_provider(
     monkeypatch.setattr(backend_app_module, "configure_otel", fake_configure_otel)
     _install_lifespan_fakes(monkeypatch)
 
-    app = create_backend_app(settings=BackendSettings())
+    app = create_backend_app(settings=BackendSettings(), token_validator=_auth()[1])
     async with app.router.lifespan_context(app):
         pass
 
@@ -936,7 +937,11 @@ async def test_backend_lifespan_keeps_injected_tracer_provider_open(
     provider = _RecordingTracerProvider()
     _install_lifespan_fakes(monkeypatch)
 
-    app = create_backend_app(settings=BackendSettings(), tracer_provider=provider)
+    app = create_backend_app(
+        settings=BackendSettings(),
+        token_validator=_auth()[1],
+        tracer_provider=provider,
+    )
     try:
         async with app.router.lifespan_context(app):
             pass
@@ -945,6 +950,40 @@ async def test_backend_lifespan_keeps_injected_tracer_provider_open(
         provider.shutdown()
 
     assert shutdown_calls == 0
+
+
+@pytest.mark.parametrize("preload_ok", [True, False])
+async def test_backend_lifespan_preloads_jwks_best_effort(
+    monkeypatch: pytest.MonkeyPatch, preload_ok: bool
+) -> None:
+    """Der Lifespan lädt die JWKS vor; ein Fehler verhindert den Start nicht."""
+    preloads: list[bool] = []
+
+    class _RecordingResolver:
+        """JWKS-Resolver-Ersatz, der den Preload protokolliert."""
+
+        def __init__(self, jwks_url: str) -> None:
+            """Speichert die konfigurierte JWKS-URL."""
+            self.jwks_url = jwks_url
+
+        async def preload(self) -> bool:
+            """Protokolliert den Preload und meldet das konfigurierte Ergebnis."""
+            preloads.append(preload_ok)
+            return preload_ok
+
+        async def resolve(self, kid: str | None) -> object | None:
+            """Meldet jeden Schlüssel als unbekannt."""
+            del kid
+            return None
+
+    monkeypatch.setattr(backend_app_module, "JwksKeyResolver", _RecordingResolver)
+    _install_lifespan_fakes(monkeypatch)
+
+    app = create_backend_app(settings=BackendSettings())
+    async with app.router.lifespan_context(app):
+        pass
+
+    assert preloads == [preload_ok]
 
 
 async def test_backend_records_metrics_and_trace_correlated_logs() -> None:
