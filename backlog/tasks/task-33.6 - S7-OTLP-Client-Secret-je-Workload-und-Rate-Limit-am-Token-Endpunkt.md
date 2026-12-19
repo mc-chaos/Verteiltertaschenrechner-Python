@@ -1,9 +1,10 @@
 ---
 id: TASK-33.6
 title: 'S7: OTLP-Client-Secret je Workload und Rate-Limit am Token-Endpunkt'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-18 19:18'
+updated_date: '2026-12-19 00:24'
 labels:
   - sicherheit
   - auth
@@ -23,3 +24,9 @@ Niedrig: Ein statisches Client-Secret fuer alle Sender, keine Rotation, kein Bru
 - [ ] #1 Credentials sind je Workload getrennt oder rotierbar
 - [ ] #2 Der Token-Endpunkt ist rate-limitiert
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+AC #2 erledigt: per-Subjekt-Rate-Limit (MintRateLimiter) am /auth/token-exchange mit 429/Retry-After. AC #1 (OTLP-Client-Credentials je Workload/rotierbar) noch offen.
+<!-- SECTION:NOTES:END -->
