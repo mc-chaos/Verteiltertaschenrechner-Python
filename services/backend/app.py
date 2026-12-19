@@ -69,6 +69,7 @@ _WSDL_MEDIA_TYPE = "text/xml"
 _ACCEPTED_STATUS = 202
 _FAULT_STATUS = 400
 _UNAVAILABLE_STATUS = 503
+_OVERLOAD_RETRY_AFTER_SECONDS = 5
 _MAX_SOAP_BODY_BYTES = 64 * 1024
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _BACKEND_LOGGER_NAME = "calculator.backend"
@@ -347,7 +348,12 @@ def create_backend_app(
 
     @app.post("/ws/calculator", response_class=Response)
     async def submit_calculation(request: Request) -> Response:
-        """Prüft Bearer-Token und SOAP-Request und nimmt ihn zur Berechnung an."""
+        """Prüft Bearer-Token und SOAP-Request und nimmt ihn zur Berechnung an.
+
+        Ist die Warteschlange des Workers überlastet, antwortet das Backend mit
+        einem 503-Fault und dem Header ``Retry-After`` (Sekunden), damit das
+        Frontend die Wartezeit nicht selbst erfinden muss.
+        """
         try:
             identity = resolved_token_validator.validate(
                 request.headers.get("authorization"),
@@ -431,6 +437,7 @@ def create_backend_app(
                 str(exc),
                 status_code=_UNAVAILABLE_STATUS,
                 fault_code="soapenv:Server",
+                headers={"Retry-After": str(_OVERLOAD_RETRY_AFTER_SECONDS)},
             )
         logger.info(
             "SOAP-Berechnung angenommen: operator=%s calculation_id=%s",
