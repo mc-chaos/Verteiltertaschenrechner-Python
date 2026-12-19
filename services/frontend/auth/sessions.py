@@ -112,6 +112,14 @@ class SessionPool(Protocol):
         ...
 
 
+class SessionWriteConnection(Protocol):
+    """Minimaler asyncpg-Verbindungsvertrag für transaktionale Schreibzugriffe."""
+
+    async def execute(self, query: str, *args: object) -> object:
+        """Führt eine schreibende Anweisung aus."""
+        ...
+
+
 class SessionStore:
     """Verwaltet Sessions in PostgreSQL und prüft CSRF-Tokens."""
 
@@ -211,9 +219,20 @@ class SessionStore:
         """Löscht eine Session anhand des Hashes der rohen ID."""
         await self._pool.execute(_DELETE_SESSION, _hash_session_id(raw_id))
 
-    async def delete_for_user(self, user_id: int) -> None:
-        """Löscht alle Sessions eines Nutzers (Logout, Rollenwechsel, Deaktivierung)."""
-        await self._pool.execute(_DELETE_USER_SESSIONS, user_id)
+    async def delete_for_user(
+        self,
+        user_id: int,
+        *,
+        conn: SessionWriteConnection | None = None,
+    ) -> None:
+        """Löscht alle Sessions eines Nutzers (Logout, Rollenwechsel, Deaktivierung).
+
+        Args:
+            user_id: Primärschlüssel des Nutzers.
+            conn: Optionale Verbindung einer laufenden Transaktion; ohne
+                Angabe wird der Pool verwendet.
+        """
+        await (self._pool if conn is None else conn).execute(_DELETE_USER_SESSIONS, user_id)
 
     async def purge_expired(self) -> None:
         """Löscht alle Sessions, deren absolute Lebensdauer abgelaufen ist.

@@ -51,6 +51,7 @@ from services.frontend.auth.sessions import (
     SessionPool,
     SessionStore,
     SessionStoreProtocol,
+    SessionWriteConnection,
 )
 from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.auth.users import (
@@ -60,6 +61,7 @@ from services.frontend.auth.users import (
     UserRecord,
     UserRepository,
     UserRepositoryProtocol,
+    UserWriteConnection,
 )
 from services.frontend.config import FrontendSettings
 from services.frontend.mq_reader import (
@@ -501,8 +503,13 @@ class DiscoveryIssuer(AccessTokenIssuer, Protocol):
 class SessionInvalidatorProtocol(Protocol):
     """Minimaler Vertrag zum Löschen aller Sessions eines Nutzers."""
 
-    async def delete_for_user(self, user_id: int) -> None:
-        """Löscht alle Sessions des Nutzers."""
+    async def delete_for_user(
+        self,
+        user_id: int,
+        *,
+        conn: SessionWriteConnection | None = None,
+    ) -> None:
+        """Löscht alle Sessions des Nutzers, optional in einer Transaktion."""
         ...
 
 
@@ -1025,10 +1032,39 @@ async def require_admin(
     return session
 
 
-async def _invalidate_user_sessions(services: FrontendServices, user_id: int) -> None:
-    """Löscht alle Sessions eines Zielnutzers."""
+async def _invalidate_user_sessions(
+    services: FrontendServices,
+    user_id: int,
+    *,
+    conn: SessionWriteConnection | None = None,
+) -> None:
+    """Löscht alle Sessions eines Zielnutzers, optional in einer Transaktion."""
     store = _require(services.session_store, "Session-Store")
-    await cast(SessionInvalidatorProtocol, store).delete_for_user(user_id)
+    await cast(SessionInvalidatorProtocol, store).delete_for_user(user_id, conn=conn)
+
+
+@asynccontextmanager
+async def _user_change_transaction(
+    services: FrontendServices,
+) -> AsyncGenerator[asyncpg.Connection | None, None]:
+    """Öffnet für Nutzeränderungen eine Transaktion, sofern ein Pool gebunden ist.
+
+    Args:
+        services: Container mit optionalem DB-Pool.
+
+    Yields:
+        Die Transaktionsverbindung oder ``None`` ohne Pool (etwa bei
+        injizierten Fakes in Tests).
+    """
+    pool = services.db_pool
+    if pool is None:
+        yield None
+        return
+    async with (
+        pool.acquire() as conn,  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        conn.transaction(),  # pyright: ignore[reportUnknownMemberType]
+    ):
+        yield cast(asyncpg.Connection, conn)
 
 
 public_router = APIRouter()
@@ -1671,19 +1707,25 @@ async def update_user(
     new_hash = (
         password_tools.hash_password(payload.password) if payload.password is not None else None
     )
-    record = await repository.update(
-        user_id,
-        role=payload.role,
-        disabled=payload.disabled,
-        password_hash=new_hash,
-    )
-    if record is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Der Nutzer wurde nicht gefunden.",
+    async with _user_change_transaction(services) as conn:
+        record = await repository.update(
+            user_id,
+            role=payload.role,
+            disabled=payload.disabled,
+            password_hash=new_hash,
+            conn=cast(UserWriteConnection | None, conn),
         )
-    if payload.role is not None or payload.disabled is not None or payload.password is not None:
-        await _invalidate_user_sessions(services, user_id)
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Der Nutzer wurde nicht gefunden.",
+            )
+        if payload.role is not None or payload.disabled is not None or payload.password is not None:
+            await _invalidate_user_sessions(
+                services,
+                user_id,
+                conn=cast(SessionWriteConnection | None, conn),
+            )
     return _public_user(record)
 
 
@@ -1705,12 +1747,20 @@ async def delete_user(
         AdminUserRepositoryProtocol,
         _require(services.user_repository, "Nutzer-Repository"),
     )
-    if not await repository.delete(user_id):
-        raise HTTPException(
-            status_code=404,
-            detail="Der Nutzer wurde nicht gefunden.",
+    async with _user_change_transaction(services) as conn:
+        if not await repository.delete(
+            user_id,
+            conn=cast(UserWriteConnection | None, conn),
+        ):
+            raise HTTPException(
+                status_code=404,
+                detail="Der Nutzer wurde nicht gefunden.",
+            )
+        await _invalidate_user_sessions(
+            services,
+            user_id,
+            conn=cast(SessionWriteConnection | None, conn),
         )
-    await _invalidate_user_sessions(services, user_id)
 
 
 def create_frontend_app(

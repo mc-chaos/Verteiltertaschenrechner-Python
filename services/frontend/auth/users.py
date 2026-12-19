@@ -72,6 +72,14 @@ class UserPool(Protocol):
         ...
 
 
+class UserWriteConnection(Protocol):
+    """Minimaler asyncpg-Verbindungsvertrag für transaktionale Schreibzugriffe."""
+
+    async def fetchrow(self, query: str, *args: object) -> Mapping[str, object] | None:
+        """Führt eine Abfrage aus und liefert höchstens eine Zeile."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class UserRecord:
     """Ein Nutzer-Datensatz aus der Tabelle ``users``."""
@@ -122,11 +130,17 @@ class AdminUserRepositoryProtocol(UserRepositoryProtocol, UserCreatorProtocol, P
         role: str | None = None,
         disabled: bool | None = None,
         password_hash: str | None = None,
+        conn: UserWriteConnection | None = None,
     ) -> UserRecord | None:
         """Ändert gesetzte Felder oder liefert ``None`` bei unbekannter ID."""
         ...
 
-    async def delete(self, user_id: int) -> bool:
+    async def delete(
+        self,
+        user_id: int,
+        *,
+        conn: UserWriteConnection | None = None,
+    ) -> bool:
         """Löscht einen Nutzer und meldet, ob er existierte."""
         ...
 
@@ -252,6 +266,7 @@ class UserRepository:
         role: str | None = None,
         disabled: bool | None = None,
         password_hash: str | None = None,
+        conn: UserWriteConnection | None = None,
     ) -> UserRecord | None:
         """Ändert die gesetzten Felder eines Nutzers.
 
@@ -262,11 +277,13 @@ class UserRepository:
             role: Neue Rolle oder ``None``.
             disabled: Neuer Deaktivierungsstatus oder ``None``.
             password_hash: Neuer Argon2id-Hash oder ``None``.
+            conn: Optionale Verbindung einer laufenden Transaktion; ohne
+                Angabe wird der Pool verwendet.
 
         Returns:
             Der aktualisierte Datensatz oder ``None`` bei unbekannter ID.
         """
-        row = await self._pool.fetchrow(
+        row = await (self._pool if conn is None else conn).fetchrow(
             _UPDATE_USER,
             role,
             disabled,
@@ -275,14 +292,21 @@ class UserRepository:
         )
         return _to_record(row)
 
-    async def delete(self, user_id: int) -> bool:
+    async def delete(
+        self,
+        user_id: int,
+        *,
+        conn: UserWriteConnection | None = None,
+    ) -> bool:
         """Löscht einen Nutzer.
 
         Args:
             user_id: Wert der Spalte ``users.id``.
+            conn: Optionale Verbindung einer laufenden Transaktion; ohne
+                Angabe wird der Pool verwendet.
 
         Returns:
             ``True``, wenn eine Zeile entfernt wurde, sonst ``False``.
         """
-        row = await self._pool.fetchrow(_DELETE_USER, user_id)
+        row = await (self._pool if conn is None else conn).fetchrow(_DELETE_USER, user_id)
         return row is not None
