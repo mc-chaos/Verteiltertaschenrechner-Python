@@ -20,7 +20,14 @@ from tests.unit.support import (
 
 async def test_health_returns_db_mq_and_collector_details() -> None:
     """Readiness meldet ok sowie Collector-Zähler, wenn DB und Redis erreichbar sind."""
-    otel = FakeOtelGateway(status=CollectorStatus(healthy=True, accepted_spans=42, failed_spans=0))
+    otel = FakeOtelGateway(
+        status=CollectorStatus(
+            healthy=True,
+            accepted_spans=42,
+            failed_spans=0,
+            refused_spans=4,
+        )
+    )
     app = make_app(otel=otel)
 
     async with client(app) as http_client:
@@ -34,6 +41,7 @@ async def test_health_returns_db_mq_and_collector_details() -> None:
         "collector_healthy": True,
         "accepted_spans": 42,
         "failed_spans": 0,
+        "refused_spans": 4,
         "accepted_metric_points": 0,
         "accepted_log_records": 0,
     }

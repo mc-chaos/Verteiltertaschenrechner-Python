@@ -179,6 +179,42 @@ async def test_otel_gateway_parses_health_and_span_metrics() -> None:
     assert status == CollectorStatus(healthy=True, accepted_spans=10, failed_spans=1)
 
 
+async def test_otel_gateway_counts_receiver_refused_spans() -> None:
+    """Receiver-Refusals werden über alle Label-Kombinationen summiert und getrennt geführt."""
+    metrics = "\n".join(
+        [
+            "# HELP otelcol_receiver_refused_spans Abgelehnte Spans",
+            'otelcol_receiver_refused_spans{receiver="otlp",transport="grpc"} 2',
+            'otelcol_receiver_refused_spans{receiver="otlp/pg",transport="http"} 3',
+            'otelcol_receiver_accepted_spans{receiver="otlp"} 7',
+            "otelcol_exporter_send_failed_spans 1",
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/":
+            return httpx.Response(200, text="Server available")
+        if request.url.path == "/metrics":
+            return httpx.Response(200, text=metrics)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        status = await gateway.check_collector_status()
+
+    assert status == CollectorStatus(
+        healthy=True,
+        accepted_spans=7,
+        failed_spans=1,
+        refused_spans=5,
+    )
+
+
 async def test_otel_gateway_reports_unhealthy_collector() -> None:
     """Ist der Health-Endpunkt nicht erreichbar, gilt der Collector als unhealthy."""
 
