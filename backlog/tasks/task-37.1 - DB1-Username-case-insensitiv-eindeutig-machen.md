@@ -1,10 +1,10 @@
 ---
 id: TASK-37.1
 title: 'DB1: Username case-insensitiv eindeutig machen'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 19:32'
-updated_date: '2026-12-19 04:24'
+updated_date: '2026-12-19 04:34'
 labels:
   - datenbank
 dependencies: []
@@ -27,5 +27,5 @@ Mittel: UNIQUE ist case-sensitiv, der Login sucht lower(username) - Admin und ad
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Kanonische Kleinschreibung, 409-Konflikt, Login case-insensitiv, Migration 006 (UNIQUE lower(username)) umgesetzt und committet. AC 2 (Test gegen echte DB) offen: Wegwerf-Postgres-Nachweis folgt.
+Echter-DB-Nachweis erbracht (Wegwerf-Postgres, Migrationen 000-006): zweites Insert Admin/admin scheitert an users_username_lower_key; EXPLAIN zeigt Index Scan auf dem lower-Index.
 <!-- SECTION:NOTES:END -->
