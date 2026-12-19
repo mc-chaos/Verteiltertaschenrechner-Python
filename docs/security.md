@@ -3,8 +3,9 @@
 ## Leitlinien
 
 1. **Minimale Exposition:** Einziger vom Compose-Stack exponierter Port ist die
-   WebUI auf Loopback (`http://localhost:8080`); der optionale Debug-Port `4319`
-   des `otel-mcp` ist separat dokumentiert
+   WebUI auf Loopback (`http://localhost:8080`). Der optionale Debug-Port `4319`
+   gehört zum Debug-Werkzeug `otel-mcp` und nicht zur Anwendungstopologie; er ist
+   separat dokumentiert
    ([ADR-004](adr/ADR-004-otel-mcp-debug-exporter.md)). `frontend`, `backend`, `calc-add`,
    `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und
    `oteltui` sind nur intern erreichbar. Die vier calcops-Dienste erhalten
