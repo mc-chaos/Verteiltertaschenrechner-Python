@@ -7,7 +7,7 @@
 import asyncio
 import re
 from dataclasses import dataclass
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, Protocol, cast, runtime_checkable
 
 import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
@@ -45,6 +45,15 @@ def build_otel_http_client(
 
 
 @dataclass(frozen=True, slots=True)
+class OtlpForwardResult:
+    """Antwort des OTel-Collectors auf eine OTLP-Weiterleitung."""
+
+    status_code: int
+    body: bytes = b""
+    content_encoding: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CollectorStatus:
     """Health-Status und Signal-Zähler des OTel-Collectors."""
 
@@ -65,7 +74,7 @@ class OtelGatewayProtocol(Protocol):
         body: bytes,
         content_type: str,
         bearer_token: str,
-    ) -> int:
+    ) -> OtlpForwardResult:
         """Leitet einen OTLP-HTTP-Payload eines Signals weiter."""
         ...
 
@@ -127,7 +136,7 @@ class OtelGateway:
         body: bytes,
         content_type: str,
         bearer_token: str,
-    ) -> int:
+    ) -> OtlpForwardResult:
         """Leitet einen OTLP-Payload an ``/v1/{signal}`` weiter.
 
         Args:
@@ -137,27 +146,42 @@ class OtelGateway:
             bearer_token: Kurzlebiges Token für den Collector.
 
         Returns:
-            Der HTTP-Status des Collectors.
+            Status, roher Antwort-Body und ``Content-Encoding`` des Collectors.
 
         Raises:
             OtelGatewayUnavailableError: Wenn der Collector nicht erreichbar ist.
         """
         target_url = self._signal_urls[signal]
+        request = self._client.build_request(
+            "POST",
+            target_url,
+            content=body,
+            headers={
+                "content-type": content_type,
+                "authorization": f"Bearer {bearer_token}",
+            },
+        )
         try:
             with suppress_instrumentation():
-                response = await self._client.post(
-                    target_url,
-                    content=body,
-                    headers={
-                        "content-type": content_type,
-                        "authorization": f"Bearer {bearer_token}",
-                    },
-                )
+                response = await self._client.send(request, stream=True)
+                try:
+                    # Direkt den Stream lesen: ``aiter_raw`` verweigert bereits
+                    # gelesene Antworten (``Response(content=...)``, etwa im
+                    # MockTransport), obwohl deren Rohbytes noch im Stream liegen.
+                    stream = cast(httpx.AsyncByteStream, response.stream)
+                    chunks = [chunk async for chunk in stream]
+                    raw_body = b"".join(chunks)
+                finally:
+                    await response.aclose()
         except httpx.HTTPError as exc:
             raise OtelGatewayUnavailableError(
                 f"OTel-Collector unter {target_url} ist nicht erreichbar."
             ) from exc
-        return response.status_code
+        return OtlpForwardResult(
+            status_code=response.status_code,
+            body=raw_body,
+            content_encoding=response.headers.get("content-encoding"),
+        )
 
     async def check_collector_status(self) -> CollectorStatus:
         """Prüft Health und Metriken parallel und liefert den Collector-Status."""

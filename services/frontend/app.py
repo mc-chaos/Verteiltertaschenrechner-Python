@@ -304,13 +304,22 @@ async def _forward_otlp(
     body = await _read_limited_body(request, limit)
     token = await bearer_token()
     try:
-        upstream_status = await gateway.forward_signal(signal, body, content_type, token)
+        upstream = await gateway.forward_signal(signal, body, content_type, token)
     except OtelGatewayUnavailableError as exc:
         raise HTTPException(
             status_code=502,
             detail=f"Der OTel-Collector ist nicht erreichbar: {exc}",
         ) from exc
-    return Response(status_code=upstream_status)
+    headers = (
+        {"content-encoding": upstream.content_encoding}
+        if upstream.content_encoding is not None
+        else None
+    )
+    return Response(
+        status_code=upstream.status_code,
+        content=upstream.body,
+        headers=headers,
+    )
 
 
 def _prune_expired(
