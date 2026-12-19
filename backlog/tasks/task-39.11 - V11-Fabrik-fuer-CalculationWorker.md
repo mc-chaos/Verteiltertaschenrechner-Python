@@ -1,9 +1,10 @@
 ---
 id: TASK-39.11
 title: 'V11: Fabrik fuer CalculationWorker'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 01:23'
 labels:
   - vereinfachung
   - code

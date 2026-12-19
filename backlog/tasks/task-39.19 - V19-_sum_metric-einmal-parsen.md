@@ -1,9 +1,10 @@
 ---
 id: TASK-39.19
 title: 'V19: _sum_metric einmal parsen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 01:24'
 labels:
   - vereinfachung
   - laufzeit

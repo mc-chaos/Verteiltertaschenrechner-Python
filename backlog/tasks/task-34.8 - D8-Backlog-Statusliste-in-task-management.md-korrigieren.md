@@ -1,9 +1,10 @@
 ---
 id: TASK-34.8
 title: 'D8: Backlog-Statusliste in task-management.md korrigieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
+updated_date: '2026-12-19 01:23'
 labels:
   - dokumentation
 dependencies: []

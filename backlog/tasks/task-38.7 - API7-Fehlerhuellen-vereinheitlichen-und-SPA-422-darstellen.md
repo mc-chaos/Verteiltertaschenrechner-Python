@@ -1,9 +1,10 @@
 ---
 id: TASK-38.7
 title: 'API7: Fehlerhuellen vereinheitlichen und SPA-422 darstellen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 01:23'
 labels:
   - api
 dependencies: []

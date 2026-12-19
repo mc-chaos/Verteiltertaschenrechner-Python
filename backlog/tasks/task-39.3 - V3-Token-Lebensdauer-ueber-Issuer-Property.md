@@ -1,9 +1,10 @@
 ---
 id: TASK-39.3
 title: 'V3: Token-Lebensdauer ueber Issuer-Property'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 01:23'
 labels:
   - vereinfachung
   - code
