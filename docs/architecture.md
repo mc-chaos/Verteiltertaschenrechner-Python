@@ -315,6 +315,42 @@ Die Tabellen `users` (lokaler Benutzer-Store mit Argon2id-Hashes und Rollen
 `services/db/migrations/002_users_and_sessions.sql` an. Details:
 [Auth](auth.md#datenmodell).
 
+## Persistenz und Backup
+
+Die PostgreSQL-Daten von `db` liegen im benannten Volume `calc_pgdata`
+(gemountet auf `/var/lib/postgresql/data`, `podman-compose.yml`). Es ist die
+einzige dauerhafte Kopie von Nutzerkonten, Sessions und Rechenhistorie: Ein
+Verlust löscht alle drei. `mq` (Redis) hält dagegen keinen zu erhaltenden
+Zustand; es läuft ohne Persistenz (`--save "" --appendonly no`).
+
+Ein automatisierter Backup- und Restore-Mechanismus ist bewusst nicht Teil des
+Compose-Stacks: Das Projekt ist ein Entwicklungs-Setup, und ein Backup-Dienst
+wäre eine zusätzliche Zustandskomponente ohne eigene Testabdeckung. Für ein
+manuelles Backup dienen `pg_dump`/`pg_restore` gegen den laufenden
+`db`-Container:
+
+```bash
+# Container-Namen des db-Dienstes ermitteln
+podman ps --filter name=db --format '{{.Names}}'
+
+# Backup im Custom-Format; die Zugangsdaten liest pg_dump aus der Container-Umgebung
+mkdir -p tmp/backup
+podman exec <db-container> sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
+  > tmp/backup/calc.dump
+
+# Restore in den laufenden db-Container (--clean überschreibt bestehende Objekte)
+podman exec -i <db-container> sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' \
+  < tmp/backup/calc.dump
+```
+
+`<db-container>` ist der zuvor ermittelte Containername; `tmp/` ist
+git-ignoriert.
+
+**Risiko:** `scripts/stack-down.sh --volumes` entfernt das Volume
+(`podman-compose down -v`), ebenso ein `podman volume rm`. Ohne vorheriges
+Backup gehen damit Nutzer, Sessions und Historie unwiederbringlich verloren.
+Ein Abbau ohne `--volumes` lässt das Volume bestehen.
+
 ## Laufzeit und Readiness
 
 Der `asyncpg`-Pool verwendet `reset_stateless_pg_connection`: Eine Verbindung
