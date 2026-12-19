@@ -16,13 +16,6 @@ from services.shared.decimal_math import format_decimal_fixed, format_utc_timest
 from services.shared.models import CalculationRecord
 from services.shared.otel import sql_with_traceparent
 
-_QUERY = """
-SELECT calculation_id, operand_a, operator, operand_b, result, created_at
-FROM calculations
-ORDER BY created_at DESC, id DESC
-LIMIT 10
-"""
-
 _HISTORY_USER_QUERY = """
 SELECT calculation_id, operand_a, operator, operand_b, result, created_at
 FROM calculations
@@ -92,10 +85,6 @@ class DatabasePool(Protocol):
 class RecentCalculationsReaderProtocol(Protocol):
     """Schnittstelle für die Historien- und DB-Readiness-Abfrage."""
 
-    async def fetch_latest_ten(self) -> list[CalculationRecord]:
-        """Liefert die zehn neuesten Berechnungen."""
-        ...
-
     async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
         """Liefert die für Rolle und Eigentümer sichtbare Historie."""
         ...
@@ -150,11 +139,6 @@ class RecentCalculationsReader:
             pool: asyncpg-Pool mit ``fetch``/``fetchval``.
         """
         self._pool = pool
-
-    async def fetch_latest_ten(self) -> list[CalculationRecord]:
-        """Liefert maximal zehn Datensätze, sortiert nach ``created_at DESC, id DESC``."""
-        rows = await self._pool.fetch(sql_with_traceparent(_QUERY))
-        return [_row_to_record(row) for row in rows]
 
     async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
         """Liefert die Historie rollenbasiert pro Eigentümer.
