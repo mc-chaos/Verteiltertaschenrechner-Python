@@ -1,9 +1,10 @@
 ---
 id: TASK-39.21
 title: 'V21: Argon2-Hash in Auth-Tests cachen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 01:53'
 labels:
   - vereinfachung
   - tests

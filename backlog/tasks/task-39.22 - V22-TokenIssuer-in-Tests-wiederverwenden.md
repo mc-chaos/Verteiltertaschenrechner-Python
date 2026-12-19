@@ -1,9 +1,10 @@
 ---
 id: TASK-39.22
 title: 'V22: TokenIssuer in Tests wiederverwenden'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 01:53'
 labels:
   - vereinfachung
   - tests
