@@ -6,7 +6,7 @@
 
 import asyncio
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol, cast, runtime_checkable
 
 import httpx
@@ -14,11 +14,12 @@ from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 _METRIC_LINE = re.compile(
     r"^(?P<name>[A-Za-z_:][A-Za-z0-9_:]*)"
-    r"(?:\{[^}]*\})?"
+    r"(?:\{(?P<labels>[^}]*)\})?"
     r"\s+"
     r"(?P<value>[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)"
     r"\s*$"
 )
+_LABEL_PAIR = re.compile(r'(?P<name>[A-Za-z_][A-Za-z0-9_]*)="(?P<value>[^"]*)"')
 
 
 class OtelGatewayUnavailableError(RuntimeError):
@@ -63,6 +64,7 @@ class CollectorStatus:
     refused_spans: int = 0
     accepted_metric_points: int = 0
     accepted_log_records: int = 0
+    accepted_spans_by_receiver: dict[str, int] = field(default_factory=dict[str, int])
 
 
 @runtime_checkable
@@ -96,6 +98,39 @@ def _metric_sums(metrics_text: str) -> dict[str, float]:
             continue
         name = match.group("name")
         totals[name] = totals.get(name, 0.0) + float(match.group("value"))
+    return totals
+
+
+def _metric_label_sums(
+    metrics_text: str,
+    metric_name: str,
+    label_name: str,
+) -> dict[str, int]:
+    """Summiert eine Prometheus-Metrik je Wert eines Labels.
+
+    Args:
+        metrics_text: Rohe Prometheus-Ausgabe des Collectors.
+        metric_name: Name der auszuwertenden Metrik.
+        label_name: Label, dessen Werte die Aufschlüsselung bilden.
+
+    Returns:
+        Label-Wert auf ganzzahlige Summe abgebildet; Zeilen ohne dieses Label
+        werden übersprungen, weil sie keiner Quelle zuordenbar sind.
+    """
+    totals: dict[str, int] = {}
+    for raw_line in metrics_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = _METRIC_LINE.match(line)
+        if match is None or match.group("name") != metric_name:
+            continue
+        labels = match.group("labels") or ""
+        for pair in _LABEL_PAIR.finditer(labels):
+            if pair.group("name") == label_name:
+                key = pair.group("value")
+                totals[key] = totals.get(key, 0) + int(float(match.group("value")))
+                break
     return totals
 
 
@@ -202,9 +237,15 @@ class OtelGateway:
         refused_spans = 0
         accepted_metric_points = 0
         accepted_log_records = 0
+        accepted_spans_by_receiver: dict[str, int] = {}
         if not isinstance(metrics_response, BaseException) and metrics_response.status_code == 200:
             metric_sums = _metric_sums(metrics_response.text)
             accepted_spans = int(metric_sums.get("otelcol_receiver_accepted_spans", 0.0))
+            accepted_spans_by_receiver = _metric_label_sums(
+                metrics_response.text,
+                "otelcol_receiver_accepted_spans",
+                "receiver",
+            )
             failed_spans = int(metric_sums.get("otelcol_exporter_send_failed_spans", 0.0))
             refused_spans = int(metric_sums.get("otelcol_receiver_refused_spans", 0.0))
             accepted_metric_points = int(
@@ -221,4 +262,5 @@ class OtelGateway:
             refused_spans=refused_spans,
             accepted_metric_points=accepted_metric_points,
             accepted_log_records=accepted_log_records,
+            accepted_spans_by_receiver=accepted_spans_by_receiver,
         )

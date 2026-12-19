@@ -1603,6 +1603,7 @@ async def health(request: Request) -> JSONResponse:
         "mq": "ok" if mq_ok else "down",
         "collector_healthy": collector.healthy,
         "accepted_spans": collector.accepted_spans,
+        "accepted_spans_by_receiver": collector.accepted_spans_by_receiver,
         "failed_spans": collector.failed_spans,
         "refused_spans": collector.refused_spans,
         "accepted_metric_points": collector.accepted_metric_points,
