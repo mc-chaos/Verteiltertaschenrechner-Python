@@ -1,9 +1,10 @@
 ---
 id: TASK-37.8
 title: 'DB8: Session-Invalidierung atomar mit Nutzeraenderung'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:33'
+updated_date: '2026-12-19 05:02'
 labels:
   - datenbank
 dependencies: []
