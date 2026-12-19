@@ -1,10 +1,10 @@
 ---
 id: TASK-36.10
 title: 'OB11: E2E prueft die Annahme der Browser-OTLP-Payloads nicht'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 19:39'
-updated_date: '2026-12-19 05:34'
+updated_date: '2026-12-19 05:55'
 labels:
   - observability
 dependencies: []
@@ -27,5 +27,5 @@ Niedrig: Nur der Request-Body wird geprueft, nicht der HTTP-Status; die Health-P
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-E2E prueft jetzt Content-Type/2xx und OTLP-Struktur der Browser-Exporte; echter Lauf offen, AC 2 (Receiver pro Dienst unterscheidbar) braucht eine Health-API-Aenderung.
+E2E prueft Content-Type/2xx und OTLP-Struktur live (10/10); Health-JSON schluesselt accepted_spans_by_receiver auf.
 <!-- SECTION:NOTES:END -->
