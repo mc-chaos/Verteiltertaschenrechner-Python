@@ -223,7 +223,9 @@ Senken) stehen in [Sicherheit](security.md#bedrohungen-stride).
   Infrastrukturmetriken. Nginx-Performance-Metriken (`nginx_*`) erfasst der
   Collector über den `nginx`-Receiver vom internen `stub_status`-Endpunkt
   `webui:8081/stub_status` (Intervall 30 s); Port `8081` ist nicht am Host
-  veröffentlicht.
+  veröffentlicht. Die Dauer-Metriken sind SDK-Histogramme; Perzentile wertet
+  das Observability-Backend (Collector bzw. `oteltui`) aus den exportierten
+  Histogrammen aus, nicht die Anwendung selbst.
 - **Logs:** Python-Logs aus `frontend`, `backend` und `calcops` werden bei
   aktivem Trace-Kontext mit Trace- und Span-ID als OTLP-Logs ausgegeben.
   Browser-Logs enthalten bei übergebenem Trace-Kontext die IDs der zugehörigen

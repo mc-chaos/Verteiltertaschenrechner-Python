@@ -126,8 +126,10 @@ Trace-Kette in `oteltui` geprüft
   über den `otel-collector` übertragen (sichtbar in
   `oteltui` bzw. in der Collector-Ausgabe).
 - [x] **Fachdaten-Metriken** sind vorhanden: Nutzung je
-  Grundrechenart (Zähler) sowie Durchlaufzeiten inklusive
-  Perzentil-Auswertung.
+  Grundrechenart (Zähler) sowie Durchlaufzeiten als
+  SDK-Histogramme. Perzentile werden nicht in der Anwendung
+  berechnet, sondern im Observability-Backend (Collector bzw.
+  `oteltui`) aus den exportierten Histogrammen ausgewertet.
 - [x] **Health-Metriken** der Health-Endpunkte von DB und MQ
   werden ausgewiesen.
 - [x] **Performance-Metriken** von Nginx sind vorhanden.
