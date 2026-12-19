@@ -383,6 +383,30 @@ EOF
   [ "$(sha256sum "${tls_dir}/server.crt" | cut -d' ' -f1)" = "${fresh}" ]
 }
 
+@test "stack-up.sh uebergibt podman-compose einen absoluten OTLP_TLS_DIR aus der Sandbox" {
+  sandbox="${TMPDIR}/stack-up-otlp-tls-dir"
+  _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
+  recorded="${sandbox}/otlp-tls-dir.txt"
+  # Fake-Compose schreibt nur den exportierten Wert, startet nichts.
+  cat >"${sandbox}/bin/podman-compose" <<EOF
+#!/bin/sh
+printf '%s' "\${OTLP_TLS_DIR:-}" >"${recorded}"
+exit 0
+EOF
+  chmod +x "${sandbox}/bin/podman-compose"
+
+  _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
+  [ "$status" -eq 0 ]
+
+  [ -f "${recorded}" ]
+  otlp_tls_dir="$(cat "${recorded}")"
+  [ -n "${otlp_tls_dir}" ]
+  [[ "${otlp_tls_dir}" == /* ]]
+  [ "${otlp_tls_dir}" = "${sandbox}/tmp/otlp-tls" ]
+  [ "${otlp_tls_dir}" != "./tmp/otlp-tls" ]
+}
+
 @test "stack-up.sh --init-local-secrets ueberschreibt vorhandene TLS-Zertifikate nicht" {
   sandbox="${TMPDIR}/stack-up-cert-idempotent"
   _make_stack_sandbox "${sandbox}"
