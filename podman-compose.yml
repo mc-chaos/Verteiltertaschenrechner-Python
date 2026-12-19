@@ -108,14 +108,17 @@ services:
         condition: service_healthy
       otel-collector:
         condition: service_started
+      # ADR-006: Rechendienste sind unabhängig; ein kranker calcops darf den
+      # Start nicht blockieren. Laufzeitfehler fängt das 5xx-Mapping des
+      # Frontends, deshalb hier nur service_started statt service_healthy.
       calc-add:
-        condition: service_healthy
+        condition: service_started
       calc-sub:
-        condition: service_healthy
+        condition: service_started
       calc-mul:
-        condition: service_healthy
+        condition: service_started
       calc-div:
-        condition: service_healthy
+        condition: service_started
     restart: unless-stopped
     volumes:
       - ./tmp/otlp-tls/ca:/certs:ro
