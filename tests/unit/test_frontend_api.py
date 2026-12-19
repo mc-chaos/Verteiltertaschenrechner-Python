@@ -1874,6 +1874,44 @@ async def test_otel_routes_are_not_traced_while_api_routes_are() -> None:
     assert sorted(server_span_names) == ["GET /api/history", "POST /api/calculate"]
 
 
+async def test_auth_discovery_routes_are_not_traced_while_api_routes_are() -> None:
+    """``/auth/jwks`` und ``/auth/workload-token`` erzeugen keine ASGI-Spans."""
+    provider, exporter = _tracing_provider()
+    app = create_frontend_app(
+        settings=FrontendSettings(
+            enable_grpc_relay=False,
+            enable_trace_export=False,
+            enable_instrumentation=True,
+        ),
+        tracer_provider=provider,
+    )
+    try:
+        async with _client(app) as client:
+            jwks_response = await client.get("/auth/jwks")
+            token_response = await client.post(
+                "/auth/workload-token",
+                data={"grant_type": "client_credentials"},
+            )
+            health_response = await client.get("/healthz")
+            history_response = await client.get("/api/history")
+        server_span_names = _server_span_names(exporter)
+    finally:
+        FastAPIInstrumentor.uninstrument_app(app)
+        HTTPXClientInstrumentor().uninstrument()
+        AsyncPGInstrumentor().uninstrument()  # pyright: ignore[reportUnknownMemberType]
+        RedisInstrumentor().uninstrument()  # pyright: ignore[reportUnknownMemberType]
+        provider.shutdown()
+
+    # Ohne injizierte Randdienste antworten die Endpunkte mit 503 (jwks nur
+    # ohne gebundenen Aussteller) bzw. 200. Entscheidend ist die Span-Erzeugung:
+    # Auth-Pfade und /healthz bleiben stumm, die REST-API bleibt instrumentiert.
+    assert jwks_response.status_code == 503
+    assert token_response.status_code == 503
+    assert health_response.status_code == 200
+    assert history_response.status_code == 503
+    assert server_span_names == ["GET /api/history"]
+
+
 async def test_forward_traces_suppresses_httpx_client_spans() -> None:
     """Die OTLP-Weiterleitung erzeugt trotz aktivem HTTPX-Instrumentor keinen Span."""
     provider, exporter = _tracing_provider()
