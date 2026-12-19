@@ -1,9 +1,10 @@
 ---
 id: TASK-39.23
 title: 'V23: E2E - Chromium-Kontext einmal pro Modul'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 03:21'
 labels:
   - vereinfachung
   - tests

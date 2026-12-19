@@ -1,9 +1,10 @@
 ---
 id: TASK-38.9
 title: 'API9: Groessenlimits fuer alle Eingaenge (ueberschneidet sich mit TASK-33.7)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 03:21'
 labels:
   - api
 dependencies: []

@@ -3,9 +3,10 @@ id: TASK-38.13
 title: >-
   API13: require_session prueft disabled zentral (ueberschneidet sich mit
   TASK-33.9)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 03:21'
 labels:
   - api
 dependencies: []

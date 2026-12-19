@@ -1,9 +1,10 @@
 ---
 id: TASK-38.14
 title: 'API14: Secure-Cookie ueber Proxy-Signal (ueberschneidet sich mit TASK-35.3)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 03:21'
 labels:
   - api
 dependencies: []
