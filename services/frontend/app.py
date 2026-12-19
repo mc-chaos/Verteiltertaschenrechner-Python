@@ -39,7 +39,7 @@ from opentelemetry.metrics import Counter, Histogram
 from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from services.frontend.auth import passwords as password_tools
 from services.frontend.auth.passwords import verify_password
@@ -157,6 +157,19 @@ class AdminUserCreateRequest(BaseModel):
     username: str = Field(min_length=1)
     password: str = Field(min_length=1)
     role: Literal["admin", "user"]
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _strip_username(cls, value: object) -> object:
+        """Entfernt umgebende Leerzeichen; rein leere Namen scheitern an min_length.
+
+        Args:
+            value: Rohwert aus dem Request-Body.
+
+        Returns:
+            Getrimmter Name, sofern der Rohwert ein String ist.
+        """
+        return value.strip() if isinstance(value, str) else value
 
 
 class AdminUserUpdateRequest(BaseModel):
