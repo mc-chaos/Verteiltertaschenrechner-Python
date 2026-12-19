@@ -94,14 +94,15 @@ def create_calcops_app(
         Konfigurierte FastAPI-Anwendung mit Compute- und Health-Endpunkt.
     """
     resolved_settings = settings or CalcopsSettings.from_env()
-    resolved_token_validator = (
-        token_validator
-        if token_validator is not None
-        else BearerTokenValidator(
-            JwksKeyResolver(resolved_settings.auth_jwks_url),
+    jwks_resolver: JwksKeyResolver | None = None
+    if token_validator is not None:
+        resolved_token_validator = token_validator
+    else:
+        jwks_resolver = JwksKeyResolver(resolved_settings.auth_jwks_url)
+        resolved_token_validator = BearerTokenValidator(
+            jwks_resolver,
             issuer=resolved_settings.auth_issuer,
         )
-    )
     owns_tracer_provider = tracer_provider is None
     provider = tracer_provider or configure_otel(
         service_name=resolved_settings.service_name,
@@ -131,7 +132,11 @@ def create_calcops_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
-        """Fährt selbst erzeugte SDK-Provider beim Herunterfahren sauber herunter."""
+        """Lädt die JWKS vor und fährt selbst erzeugte SDK-Provider sauber herunter."""
+        if jwks_resolver is not None and not await jwks_resolver.preload():
+            logger.warning(
+                "JWKS konnte beim Start nicht geladen werden; Tokens bleiben fail-closed."
+            )
         yield
         if owns_tracer_provider:
             provider.shutdown()
@@ -182,7 +187,7 @@ def create_calcops_app(
         service_name = container_name(operator)
 
         try:
-            resolved_token_validator.validate(
+            await resolved_token_validator.validate(
                 request.headers.get("authorization"),
                 audience=_CALCOPS_AUDIENCE,
                 required_scope=_INVOKE_SCOPE,

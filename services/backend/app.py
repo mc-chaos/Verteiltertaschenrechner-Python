@@ -163,14 +163,15 @@ def create_backend_app(
         Konfigurierte FastAPI-Anwendung mit SOAP-, WSDL- und Health-Endpunkten.
     """
     resolved_settings = settings or BackendSettings.from_env()
-    resolved_token_validator = (
-        token_validator
-        if token_validator is not None
-        else BearerTokenValidator(
-            JwksKeyResolver(resolved_settings.auth_jwks_url),
+    jwks_resolver: JwksKeyResolver | None = None
+    if token_validator is not None:
+        resolved_token_validator = token_validator
+    else:
+        jwks_resolver = JwksKeyResolver(resolved_settings.auth_jwks_url)
+        resolved_token_validator = BearerTokenValidator(
+            jwks_resolver,
             issuer=resolved_settings.auth_issuer,
         )
-    )
     owns_tracer_provider = tracer_provider is None
     provider = tracer_provider or configure_otel(
         service_name=resolved_settings.service_name,
@@ -220,6 +221,10 @@ def create_backend_app(
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         """Öffnet bei Bedarf echte Ressourcen und fährt Tasks sowie eigene Provider herunter."""
         current_settings = cast(BackendSettings, application.state.settings)
+        if jwks_resolver is not None and not await jwks_resolver.preload():
+            logger.warning(
+                "JWKS konnte beim Start nicht geladen werden; Tokens bleiben fail-closed."
+            )
         pool = cast(asyncpg.Pool | None, application.state.pool)
         redis_client = cast(Redis | None, application.state.redis)
         http_client: httpx.AsyncClient | None = eager_http_client
@@ -374,7 +379,7 @@ def create_backend_app(
         bleibt der Endpunkt tolerant.
         """
         try:
-            identity = resolved_token_validator.validate(
+            identity = await resolved_token_validator.validate(
                 request.headers.get("authorization"),
                 audience="backend",
             )

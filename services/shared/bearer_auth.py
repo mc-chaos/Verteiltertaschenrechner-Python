@@ -66,7 +66,7 @@ class TokenIdentity:
 class SigningKeyResolver(Protocol):
     """Löst den öffentlichen Signaturschlüssel zu einem ``kid`` auf."""
 
-    def resolve(self, kid: str | None) -> object | None:
+    async def resolve(self, kid: str | None) -> object | None:
         """Liefert den Schlüssel zum ``kid`` oder ``None``, wenn er unbekannt ist.
 
         Args:
@@ -89,7 +89,7 @@ class StaticKeyResolver:
         """
         self._keys: dict[str | None, object] = dict(keys)
 
-    def resolve(self, kid: str | None) -> object | None:
+    async def resolve(self, kid: str | None) -> object | None:
         """Liefert den Schlüssel zum ``kid`` oder ``None``.
 
         Args:
@@ -132,7 +132,7 @@ class JwksKeyResolver:
         self._last_attempt: float | None = None
         self._unknown_kids: dict[str, float] = {}
 
-    def resolve(self, kid: str | None) -> object | None:
+    async def resolve(self, kid: str | None) -> object | None:
         """Liefert den öffentlichen Schlüssel zum ``kid``.
 
         Ein unbekannter ``kid`` löst höchstens einen JWKS-Abruf pro Abkühlzeit
@@ -158,7 +158,7 @@ class JwksKeyResolver:
             return None
         self._last_attempt = now
         try:
-            self._reload()
+            await self._reload()
         except Exception:
             # Fail-closed: ein nicht erreichbarer Aussteller macht das Token
             # ungültig, aber nicht den gesamten Dienst unbrauchbar.
@@ -214,9 +214,25 @@ class JwksKeyResolver:
             oldest = min(self._unknown_kids, key=self._unknown_kids.__getitem__)
             del self._unknown_kids[oldest]
 
-    def _reload(self) -> None:
-        """Lädt die JWKS neu und baut die öffentlichen RSA-Schlüssel auf."""
-        response = httpx.get(self._jwks_url, timeout=self._timeout)
+    async def preload(self) -> bool:
+        """Lädt die JWKS beim Start best-effort vor.
+
+        Ein Fehler verhindert den Start nicht: Die Schlüssel bleiben leer und
+        ``resolve`` bleibt fail-closed, bis ein späterer Abruf gelingt.
+
+        Returns:
+            ``True``, wenn die JWKS geladen wurde, sonst ``False``.
+        """
+        try:
+            await self._reload()
+        except Exception:
+            return False
+        return True
+
+    async def _reload(self) -> None:
+        """Lädt die JWKS asynchron neu und baut die öffentlichen RSA-Schlüssel auf."""
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
+            response = await client.get(self._jwks_url)
         if not response.is_success:
             response.raise_for_status()
         payload = cast(dict[str, object], response.json())
@@ -246,7 +262,7 @@ class BearerTokenValidator:
         self._keys = keys
         self._issuer = issuer
 
-    def validate(
+    async def validate(
         self,
         authorization: str | None,
         *,
@@ -268,7 +284,7 @@ class BearerTokenValidator:
             InsufficientScopeError: Wenn ``required_scope`` nicht enthalten ist.
         """
         token = self._extract_token(authorization)
-        claims = self._decode(token, audience=audience)
+        claims = await self._decode(token, audience=audience)
 
         if claims.get("typ") != _TOKEN_TYPE:
             raise InvalidTokenError(
@@ -312,7 +328,7 @@ class BearerTokenValidator:
             raise InvalidTokenError("Das Bearer-Token ist leer.")
         return token
 
-    def _decode(self, token: str, *, audience: str) -> Mapping[str, object]:
+    async def _decode(self, token: str, *, audience: str) -> Mapping[str, object]:
         """Löst den Schlüssel auf und prüft Signatur und Pflicht-Claims.
 
         Args:
@@ -332,7 +348,7 @@ class BearerTokenValidator:
             raise InvalidTokenError("Der Token-Header ist ungültig.") from exc
 
         kid = cast("str | None", header.get("kid"))
-        resolved = self._keys.resolve(kid)
+        resolved = await self._keys.resolve(kid)
         if resolved is None:
             raise InvalidTokenError("Die Schlüssel-ID des Tokens ist unbekannt.")
         key = cast("AllowedPublicKeys", resolved)
