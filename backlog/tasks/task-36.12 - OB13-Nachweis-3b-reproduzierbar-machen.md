@@ -1,9 +1,10 @@
 ---
 id: TASK-36.12
 title: 'OB13: Nachweis 3b reproduzierbar machen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:39'
+updated_date: '2026-12-19 05:58'
 labels:
   - observability
 dependencies: []
