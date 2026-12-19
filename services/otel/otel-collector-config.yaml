@@ -33,6 +33,10 @@ receivers:
     protocols:
       http:
         endpoint: 0.0.0.0:4319
+        # Explizites Limit: hoechstens das Stack-Limit von 256 KiB aus dem
+        # Frontend-Proxy, damit unauthentifizierte Anfragen nicht unbegrenzt
+        # Speicher belegen.
+        max_request_body_size: 262144
   # Bewusste, dokumentierte Ausnahme fuer die Nginx-Telemetrie: der OTel-
   # Exporter der Nginx-Seite kann weder TLS noch kurzlebige OIDC-Tokens
   # erneuern. Deshalb dieser eigene gRPC-Port OHNE auth und OHNE tls, nur in
@@ -42,6 +46,8 @@ receivers:
     protocols:
       grpc:
         endpoint: 0.0.0.0:4320
+        # Explizites Limit von 1 MiB gegen unauthentifizierte Grossanfragen.
+        max_recv_msg_size_mib: 1
   postgresql:
     endpoint: db:5432
     transport: tcp
