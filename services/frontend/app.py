@@ -227,18 +227,27 @@ def _oauth_error(
     status_code: int,
     error: str,
     headers: Mapping[str, str] | None = None,
+    description: str | None = None,
 ) -> JSONResponse:
-    """Erzeugt einen einheitlichen OAuth-Fehlerbody ohne Details.
+    """Erzeugt einen einheitlichen OAuth-Fehlerbody ohne interne Details.
 
     Args:
         status_code: HTTP-Status der Fehlerantwort.
         error: OAuth-Fehlercode ohne interne Details.
         headers: Optionale zusätzliche Antwort-Header, etwa ``Retry-After``.
+        description: Optionale deutsche Fehlerbeschreibung nach RFC 6749 §5.2.
     """
-    merged_headers = {"Cache-Control": "no-store", **(headers or {})}
+    merged_headers = {
+        "Cache-Control": "no-store",
+        "Pragma": "no-cache",
+        **(headers or {}),
+    }
+    content = {"error": error}
+    if description is not None:
+        content["error_description"] = description
     return JSONResponse(
         status_code=status_code,
-        content={"error": error},
+        content=content,
         headers=merged_headers,
     )
 
@@ -910,32 +919,34 @@ def create_frontend_app(
     async def workload_token(request: Request) -> JSONResponse:
         """Stellt OTLP-Sendern per Client-Credentials ein Collector-Token aus.
 
-        Raises:
-            HTTPException: ``503`` ohne konfigurierte Client-Daten, ``400`` bei
-                falschem Grant-Typ, ``401`` bei ungültigen Credentials.
+        Fehlerantworten folgen dem OAuth-Format nach RFC 6749 §5.2 und sind
+        nicht zwischenspeicherbar.
         """
         client_id = effective_settings.otlp_client_id
         client_secret = effective_settings.otlp_client_secret
         if not client_id or not client_secret:
-            raise HTTPException(
-                status_code=503,
-                detail="Die OTLP-Client-Anmeldung ist nicht konfiguriert.",
+            return _oauth_error(
+                503,
+                "temporarily_unavailable",
+                description="Die OTLP-Client-Anmeldung ist nicht konfiguriert.",
             )
         fields = await _urlencoded_form(request)
         if fields.get("grant_type") != _WORKLOAD_TOKEN_GRANT_TYPE:
-            raise HTTPException(
-                status_code=400,
-                detail="Nur der Grant-Typ client_credentials wird unterstützt.",
+            return _oauth_error(
+                400,
+                "invalid_request",
+                description="Nur der Grant-Typ client_credentials wird unterstützt.",
             )
         provided_id = fields.get("client_id", "")
         provided_secret = fields.get("client_secret", "")
         id_matches = secrets.compare_digest(provided_id.encode(), client_id.encode())
         secret_matches = secrets.compare_digest(provided_secret.encode(), client_secret.encode())
         if not (id_matches and secret_matches):
-            raise HTTPException(
-                status_code=401,
-                detail=_WORKLOAD_TOKEN_FAILED,
+            return _oauth_error(
+                401,
+                "invalid_client",
                 headers=dict(_WORKLOAD_TOKEN_CHALLENGE),
+                description=_WORKLOAD_TOKEN_FAILED,
             )
         issuer = _require(services.token_issuer, "Token-Aussteller")
         token = issuer.issue(
@@ -971,8 +982,8 @@ def create_frontend_app(
             Token-Antwort oder ein einheitlicher OAuth-Fehlerbody.
 
         Raises:
-            HTTPException: ``503``, wenn der Aussteller Subjekt-Tokens nicht
-                prüfen kann.
+            HTTPException: ``503``, solange kein Aussteller gebunden ist, sowie
+                ``413``/``400`` bei Verstößen gegen das Body-Limit.
         """
         body = await _read_limited_body(request, _MAX_AUTH_BODY_BYTES)
         try:
@@ -986,9 +997,10 @@ def create_frontend_app(
             return _oauth_error(400, "unsupported_grant_type")
         issuer = _require(services.token_issuer, "Token-Aussteller")
         if not isinstance(issuer, TokenIssuer):
-            raise HTTPException(
-                status_code=503,
-                detail="Der Token-Aussteller kann Subjekt-Tokens nicht prüfen.",
+            return _oauth_error(
+                503,
+                "temporarily_unavailable",
+                description="Der Token-Aussteller kann Subjekt-Tokens nicht prüfen.",
             )
         subject_token = _form_value(fields, "subject_token")
         claims: dict[str, Any] | None = None
