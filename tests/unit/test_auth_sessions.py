@@ -11,11 +11,13 @@ findet nicht statt.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from opentelemetry.sdk.trace import TracerProvider
 
 from services.frontend.app import create_frontend_app
 from services.frontend.config import FrontendSettings
@@ -34,6 +36,9 @@ _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _ABSOLUTE_LIFETIME = timedelta(hours=12)
 _INACTIVITY_TIMEOUT = timedelta(minutes=30)
 _TOUCH_INTERVAL = timedelta(minutes=1)
+_TRACEPARENT_COMMENT = re.compile(
+    r"^/\*traceparent='00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})'\*/ "
+)
 
 
 def _clock() -> datetime:
@@ -227,6 +232,33 @@ async def test_get_touches_last_seen_once_when_interval_passed() -> None:
     updates = pool.by_keyword("UPDATE SESSIONS")
     assert len(updates) == 1
     assert "ID_HASH" in updates[0][0].upper()
+
+
+async def test_session_queries_carry_traceparent_of_active_request_span() -> None:
+    """Session-SQL nennt den eingehenden Trace per SQLCommenter; ohne Span nicht."""
+    sessions = _sessions()
+    pool = FakeSessionPool(_valid_row())
+    store = sessions.SessionStore(pool, _policy(), clock=_clock)
+    provider = TracerProvider()
+    tracer = provider.get_tracer("test")
+    try:
+        with tracer.start_as_current_span("eingehender-request") as span:
+            expected_trace_id = format(span.get_span_context().trace_id, "032x")
+            await store.create(user_id=7, role="user")
+            await store.get("rohe-session-id")
+            await store.delete("rohe-session-id")
+    finally:
+        provider.shutdown()
+
+    assert len(pool.queries) == 3
+    for query, _ in pool.queries:
+        match = _TRACEPARENT_COMMENT.match(query)
+        assert match is not None, query
+        assert match.group(1) == expected_trace_id
+
+    await store.delete("ohne-span")
+    query_without_span, _ = pool.queries[-1]
+    assert not query_without_span.startswith("/*traceparent=")
 
 
 async def test_delete_removes_session_by_id_hash() -> None:

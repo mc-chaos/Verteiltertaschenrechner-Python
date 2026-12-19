@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import pytest
+from opentelemetry.sdk.trace import TracerProvider
 
 
 def _users() -> Any:
@@ -181,6 +182,37 @@ async def test_get_by_id_returns_none_for_unknown_id() -> None:
     repository = users.UserRepository(FakeUserPool())
 
     assert await repository.get_by_id(999) is None
+
+
+_TRACEPARENT_COMMENT = re.compile(
+    r"^/\*traceparent='00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})'\*/ "
+)
+
+
+async def test_user_queries_carry_traceparent_of_active_request_span() -> None:
+    """Nutzer-SQL nennt den eingehenden Trace per SQLCommenter; ohne Span nicht."""
+    users = _users()
+    pool = FakeUserPool({"alice": _row(), "7": _row()})
+    repository = users.UserRepository(pool)
+    provider = TracerProvider()
+    tracer = provider.get_tracer("test")
+    try:
+        with tracer.start_as_current_span("eingehender-request") as span:
+            expected_trace_id = format(span.get_span_context().trace_id, "032x")
+            await repository.get_by_username("alice")
+            await repository.get_by_id(7)
+    finally:
+        provider.shutdown()
+
+    assert len(pool.queries) == 2
+    for query, _ in pool.queries:
+        match = _TRACEPARENT_COMMENT.match(query)
+        assert match is not None, query
+        assert match.group(1) == expected_trace_id
+
+    await repository.get_by_id(7)
+    query_without_span, _ = pool.queries[-1]
+    assert not query_without_span.startswith("/*traceparent=")
 
 
 async def test_create_inserts_user_and_returns_mapped_record() -> None:
