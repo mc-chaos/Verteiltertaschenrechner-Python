@@ -30,6 +30,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind
 
+import services.calcops.app as calcops_app_module
 from services.calcops.app import create_calcops_app
 from services.calcops.config import CalcopsSettings
 from services.frontend.auth import tokens as tokens_module
@@ -573,6 +574,64 @@ async def test_healthz_creates_no_server_span(monkeypatch: pytest.MonkeyPatch) -
     assert compute_response.status_code == 200
     assert "POST /compute" in server_span_names
     assert not any("healthz" in name for name in server_span_names)
+
+
+class _RecordingTracerProvider(TracerProvider):
+    """SDK-TracerProvider, der seine ``shutdown``-Aufrufe zählt."""
+
+    def __init__(self) -> None:
+        """Initialisiert den Provider mit leerem Zähler."""
+        super().__init__()
+        self.shutdown_calls = 0
+
+    def shutdown(self) -> None:
+        """Zählt den Aufruf und fährt den SDK-Provider herunter."""
+        self.shutdown_calls += 1
+        super().shutdown()
+
+
+async def test_lifespan_shuts_down_self_created_tracer_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Der Lifespan fährt den selbst erzeugten TracerProvider herunter."""
+    provider = _RecordingTracerProvider()
+
+    def fake_configure_otel(**kwargs: object) -> _RecordingTracerProvider:
+        """Liefert den aufzeichnenden Provider statt der echten OTel-Konfiguration."""
+        del kwargs
+        return provider
+
+    monkeypatch.setattr(calcops_app_module, "configure_otel", fake_configure_otel)
+    _, validator = _auth()
+    app = create_calcops_app(
+        settings=_settings_from_env(monkeypatch, "+"),
+        token_validator=validator,
+    )
+    try:
+        async with app.router.lifespan_context(app):
+            pass
+        shutdown_calls = provider.shutdown_calls
+    finally:
+        FastAPIInstrumentor.uninstrument_app(app)
+
+    assert shutdown_calls == 1
+
+
+async def test_lifespan_keeps_injected_tracer_provider_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ein injizierter TracerProvider wird vom Lifespan nicht heruntergefahren."""
+    provider = _RecordingTracerProvider()
+    app = _make_app(monkeypatch, "+", tracer_provider=provider)
+    try:
+        async with app.router.lifespan_context(app):
+            pass
+        shutdown_calls = provider.shutdown_calls
+    finally:
+        FastAPIInstrumentor.uninstrument_app(app)
+        provider.shutdown()
+
+    assert shutdown_calls == 0
 
 
 # ---------------------------------------------------------------------------

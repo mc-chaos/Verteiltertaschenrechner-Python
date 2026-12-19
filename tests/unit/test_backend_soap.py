@@ -824,6 +824,73 @@ async def test_backend_lifespan_passes_stateless_pool_reset(
     assert _FakeRedisClient.instances[0].closed is True
 
 
+class _RecordingTracerProvider(TracerProvider):
+    """SDK-TracerProvider, der seine ``shutdown``-Aufrufe zählt."""
+
+    def __init__(self) -> None:
+        """Initialisiert den Provider mit leerem Zähler."""
+        super().__init__()
+        self.shutdown_calls = 0
+
+    def shutdown(self) -> None:
+        """Zählt den Aufruf und fährt den SDK-Provider herunter."""
+        self.shutdown_calls += 1
+        super().shutdown()
+
+
+def _install_lifespan_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ersetzt Instrumentoren, Redis und den asyncpg-Pool für den echten Lifespan."""
+    monkeypatch.setattr(backend_app_module, "AsyncPGInstrumentor", _NoopInstrumentor)
+    monkeypatch.setattr(backend_app_module, "RedisInstrumentor", _NoopInstrumentor)
+
+    async def fake_create_pool(**kwargs: object) -> _ClosingPool:
+        """Ignoriert die Pool-Parameter und liefert einen schließbaren Pool."""
+        del kwargs
+        return _ClosingPool()
+
+    monkeypatch.setattr(asyncpg, "create_pool", fake_create_pool)
+    monkeypatch.setattr(backend_app_module, "Redis", _FakeRedisClient)
+
+
+async def test_backend_lifespan_shuts_down_self_created_tracer_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Der echte Lifespan fährt den selbst erzeugten TracerProvider herunter."""
+    provider = _RecordingTracerProvider()
+
+    def fake_configure_otel(**kwargs: object) -> _RecordingTracerProvider:
+        """Liefert den aufzeichnenden Provider statt der echten OTel-Konfiguration."""
+        del kwargs
+        return provider
+
+    monkeypatch.setattr(backend_app_module, "configure_otel", fake_configure_otel)
+    _install_lifespan_fakes(monkeypatch)
+
+    app = create_backend_app(settings=BackendSettings())
+    async with app.router.lifespan_context(app):
+        pass
+
+    assert provider.shutdown_calls == 1
+
+
+async def test_backend_lifespan_keeps_injected_tracer_provider_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ein injizierter TracerProvider gehört dem Aufrufer und bleibt offen."""
+    provider = _RecordingTracerProvider()
+    _install_lifespan_fakes(monkeypatch)
+
+    app = create_backend_app(settings=BackendSettings(), tracer_provider=provider)
+    try:
+        async with app.router.lifespan_context(app):
+            pass
+        shutdown_calls = provider.shutdown_calls
+    finally:
+        provider.shutdown()
+
+    assert shutdown_calls == 0
+
+
 def _metric_points(reader: InMemoryMetricReader, name: str) -> list[Any]:
     """Sammelt alle Datenpunkte einer Metrik aus einem In-Memory-Reader."""
     points: list[Any] = []
