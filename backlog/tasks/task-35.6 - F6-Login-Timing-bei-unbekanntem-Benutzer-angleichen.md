@@ -1,9 +1,10 @@
 ---
 id: TASK-35.6
 title: 'F6: Login-Timing bei unbekanntem Benutzer angleichen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:17'
+updated_date: '2026-12-19 00:12'
 labels:
   - sicherheit
   - threat-model

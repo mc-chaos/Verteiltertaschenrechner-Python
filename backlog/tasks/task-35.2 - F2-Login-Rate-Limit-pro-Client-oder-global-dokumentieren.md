@@ -1,10 +1,10 @@
 ---
 id: TASK-35.2
 title: 'F2: Login-Rate-Limit pro Client oder global dokumentieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:17'
-updated_date: '2026-12-18 19:55'
+updated_date: '2026-12-19 00:12'
 labels:
   - sicherheit
   - threat-model
