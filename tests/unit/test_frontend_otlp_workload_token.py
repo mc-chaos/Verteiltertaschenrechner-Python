@@ -24,6 +24,7 @@ from jwt.algorithms import RSAAlgorithm
 from services.frontend.app import create_frontend_app
 from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.config import FrontendSettings
+from tests.unit.support import json_body as _json_body
 
 _ENDPOINT = "/auth/workload-token"
 _ISSUER = "http://frontend:8000"
@@ -140,11 +141,6 @@ def _form(**overrides: str | None) -> dict[str, str]:
     }
     fields.update(overrides)
     return {key: value for key, value in fields.items() if value is not None}
-
-
-def _json_body(response: httpx.Response) -> dict[str, Any]:
-    """Liefert den JSON-Body als Objekt."""
-    return cast(dict[str, Any], response.json())
 
 
 def _oauth_error(response: httpx.Response) -> tuple[str, str]:

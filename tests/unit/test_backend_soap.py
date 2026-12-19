@@ -49,6 +49,7 @@ from services.shared.soap_protocol import (
     SOAP_ACTION_SUBMIT,
     build_submit_request_xml,
 )
+from tests.unit.support import metric_points as _metric_points
 
 _CALCULATION_ID = UUID("550e8400-e29b-41d4-a716-446655440000")
 _ISSUER = "http://frontend:8000"
@@ -922,20 +923,6 @@ async def test_backend_lifespan_keeps_injected_tracer_provider_open(
         provider.shutdown()
 
     assert shutdown_calls == 0
-
-
-def _metric_points(reader: InMemoryMetricReader, name: str) -> list[Any]:
-    """Sammelt alle Datenpunkte einer Metrik aus einem In-Memory-Reader."""
-    points: list[Any] = []
-    data = reader.get_metrics_data()
-    if data is None:
-        return points
-    for resource_metrics in data.resource_metrics:
-        for scope_metrics in resource_metrics.scope_metrics:
-            for metric in scope_metrics.metrics:
-                if metric.name == name:
-                    points.extend(cast(Any, metric.data).data_points)
-    return points
 
 
 async def test_backend_records_metrics_and_trace_correlated_logs() -> None:

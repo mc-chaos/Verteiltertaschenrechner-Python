@@ -22,21 +22,13 @@ from fastapi import FastAPI
 
 from services.frontend.app import create_frontend_app
 from services.frontend.auth.sessions import SessionIdentity
-from services.frontend.config import FrontendSettings
+from tests.unit.support import FakeClock
+from tests.unit.support import settings as _settings
 
 _SESSION_COOKIE = "calc_session"
 _CSRF_COOKIE = "calc_csrf"
 _LOGIN_FAILED = "Anmeldung fehlgeschlagen."
 _CLIENT_HOST = "client-a"
-
-
-def _settings() -> FrontendSettings:
-    """Erzeugt Testeinstellungen ohne Relay, Export und Instrumentierung."""
-    return FrontendSettings(
-        enable_grpc_relay=False,
-        enable_trace_export=False,
-        enable_instrumentation=False,
-    )
 
 
 def _make_app(
@@ -219,22 +211,6 @@ class FakeLoginRateLimiter:
     def reset(self, key: str) -> None:
         """Zeichnet das Zurücksetzen eines Schlüssels auf."""
         self.reset_calls.append(key)
-
-
-class FakeClock:
-    """Steuerbare Uhr in Sekunden für deterministische Fenstertests."""
-
-    def __init__(self, now: float = 1000.0) -> None:
-        """Startet die Uhr bei einem festen Zeitpunkt."""
-        self.now = now
-
-    def __call__(self) -> float:
-        """Liefert die aktuelle Fake-Zeit."""
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        """Verschiebt die Uhr um die angegebenen Sekunden."""
-        self.now += seconds
 
 
 def _login_rate_limiter(

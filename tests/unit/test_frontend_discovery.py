@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from services.frontend.app import create_frontend_app
 from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.config import FrontendSettings
+from tests.unit.support import json_body as _json_body
 
 _DISCOVERY = "/.well-known/openid-configuration"
 _ISSUER = "https://auth.example.test"
@@ -54,11 +55,6 @@ def _client(app: FastAPI) -> httpx.AsyncClient:
     """Erzeugt einen ASGI-Client ohne Session-Cookie und ohne Netzwerk-Socket."""
     transport = httpx.ASGITransport(app=app)
     return httpx.AsyncClient(transport=transport, base_url="http://testserver")
-
-
-def _json_body(response: httpx.Response) -> dict[str, Any]:
-    """Liefert den JSON-Body als Objekt."""
-    return cast(dict[str, Any], response.json())
 
 
 def _all_keys(value: Any) -> set[str]:

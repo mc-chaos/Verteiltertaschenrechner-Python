@@ -23,22 +23,13 @@ from services.frontend.app import create_frontend_app
 from services.frontend.auth.passwords import verify_password
 from services.frontend.auth.sessions import SessionIdentity
 from services.frontend.auth.users import UserRecord
-from services.frontend.config import FrontendSettings
+from tests.unit.support import settings as _settings
 
 _SESSION_COOKIE = "calc_session"
 _CSRF_SECRET = "csrf-secret"
 _ADMIN_ID = 7
 _TARGET_ID = 8
 _CLIENT_HOST = "client-a"
-
-
-def _settings() -> FrontendSettings:
-    """Erzeugt Testeinstellungen ohne Relay, Export und Instrumentierung."""
-    return FrontendSettings(
-        enable_grpc_relay=False,
-        enable_trace_export=False,
-        enable_instrumentation=False,
-    )
 
 
 def _make_app(

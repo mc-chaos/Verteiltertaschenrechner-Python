@@ -75,6 +75,8 @@ from services.shared.soap_protocol import (
     build_soap_fault_xml,
     build_submit_response_xml,
 )
+from tests.unit.support import FakeRateLimiter
+from tests.unit.support import metric_points as _metric_points
 
 _MAX_OTEL_BYTES = 262_144
 _TEST_TIMEOUT_MS = 1234
@@ -324,20 +326,6 @@ class FakeSessionStore:
         """Vergleicht den CSRF-Header mit dem Wert der Session."""
         expected = session.csrf_secret
         return header_value is not None and hmac.compare_digest(header_value, expected)
-
-
-class FakeRateLimiter:
-    """Ersatz für den Minting-Limiter mit konfigurierbarer Entscheidung."""
-
-    def __init__(self, retry_after: int | None = None) -> None:
-        """Speichert die Limiter-Antwort und initialisiert das Schlüsselprotokoll."""
-        self.retry_after = retry_after
-        self.keys: list[str] = []
-
-    def allow(self, key: str) -> int | None:
-        """Zeichnet den Schlüssel auf und liefert ``None`` oder Retry-After."""
-        self.keys.append(key)
-        return self.retry_after
 
 
 @cache
@@ -1145,23 +1133,6 @@ async def test_health_reports_metric_and_log_counters() -> None:
     body = cast(dict[str, object], response.json())
     assert body["accepted_metric_points"] == 5
     assert body["accepted_log_records"] == 7
-
-
-def _metric_points(
-    reader: InMemoryMetricReader,
-    name: str,
-) -> list[Any]:
-    """Sammelt alle Datenpunkte einer Metrik aus einem In-Memory-Reader."""
-    points: list[Any] = []
-    data = reader.get_metrics_data()
-    if data is None:
-        return points
-    for resource_metrics in data.resource_metrics:
-        for scope_metrics in resource_metrics.scope_metrics:
-            for metric in scope_metrics.metrics:
-                if metric.name == name:
-                    points.extend(cast(Any, metric.data).data_points)
-    return points
 
 
 async def test_frontend_records_custom_metrics_and_structured_logs() -> None:

@@ -12,7 +12,6 @@ Ausstellers.
 
 import base64
 import json
-from functools import cache
 from typing import Any, cast
 
 import httpx
@@ -30,16 +29,12 @@ from services.shared.bearer_auth import (
     TokenAuthError,
     TokenIdentity,
 )
+from tests.unit.support import FakeClock as _FakeClock
+from tests.unit.support import issuer as _issuer
 
 _ISSUER = "http://frontend:8000"
 _BACKEND = "backend"
 _OTHER_ISSUER = "http://frontend-other:8000"
-
-
-@cache
-def _issuer(*, issuer: str = _ISSUER, ttl_seconds: int = 60) -> TokenIssuer:
-    """Liefert den Test-Aussteller je Konfiguration einmalig (RSA-Erzeugung ist teuer)."""
-    return TokenIssuer(issuer=issuer, ttl_seconds=ttl_seconds)
 
 
 def _fresh_issuer(*, issuer: str = _ISSUER, ttl_seconds: int = 60) -> TokenIssuer:
@@ -235,19 +230,6 @@ def test_error_types_share_token_auth_base() -> None:
     """Beide Fehlerarten sind als ``TokenAuthError`` fangbar."""
     assert issubclass(InvalidTokenError, TokenAuthError)
     assert issubclass(InsufficientScopeError, TokenAuthError)
-
-
-class _FakeClock:
-    """Steuerbare Uhr für Zeitabhängigkeiten im Resolver."""
-
-    def __init__(self, now: float = 1000.0) -> None:
-        self.now = now
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
 
 
 _JWKS_URL = "http://frontend:8000/.well-known/jwks.json"

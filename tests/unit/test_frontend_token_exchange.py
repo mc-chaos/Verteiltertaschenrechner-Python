@@ -13,7 +13,6 @@ Access-Token mit ``scope=invoke``. Die Tests bauen die App mit einem echten
 
 from __future__ import annotations
 
-from functools import cache
 from typing import Any, cast
 
 import httpx
@@ -25,7 +24,9 @@ from jwt.algorithms import RSAAlgorithm
 import services.frontend.auth.tokens as tokens_module
 from services.frontend.app import MintRateLimiter, create_frontend_app
 from services.frontend.auth.tokens import TokenIssuer
-from services.frontend.config import FrontendSettings
+from tests.unit.support import FakeClock as _FakeClock
+from tests.unit.support import issuer as _issuer
+from tests.unit.support import settings as _settings
 
 _ISSUER = "http://frontend:8000"
 _OTHER_ISSUER = "http://frontend-other:8000"
@@ -37,21 +38,6 @@ _EXCHANGE_PATH = "/auth/token-exchange"
 _GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"
 _ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 _client_credential = "client-secret-super-geheim"
-
-
-@cache
-def _issuer(*, issuer: str = _ISSUER, ttl_seconds: int = 60) -> TokenIssuer:
-    """Liefert den Test-Aussteller je Konfiguration einmalig (RSA-Erzeugung ist teuer)."""
-    return TokenIssuer(issuer=issuer, ttl_seconds=ttl_seconds)
-
-
-def _settings() -> FrontendSettings:
-    """Erzeugt Testeinstellungen ohne Relay, Export und Instrumentierung."""
-    return FrontendSettings(
-        enable_grpc_relay=False,
-        enable_trace_export=False,
-        enable_instrumentation=False,
-    )
 
 
 def _app(
@@ -383,22 +369,6 @@ async def test_token_exchange_unavailable_issuer_returns_oauth_error_503() -> No
 # ---------------------------------------------------------------------------
 # Rate-Limit am Token-Endpunkt (pro Subjekt-Claim)
 # ---------------------------------------------------------------------------
-
-
-class _FakeClock:
-    """Steuerbare Uhr in Sekunden für deterministische Fenstertests."""
-
-    def __init__(self, now: float = 1000.0) -> None:
-        """Startet die Uhr bei einem festen Zeitpunkt."""
-        self.now = now
-
-    def __call__(self) -> float:
-        """Liefert die aktuelle Fake-Zeit."""
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        """Verschiebt die Uhr um die angegebenen Sekunden."""
-        self.now += seconds
 
 
 def _rate_limiter(*, max_requests: int = 3, clock: _FakeClock) -> MintRateLimiter:

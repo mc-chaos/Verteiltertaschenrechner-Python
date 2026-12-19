@@ -24,24 +24,15 @@ from fastapi import FastAPI
 from services.frontend.app import create_frontend_app
 from services.frontend.auth.sessions import SessionIdentity
 from services.frontend.auth.users import UserRecord
-from services.frontend.config import FrontendSettings
 from services.frontend.recent_records import RecentCalculationsReaderProtocol
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
+from tests.unit.support import settings as _settings
 
 _SESSION_COOKIE = "calc_session"
 _CSRF_SECRET = "csrf-secret"
 _DEFAULT_USER_ID = 7
 _RESULT_ID = UUID("00000000-0000-4000-8000-000000000001")
 _CALCULATE_PAYLOAD = {"operand_a": "12.5", "operator": "*", "operand_b": "4"}
-
-
-def _settings() -> FrontendSettings:
-    """Erzeugt Testeinstellungen ohne Relay, Export und Instrumentierung."""
-    return FrontendSettings(
-        enable_grpc_relay=False,
-        enable_trace_export=False,
-        enable_instrumentation=False,
-    )
 
 
 def _record(calculation_id: UUID) -> CalculationRecord:

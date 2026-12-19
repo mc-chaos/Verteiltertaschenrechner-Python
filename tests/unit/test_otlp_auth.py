@@ -24,6 +24,7 @@ from services.frontend.auth.sessions import SessionIdentity
 from services.frontend.auth.users import UserRecord
 from services.frontend.config import FrontendSettings
 from services.frontend.otel_gateway import CollectorStatus, OtlpForwardResult
+from tests.unit.support import FakeClock, FakeRateLimiter
 
 _SESSION_COOKIE = "calc_session"
 _CSRF_TOKEN = "csrf-secret"
@@ -185,20 +186,6 @@ class FakeUserRepository:
     async def get_by_username(self, username: str) -> UserRecord | None:
         """Liefert den Nutzer zum Namen (hier nicht benötigt)."""
         return self._by_name.get(username)
-
-
-class FakeRateLimiter:
-    """Ersatz für den Minting-Limiter mit konfigurierbarer Entscheidung."""
-
-    def __init__(self, retry_after: int | None = None) -> None:
-        """Speichert die Limiter-Antwort und initialisiert das Schlüsselprotokoll."""
-        self.retry_after = retry_after
-        self.keys: list[str] = []
-
-    def allow(self, key: str) -> int | None:
-        """Zeichnet den Schlüssel auf und liefert ``None`` oder Retry-After."""
-        self.keys.append(key)
-        return self.retry_after
 
 
 class _Unset:
@@ -404,22 +391,6 @@ async def test_otlp_rate_limited_returns_429_without_forwarding(
 # ---------------------------------------------------------------------------
 # MintRateLimiter: festes Fenster mit injizierbarer Uhr
 # ---------------------------------------------------------------------------
-
-
-class FakeClock:
-    """Steuerbare Uhr in Sekunden für deterministische Fenstertests."""
-
-    def __init__(self, now: float = 1000.0) -> None:
-        """Startet die Uhr bei einem festen Zeitpunkt."""
-        self.now = now
-
-    def __call__(self) -> float:
-        """Liefert die aktuelle Fake-Zeit."""
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        """Verschiebt die Uhr um die angegebenen Sekunden."""
-        self.now += seconds
 
 
 def _mint_rate_limiter(
