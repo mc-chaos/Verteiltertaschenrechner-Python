@@ -154,6 +154,14 @@ def generate_calculator_wsdl(service_url: str) -> str:
           </xsd:sequence>
         </xsd:complexType>
       </xsd:element>
+      <xsd:element name="SubmitCalculationFault">
+        <xsd:complexType>
+          <xsd:sequence>
+            <xsd:element name="faultcode" type="xsd:string"/>
+            <xsd:element name="faultstring" type="xsd:string"/>
+          </xsd:sequence>
+        </xsd:complexType>
+      </xsd:element>
     </xsd:schema>
   </wsdl:types>
   <wsdl:message name="SubmitCalculationRequestMessage">
@@ -162,10 +170,14 @@ def generate_calculator_wsdl(service_url: str) -> str:
   <wsdl:message name="SubmitCalculationResponseMessage">
     <wsdl:part name="parameters" element="tns:SubmitCalculationResponse"/>
   </wsdl:message>
+  <wsdl:message name="SubmitCalculationFaultMessage">
+    <wsdl:part name="fault" element="tns:SubmitCalculationFault"/>
+  </wsdl:message>
   <wsdl:portType name="CalculatorSoapPortType">
     <wsdl:operation name="SubmitCalculation">
       <wsdl:input message="tns:SubmitCalculationRequestMessage"/>
       <wsdl:output message="tns:SubmitCalculationResponseMessage"/>
+      <wsdl:fault name="SubmitCalculationFault" message="tns:SubmitCalculationFaultMessage"/>
     </wsdl:operation>
   </wsdl:portType>
   <wsdl:binding name="CalculatorSoapBinding" type="tns:CalculatorSoapPortType">
@@ -178,6 +190,9 @@ def generate_calculator_wsdl(service_url: str) -> str:
       <wsdl:output>
         <soap:body use="literal"/>
       </wsdl:output>
+      <wsdl:fault name="SubmitCalculationFault">
+        <soap:fault name="SubmitCalculationFault" use="literal"/>
+      </wsdl:fault>
     </wsdl:operation>
   </wsdl:binding>
   <wsdl:service name="CalculatorSoapService">
