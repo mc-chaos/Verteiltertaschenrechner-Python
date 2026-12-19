@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Linting: shellcheck scripts/clean-tmp.sh
+# Testing: bats tests/unit/test_clean_tmp.bats
+# Frameworks: shellcheck, bats
+#
 # clean-tmp.sh — verwaisten Scratch-Inhalt sicher entfernen.
 #
 # Löscht Einträge in Scratch-Verzeichnissen, deren Änderungszeitpunkt älter
@@ -23,6 +27,8 @@
 #     ausgeben, dann per explizitem Pfad löschen,
 #   - Dateien mit 'rm', Verzeichnisse mit 'rm -r' löschen,
 #   - symbolische Links vollständig überspringen und als übersprungen melden,
+#   - laufend benötigtes TLS-Material (otlp-tls/, otlp-tls-private/) und die
+#     Pasta-Netzwerkkonfiguration (containers-pasta.conf) nie löschen,
 #   - von git verfolgte Pfade nie löschen (Prüfung mit
 #     'git ls-files --error-unmatch' von der Repo-Wurzel aus),
 #   - git-Befehle nie in einen anderen Befehl weiterleiten (keine Pipes),
@@ -53,6 +59,10 @@ workspace="$(cd "$script_dir/.." && pwd -P)"
 # Geschützte Verzeichnisse direkt unter der Workspace-Wurzel. Diese und die
 # Workspace-Wurzel selbst sowie die Dateisystemwurzel werden nie angetastet.
 protected_names=(.opencode .agents scripts worktrees)
+
+# Einträge mit diesen Namen werden nie gelöscht: TLS-Zertifikatsmaterial und
+# die Pasta-Netzwerkkonfiguration werden laufend gebraucht bzw. sind sensibel.
+excluded_names=(otlp-tls otlp-tls-private containers-pasta.conf)
 
 apply=0
 older_minutes=60
@@ -198,6 +208,14 @@ for target in "${dirs[@]}"; do
       echo "Übersprungen (sonstiger Typ): $entry"
       continue
     fi
+
+    # Ausgenommene Namen (TLS-Material, Pasta-Konfiguration) nie anfassen.
+    for excluded in "${excluded_names[@]}"; do
+      if [ "${entry##*/}" = "$excluded" ]; then
+        echo "Übersprungen (geschützt): $entry"
+        continue 2
+      fi
+    done
 
     # Zu jung? Dann kein Kandidat.
     mtime="$(stat -c %Y -- "$entry")"
