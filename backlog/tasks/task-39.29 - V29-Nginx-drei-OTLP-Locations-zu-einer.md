@@ -1,9 +1,10 @@
 ---
 id: TASK-39.29
 title: 'V29: Nginx - drei OTLP-Locations zu einer'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 03:41'
 labels:
   - vereinfachung
   - betrieb
