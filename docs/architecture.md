@@ -221,7 +221,7 @@ zusammen.
 ## Datenmodell
 
 Das effektive Schema der Historientabelle nach den Migrationen
-(`services/db/01-init.sh`,
+(`services/db/migrations/000_calculations_base.sql`,
 `services/db/migrations/001_calculations_owner_status.sql`,
 `services/db/migrations/003_calculations_owner_not_null.sql`):
 
