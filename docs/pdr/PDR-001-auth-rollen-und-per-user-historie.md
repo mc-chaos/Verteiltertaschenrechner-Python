@@ -20,6 +20,7 @@ Dieses PDR hält die Produktentscheidung fest. Die technische Umsetzung steht in
 5. **Rollenwechsel / Deaktivierung:** Rollenwechsel und Deaktivierung zerstören aktive Sessions des betroffenen Nutzers; eine Neuanmeldung ist erforderlich.
 6. **Alt-Einträge (Migration):** Herrenlose Alt-Einträge ohne Eigentümer werden dem `admin` zugeordnet. Nichts wird gelöscht oder verborgen. Danach gelten die Anzeige- und Retention-Regeln.
 7. **Retention:** Die Begrenzung „neueste 10“ gilt für die Anzeige pro `user`. Einträge von `admin` werden nicht automatisch getrimmt (Admin-Grace). Eine automatische Lösch-Retention für `user`-Einträge ist in Phase 1 bewusst **nicht** umgesetzt (entschieden mit Abschluss von TASK-27.3; der Code enthält keine automatische Löschung): Die Historie bleibt bis zu einer manuellen Löschung erhalten.
+8. **Kontolöschung:** Wird ein Konto gelöscht (`DELETE /api/admin/users/{id}`), entfernt die Datenbank nur die `sessions` des Nutzers (`ON DELETE CASCADE` von `sessions` auf `users`). Die Berechnungshistorie überlebt: `calculations.owner_sub` ist ein TEXT-Eigentümer bewusst **ohne** Fremdschlüssel auf `users.id`, daher gibt es weder `CASCADE` noch `SET NULL` noch eine Anonymisierung; `owner_sub` bleibt unverändert, und `admin` liest die verwaisten Einträge weiterhin über die Historie. Belegt durch `tests/integration/test_db_history_lifetime.py`, beschrieben im Datenmodell von [`docs/auth.md`](../auth.md).
 
 ## Begründung
 
