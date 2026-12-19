@@ -100,23 +100,10 @@ OTLP_SIGNAL_PAYLOAD_KEYS = {
     "metrics": "resourceMetrics",
     "logs": "resourceLogs",
 }
-# Interne Dienst-Ports, die nie am Host veröffentlicht werden dürfen. Der
-# WebUI-Containerport 8080 kommt nur hinzu, wenn WEBUI_PORT ein anderer
-# Host-Port ist.
-INTERNAL_SERVICE_PORTS = (
-    4317,  # otel-collector OTLP/gRPC und Frontend-Relay
-    4318,  # otel-collector OTLP/HTTP
-    4319,  # otel-collector otlp/pg
-    4320,  # otel-collector otlp/nginx
-    13133,  # otel-collector Health-Check
-    8888,  # otel-collector Prometheus-Metriken
-    8000,  # frontend HTTP
-    8001,  # backend SOAP
-    8002,  # calcops HTTP
-    8081,  # webui stub_status (Nginx)
-    5432,  # PostgreSQL
-    6379,  # Redis
-)
+# Compose-Projektname des Stacks (siehe scripts/stack-up.sh). Nur Container
+# dieses Projekts zählen; fremde Host-Prozesse auf denselben Ports sind
+# irrelevant für die Frage, was der eigene Stack veröffentlicht.
+STACK_COMPOSE_PROJECT = "verteilter-taschenrechner"
 # BatchSpanProcessor der Anwendungs-SDKs exportiert standardmaessig alle 5 s;
 # nach dem Schliessen des Browsers wartet der Test so lange auf den Flush.
 OTEL_FLUSH_SECONDS = 6.0
@@ -306,6 +293,53 @@ def _host_port_is_open(host: str, port: int, timeout: float = 1.0) -> bool:
             return True
     except OSError:
         return False
+
+
+def _stack_published_host_ports() -> set[int]:
+    """Liest die am Host veröffentlichten Ports der eigenen Stack-Container.
+
+    Fremde Prozesse auf denselben Ports werden bewusst ignoriert: Gefragt ist,
+    welche Ports das Compose-Projekt ``STACK_COMPOSE_PROJECT`` selbst
+    veröffentlicht, nicht ob irgendein Host-Prozess eine TCP-Verbindung
+    annimmt.
+
+    Returns:
+        Menge der veröffentlichten Host-Ports.
+    """
+    listed = subprocess.run(
+        [
+            "podman",
+            "ps",
+            "--filter",
+            f"label=io.podman.compose.project={STACK_COMPOSE_PROJECT}",
+            "--format",
+            "{{.Names}}",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    names = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
+    assert names, (
+        f"Keine Container des Compose-Projekts {STACK_COMPOSE_PROJECT} gefunden; läuft der Stack?"
+    )
+
+    ports: set[int] = set()
+    for name in names:
+        mapping = subprocess.run(
+            ["podman", "port", name],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        for line in mapping.stdout.splitlines():
+            _, _, host_mapping = line.partition("->")
+            if not host_mapping:
+                continue
+            host_port = host_mapping.strip().rsplit(":", 1)[-1]
+            if host_port.isdigit():
+                ports.add(int(host_port))
+    return ports
 
 
 def _submit(page: Page, operand_a: str, operator: str, operand_b: str, result: str) -> None:
@@ -631,12 +665,9 @@ def test_only_webui_host_port_is_reachable() -> None:
         "exponierten Port ist der Test nicht aussagekräftig."
     )
 
-    internal_ports = [port for port in INTERNAL_SERVICE_PORTS if port != webui_port]
-    if webui_port != 8080:
-        internal_ports.append(8080)
-    reachable = [port for port in internal_ports if _host_port_is_open(host, port)]
-    assert reachable == [], (
-        f"Interne Dienstports sind am Host erreichbar: {reachable}; "
+    published = _stack_published_host_ports()
+    assert published == {webui_port}, (
+        f"Der Stack veröffentlicht am Host {sorted(published)}; "
         f"nur {webui_port} darf veröffentlicht sein."
     )
 

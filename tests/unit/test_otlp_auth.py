@@ -11,9 +11,10 @@ keinen echten Datenbank-, Netzwerk- oder Collector-Zugriff.
 from __future__ import annotations
 
 import hmac
+import importlib
 import logging
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -205,16 +206,19 @@ def _make_app(
     user_repository: FakeUserRepository | None = None,
     token_issuer: FakeTokenIssuer | _Unset | None = _UNSET,
     otlp_rate_limiter: FakeRateLimiter | None = None,
+    otlp_token_cache: Any = None,
 ) -> FastAPI:
     """Baut eine App mit ausschließlich injizierten Fakes.
 
-    Der Limiter wird nur übergeben, wenn der Test ihn kontrolliert; sonst
-    entscheidet die Laufzeit-Implementierung.
+    Limiter und Token-Cache werden nur übergeben, wenn der Test sie
+    kontrolliert; sonst entscheidet die Laufzeit-Implementierung.
     """
     issuer = FakeTokenIssuer() if isinstance(token_issuer, _Unset) else token_issuer
     extra: dict[str, Any] = {}
     if otlp_rate_limiter is not None:
         extra["otlp_rate_limiter"] = otlp_rate_limiter
+    if otlp_token_cache is not None:
+        extra["otlp_token_cache"] = otlp_token_cache
     return create_frontend_app(
         settings=_settings(),
         otel_gateway=otel if otel is not None else FakeOtelGateway(),
@@ -481,3 +485,145 @@ def test_mint_rate_limiter_keeps_live_keys_when_pruning() -> None:
 
     assert "fresh" in limiter._windows
     assert len(limiter._windows) <= 2
+
+
+# ---------------------------------------------------------------------------
+# OTLP-Token-Cache: Wiederverwendung bis kurz vor Ablauf
+# ---------------------------------------------------------------------------
+
+
+def _token_cache(*, clock: FakeClock, refresh_skew_seconds: float = 10.0) -> Any:
+    """Erzeugt den Token-Cache über das noch zu implementierende Modul."""
+    module = cast(Any, importlib.import_module("services.frontend.app"))
+    return module.OtlpTokenCache(clock=clock, refresh_skew_seconds=refresh_skew_seconds)
+
+
+async def test_otlp_reuses_minted_token_within_ttl() -> None:
+    """Ein zweiter Export desselben Nutzers mintet nicht erneut."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    otel = FakeOtelGateway()
+    issuer = FakeTokenIssuer()
+    limiter = FakeRateLimiter()
+    app = _make_app(
+        otel=otel,
+        token_issuer=issuer,
+        otlp_rate_limiter=limiter,
+        otlp_token_cache=cache,
+    )
+
+    async with _client(app) as client:
+        first = await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+        # Ein inzwischen gesperrter Limiter darf den Cache-Treffer nicht brechen.
+        limiter.retry_after = 7
+        second = await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert first.status_code == _FORWARD_STATUS
+    assert second.status_code == _FORWARD_STATUS
+    assert len(issuer.issued) == 1
+    assert limiter.keys == [str(_USER_ID)]
+    assert otel.bearer_tokens == [issuer.token, issuer.token]
+
+
+async def test_otlp_remints_after_token_ttl_elapsed() -> None:
+    """Nach Ablauf der TTL (minus Marge) wird ein neues Token gemintet."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    issuer = FakeTokenIssuer()
+    limiter = FakeRateLimiter()
+    app = _make_app(
+        token_issuer=issuer,
+        otlp_rate_limiter=limiter,
+        otlp_token_cache=cache,
+    )
+
+    async with _client(app) as client:
+        await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+        clock.advance(51.0)
+        await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert len(issuer.issued) == 2
+    assert limiter.keys == [str(_USER_ID), str(_USER_ID)]
+
+
+async def test_otlp_rate_limited_response_is_not_cached() -> None:
+    """Ein 429 des Limiters bleibt bestehen und füllt keinen Cache-Eintrag."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    limiter = FakeRateLimiter(retry_after=7)
+    app = _make_app(
+        otlp_rate_limiter=limiter,
+        otlp_token_cache=cache,
+    )
+
+    async with _client(app) as client:
+        first = await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+        second = await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert first.status_code == 429
+    assert second.status_code == 429
+    assert limiter.keys == [str(_USER_ID), str(_USER_ID)]
+    assert cache.get(str(_USER_ID)) is None
+
+
+def test_otlp_token_cache_reuses_until_skew_window() -> None:
+    """Bis kurz vor Ablauf (TTL minus Marge) wird dasselbe Token geliefert."""
+    clock = FakeClock(1000.0)
+    cache = _token_cache(clock=clock, refresh_skew_seconds=10.0)
+    cache.put("7", "token-one", ttl_seconds=60.0)
+
+    assert cache.get("7") == "token-one"
+
+    clock.advance(49.0)
+    assert cache.get("7") == "token-one"
+
+    clock.advance(2.0)
+    assert cache.get("7") is None
+
+
+def test_otlp_token_cache_isolates_keys() -> None:
+    """Der Cache trennt Nutzer; ein Eintrag überschreibt keinen anderen."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    cache.put("7", "token-seven", ttl_seconds=60.0)
+    cache.put("8", "token-eight", ttl_seconds=60.0)
+
+    assert cache.get("7") == "token-seven"
+    assert cache.get("8") == "token-eight"
+
+
+def test_otlp_token_cache_stays_bounded() -> None:
+    """Auch bei mehr Schlüsseln als Kapazität wächst der Cache nicht unbegrenzt."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    total = _TRACKED_KEY_CAP + 100
+    for index in range(total):
+        cache.put(f"user-{index}", f"token-{index}", ttl_seconds=60.0)
+
+    cached = sum(1 for index in range(total) if cache.get(f"user-{index}") is not None)
+
+    assert cached <= _TRACKED_KEY_CAP
