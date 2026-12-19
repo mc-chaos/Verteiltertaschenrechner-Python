@@ -116,6 +116,14 @@ kein Erfolgsereignis veröffentlicht; der Worker schreibt ein
 `502 Bad Gateway`. Die Reihenfolge für erfolgreiche Ergebnisse bleibt
 Berechnung, Datenbank-Insert und danach MQ-Publish.
 
+Drei verschiedene `status`-Begriffe sind zu unterscheiden: Die DB-Spalte
+`calculations.status` (PostgreSQL) erlaubt `done`, `error` und `timeout`, wird
+aber derzeit nur mit `done` belegt ([Datenmodell](#datenmodell)). Das
+`status`-Feld im Redis-Stream ist `ok` oder `error`
+(`services/backend/mq_publisher.py`) und sagt dem Frontend, ob ein Ergebnis
+oder ein Fehler folgt. Die synchrone SOAP-Antwort bestätigt die Annahme
+schließlich mit `status="accepted"` (`services/shared/soap_protocol.py`).
+
 Ist die Warteschlange des Workers voll, nimmt das `backend` den SOAP-Auftrag
 nicht an und antwortet mit HTTP `503`, einem SOAP-`soapenv:Server`-Fault und
 dem Header `Retry-After: 5` (Sekunden). Das `frontend` bildet das auf `503` ab
@@ -234,8 +242,11 @@ CREATE TABLE IF NOT EXISTS calculations (
 );
 ```
 
-`owner_sub` ist der autoritative Eigentümer, `owner_name` dient der Anzeige;
-`status` unterscheidet `done`, `error` und `timeout`. Zwei absteigende Indizes
+`owner_sub` ist der autoritative Eigentümer, `owner_name` dient der Anzeige.
+`status` ist derzeit nur reserviert: Der CHECK erlaubt `done`, `error` und
+`timeout`, geschrieben wird aber ausschließlich `done` (der Insert nennt die
+Spalte nicht und nutzt den DEFAULT; Fehler und Timeouts erzeugen bewusst keine
+DB-Zeile, siehe [Datenfluss](#datenfluss)). Zwei absteigende Indizes
 beschleunigen den Verlaufsabruf: `(created_at DESC, id DESC)` für die
 allgemeine Sortierung und `(owner_sub, created_at DESC, id DESC)` für die
 Abfragen je Nutzer.

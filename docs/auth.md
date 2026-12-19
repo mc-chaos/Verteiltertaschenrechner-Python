@@ -79,9 +79,9 @@ Client-Angabe.
   (Entscheidung mit TASK-27.3): Einträge bleiben erhalten, auch jenseits der
   neuesten 10; eine Löschung über die Anwendung ist nicht vorgesehen.
 
-Herrenlose Alt-Einträge ohne Eigentümer werden per Migration dem Platzhalter
-`admin` zugeordnet (Migrationen 001 und 003); nichts wird dabei gelöscht
-oder verborgen.
+Herrenlose Alt-Einträge ohne Eigentümer werden per Migration dem historischen
+Platzhalter `admin` zugeordnet (Migrationen 001 und 003, siehe
+[Datenmodell](#datenmodell)); nichts wird dabei gelöscht oder verborgen.
 
 ### Session statt Access-Token im Browser
 
@@ -269,9 +269,13 @@ Die Tabellen entstehen über die Migrationen in
   beim Zugriff.
 - **`calculations`-Erweiterung** (Migrationen 001 und 003): `owner_sub`
   (autoritativer Eigentümer, maßgeblich für Berechtigungen), `owner_name`
-  (reine Anzeige) und `status` (`done`, `error`, `timeout`, per CHECK),
-  danach als `NOT NULL` erzwungen. Index auf
+  (reine Anzeige) und `status` (per CHECK erlaubt: `done`, `error`,
+  `timeout`; geschrieben wird derzeit nur `done`, `error` und `timeout` sind
+  reserviert), danach als `NOT NULL` erzwungen. Index auf
   `(owner_sub, created_at DESC, id DESC)` für die Historien-Abfragen.
+  Altzeilen ohne Eigentümer tragen aus den Migrationen den historischen
+  Platzhalter `owner_sub='admin'`; er bezeichnet keinen realen Nutzer,
+  sondern nur die vor der Multi-User-Umstellung herrenlosen Einträge.
 
 ### Fehlersemantik 401/403/404
 
