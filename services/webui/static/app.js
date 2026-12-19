@@ -163,10 +163,62 @@ function setLoading(loading) {
   updateZeroDivisionGuard();
 }
 
-function apiErrorMessage(payload, fallback) {
-  if (payload && typeof payload.detail === "string") {
-    return payload.detail;
+function nonEmptyString(value) {
+  return typeof value === "string" && value.trim() !== "" ? value : "";
+}
+
+function validationEntryMessage(entry) {
+  if (typeof entry === "string") {
+    return entry.trim();
   }
+  if (!entry || typeof entry !== "object") {
+    return "";
+  }
+
+  const loc = Array.isArray(entry.loc)
+    ? entry.loc
+      .filter((part) => part !== "body" && part !== "query")
+      .map((part) => String(part))
+    : [];
+  const fieldPath = loc.join(".");
+  const message = nonEmptyString(entry.msg);
+
+  if (fieldPath !== "" && message !== "") {
+    return `${fieldPath}: ${message}`;
+  }
+  return message !== "" ? message : fieldPath;
+}
+
+function apiErrorMessage(payload, fallback) {
+  if (!payload || typeof payload !== "object") {
+    return fallback;
+  }
+
+  const detail = payload.detail;
+  const detailText = nonEmptyString(detail);
+  if (detailText !== "") {
+    return detailText;
+  }
+
+  if (Array.isArray(detail)) {
+    const messages = detail.map(validationEntryMessage).filter((message) => message !== "");
+    if (messages.length > 0) {
+      return messages.join("; ");
+    }
+  }
+
+  const error = payload.error;
+  if (error && typeof error === "object") {
+    const errorDetail = nonEmptyString(error.detail);
+    if (errorDetail !== "") {
+      return errorDetail;
+    }
+    const errorMessage = nonEmptyString(error.message);
+    if (errorMessage !== "") {
+      return errorMessage;
+    }
+  }
+
   return fallback;
 }
 
