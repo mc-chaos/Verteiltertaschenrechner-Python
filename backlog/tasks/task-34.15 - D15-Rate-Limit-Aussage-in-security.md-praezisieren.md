@@ -1,9 +1,10 @@
 ---
 id: TASK-34.15
 title: 'D15: Rate-Limit-Aussage in security.md praezisieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
+updated_date: '2026-12-19 01:05'
 labels:
   - dokumentation
 dependencies: []
