@@ -10,6 +10,7 @@ Die Tests verwenden ausschließlich Fakes ohne echte Datenbank.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import shutil
 from collections.abc import AsyncGenerator, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -26,27 +27,35 @@ class FakeMigrationConnection:
     def __init__(self) -> None:
         """Initialisiert leeren Versionsspeicher und Aufzeichnungslisten."""
         self.versions: set[str] = set()
+        self.checksums: dict[str, str] = {}
         self.executed_sql: list[str] = []
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
         self.fail_on_sql: str | None = None
         self._in_tx = False
         self._tx_versions: set[str] = set()
+        self._tx_checksums: dict[str, str] = {}
         self._tx_sql: list[str] = []
 
     async def execute(self, query: str, *args: object) -> str:
         """Zeichnet SQL auf und simuliert Schema-/Insert-/Migrationsausführung."""
         sql = query.strip()
+        self.calls.append((sql, args))
         target_sql = self._tx_sql if self._in_tx else self.executed_sql
         target_sql.append(sql)
         upper = sql.upper()
         if "CREATE TABLE" in upper and "SCHEMA_MIGRATIONS" in upper:
             return "CREATE TABLE"
-        if upper.startswith("INSERT INTO SCHEMA_MIGRATIONS"):
-            version = str(args[0]) if args else _extract_version_from_insert(sql)
-            if self._in_tx:
-                self._tx_versions.add(version)
-            else:
-                self.versions.add(version)
-            return "INSERT 0 1"
+        if "SCHEMA_MIGRATIONS" in upper and (
+            upper.startswith("INSERT INTO") or upper.startswith("UPDATE")
+        ):
+            version, checksum = _split_version_and_checksum(sql, args)
+            target_versions = self._tx_versions if self._in_tx else self.versions
+            target_checksums = self._tx_checksums if self._in_tx else self.checksums
+            if version:
+                target_versions.add(version)
+            if version and checksum:
+                target_checksums[version] = checksum
+            return "INSERT 0 1" if upper.startswith("INSERT") else "UPDATE 1"
         if self.fail_on_sql and self.fail_on_sql in sql:
             raise RuntimeError("simulierter Migrationsfehler")
         return "OK"
@@ -57,10 +66,14 @@ class FakeMigrationConnection:
         *args: object,
     ) -> Sequence[Mapping[str, object]]:
         """Liefert bereits eingetragene Migrationen aus dem In-Memory-Speicher."""
-        del args
-        upper = query.upper()
+        sql = query.strip()
+        self.calls.append((sql, args))
+        upper = sql.upper()
         if "SCHEMA_MIGRATIONS" in upper and "SELECT" in upper:
-            return [{"version": version} for version in sorted(self.versions)]
+            return [
+                {"version": version, "checksum": self.checksums.get(version)}
+                for version in sorted(self.versions)
+            ]
         return []
 
     @contextlib.asynccontextmanager
@@ -71,15 +84,18 @@ class FakeMigrationConnection:
             return
         self._in_tx = True
         self._tx_versions = set()
+        self._tx_checksums = {}
         self._tx_sql = []
         try:
             yield
         except Exception:
             self._tx_versions.clear()
+            self._tx_checksums.clear()
             self._tx_sql.clear()
             raise
         else:
             self.versions.update(self._tx_versions)
+            self.checksums.update(self._tx_checksums)
             self.executed_sql.extend(self._tx_sql)
         finally:
             self._in_tx = False
@@ -92,6 +108,32 @@ def _extract_version_from_insert(sql: str) -> str:
         tail = sql.split("VALUES", 1)[1]
         return tail.strip().strip("();'\" ")
     return ""
+
+
+def _is_checksum(value: str) -> bool:
+    """Erkennt eine hexadezimale SHA-256-Prüfsumme."""
+    return len(value) == 64 and all(char in "0123456789abcdef" for char in value.lower())
+
+
+def _split_version_and_checksum(
+    sql: str,
+    args: Sequence[object],
+) -> tuple[str | None, str | None]:
+    """Trennt Version und optionale Prüfsumme aus den Parametern eines Schreibbefehls."""
+    values = [str(arg) for arg in args]
+    checksum = next((value for value in values if _is_checksum(value)), None)
+    version = next((value for value in values if not _is_checksum(value)), None)
+    if version is None and not values:
+        version = _extract_version_from_insert(sql) or None
+    return version, checksum
+
+
+def _calls_matching(
+    conn: FakeMigrationConnection,
+    fragment: str,
+) -> list[tuple[object, ...]]:
+    """Liefert die Parameter aller Aufrufe, deren SQL ``fragment`` enthält."""
+    return [args for sql, args in conn.calls if fragment in sql.lower()]
 
 
 @pytest.fixture()
@@ -247,3 +289,94 @@ async def test_users_username_not_empty_check_migration_is_applied_once() -> Non
     assert "USERNAME <> ''" in check_sql
     # Idempotenz: die Version ist eingetragen, ein zweiter Lauf führt nichts aus.
     assert await apply_migrations(conn) == []
+
+
+async def test_apply_migrations_takes_and_releases_advisory_lock(
+    migration_dir: Path,
+) -> None:
+    """Vor dem Lauf wird ein Advisory Lock genommen und am Ende freigegeben."""
+    _write_sql(migration_dir, "001_first.sql", "SELECT 'first';")
+    conn = FakeMigrationConnection()
+
+    await apply_migrations(conn, directory=migration_dir)
+
+    lock_calls = _calls_matching(conn, "pg_advisory_lock")
+    unlock_calls = _calls_matching(conn, "pg_advisory_unlock")
+    assert len(lock_calls) == 1
+    assert len(unlock_calls) == 1
+    assert lock_calls[0] == unlock_calls[0]
+    assert isinstance(lock_calls[0][0], int)
+    lock_idx = next(i for i, (sql, _) in enumerate(conn.calls) if "pg_advisory_lock" in sql.lower())
+    select_idx = next(
+        i
+        for i, (sql, _) in enumerate(conn.calls)
+        if sql.upper().startswith("SELECT") and "SCHEMA_MIGRATIONS" in sql.upper()
+    )
+    migration_idx = next(i for i, (sql, _) in enumerate(conn.calls) if "first" in sql.lower())
+    unlock_idx = next(
+        i for i, (sql, _) in enumerate(conn.calls) if "pg_advisory_unlock" in sql.lower()
+    )
+    assert lock_idx < select_idx
+    assert lock_idx < migration_idx < unlock_idx
+
+
+async def test_apply_migrations_releases_advisory_lock_on_failure(
+    migration_dir: Path,
+) -> None:
+    """Auch bei einer fehlgeschlagenen Migration wird der Advisory Lock freigegeben."""
+    _write_sql(migration_dir, "001_broken.sql", "SELECT 'broken';")
+    conn = FakeMigrationConnection()
+    conn.fail_on_sql = "broken"
+
+    with pytest.raises(RuntimeError, match="simulierter Migrationsfehler"):
+        await apply_migrations(conn, directory=migration_dir)
+
+    lock_calls = _calls_matching(conn, "pg_advisory_lock")
+    unlock_calls = _calls_matching(conn, "pg_advisory_unlock")
+    assert len(lock_calls) == 1
+    assert len(unlock_calls) == 1
+    assert lock_calls[0] == unlock_calls[0]
+
+
+async def test_apply_migrations_stores_checksum(migration_dir: Path) -> None:
+    """Beim Anwenden wird die SHA-256-Prüfsumme des Dateiinhalts gespeichert."""
+    content = "SELECT 'init';"
+    _write_sql(migration_dir, "001_init.sql", content)
+    conn = FakeMigrationConnection()
+
+    await apply_migrations(conn, directory=migration_dir)
+
+    expected = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    assert conn.checksums == {"001_init": expected}
+
+
+async def test_apply_migrations_aborts_on_changed_checksum(migration_dir: Path) -> None:
+    """Eine bereits angewendete, inhaltlich geänderte Migration bricht den Lauf ab."""
+    _write_sql(migration_dir, "001_init.sql", "SELECT 'changed';")
+    conn = FakeMigrationConnection()
+    conn.versions.add("001_init")
+    conn.checksums["001_init"] = hashlib.sha256(b"SELECT 'original';").hexdigest()
+
+    with pytest.raises((RuntimeError, ValueError)) as excinfo:
+        await apply_migrations(conn, directory=migration_dir)
+
+    message = str(excinfo.value).lower()
+    assert "001_init" in message
+    assert "checksum" in message or "prüfsumme" in message
+    assert not any("changed" in sql.lower() for sql, _ in conn.calls)
+    assert conn.versions == {"001_init"}
+
+
+async def test_apply_migrations_backfills_missing_checksum(migration_dir: Path) -> None:
+    """Bestehende Versionen ohne Prüfsumme werden nachgetragen statt abzubrechen."""
+    content = "SELECT 'old';"
+    _write_sql(migration_dir, "001_old.sql", content)
+    conn = FakeMigrationConnection()
+    conn.versions.add("001_old")
+
+    applied = await apply_migrations(conn, directory=migration_dir)
+
+    assert applied == []
+    expected = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    assert conn.checksums["001_old"] == expected
+    assert not any("SELECT 'old'" in sql for sql, _ in conn.calls)
