@@ -22,7 +22,7 @@ from fastapi import FastAPI
 from jwt.algorithms import RSAAlgorithm
 
 import services.frontend.auth.tokens as tokens_module
-from services.frontend.app import create_frontend_app
+from services.frontend.app import MintRateLimiter, create_frontend_app
 from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.config import FrontendSettings
 
@@ -52,11 +52,24 @@ def _settings() -> FrontendSettings:
     )
 
 
-def _app(issuer: TokenIssuer | None = None) -> FastAPI:
-    """Baut eine Frontend-App mit echtem Token-Aussteller und ohne Randdienste."""
+def _app(
+    issuer: TokenIssuer | None = None,
+    *,
+    token_exchange_rate_limiter: MintRateLimiter | None = None,
+) -> FastAPI:
+    """Baut eine Frontend-App mit echtem Token-Aussteller und ohne Randdienste.
+
+    Der Rate-Limiter wird nur übergeben, wenn der Test ihn kontrolliert; sonst
+    entscheidet die Laufzeit-Implementierung (die unter ``ASGITransport`` ohne
+    Lifespan nicht gebunden würde).
+    """
+    extra: dict[str, Any] = {}
+    if token_exchange_rate_limiter is not None:
+        extra["token_exchange_rate_limiter"] = token_exchange_rate_limiter
     return create_frontend_app(
         settings=_settings(),
         token_issuer=issuer if issuer is not None else _issuer(),
+        **extra,
     )
 
 
@@ -314,6 +327,116 @@ async def test_token_exchange_enforces_body_size_limit(padding: int, expected_st
         response = await client.post(_EXCHANGE_PATH, data=data)
 
     assert response.status_code == expected_status, response.text
+
+
+# ---------------------------------------------------------------------------
+# Rate-Limit am Token-Endpunkt (pro Subjekt-Claim)
+# ---------------------------------------------------------------------------
+
+
+class _FakeClock:
+    """Steuerbare Uhr in Sekunden für deterministische Fenstertests."""
+
+    def __init__(self, now: float = 1000.0) -> None:
+        """Startet die Uhr bei einem festen Zeitpunkt."""
+        self.now = now
+
+    def __call__(self) -> float:
+        """Liefert die aktuelle Fake-Zeit."""
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        """Verschiebt die Uhr um die angegebenen Sekunden."""
+        self.now += seconds
+
+
+def _rate_limiter(*, max_requests: int = 3, clock: _FakeClock) -> MintRateLimiter:
+    """Erzeugt den realen Minting-Limiter mit kleiner Obergrenze und Fake-Uhr."""
+    return MintRateLimiter(max_requests=max_requests, window_seconds=60.0, clock=clock)
+
+
+async def _exchange(
+    client: httpx.AsyncClient,
+    subject_token: str | None,
+    **form: str | None,
+) -> httpx.Response:
+    """Führt einen Token-Austausch mit optionalen Form-Überschreibungen aus."""
+    return await client.post(_EXCHANGE_PATH, data=_form(subject_token, **form))
+
+
+async def test_token_exchange_repeated_requests_over_limit_return_429() -> None:
+    """Weitere Austausche über dem Limit ergeben 429 mit Retry-After und OAuth-Body."""
+    issuer = _issuer()
+    clock = _FakeClock()
+    app = _app(issuer, token_exchange_rate_limiter=_rate_limiter(clock=clock))
+    token = _subject_token(issuer)
+
+    async with _client(app) as client:
+        allowed = [await _exchange(client, token) for _ in range(3)]
+        denied = await _exchange(client, token)
+
+    assert [response.status_code for response in allowed] == [200, 200, 200]
+    assert denied.status_code == 429, denied.text
+    retry_after = denied.headers.get("retry-after")
+    assert retry_after is not None
+    assert 1 <= int(retry_after) <= 60
+    body = denied.json()
+    assert list(body) == ["error"]
+    assert isinstance(body["error"], str)
+    assert body["error"]
+    assert "access_token" not in body
+
+
+async def test_token_exchange_below_limit_still_succeeds() -> None:
+    """Unterhalb des Limits bleibt der Austausch bei 200 mit Token."""
+    issuer = _issuer()
+    clock = _FakeClock()
+    app = _app(issuer, token_exchange_rate_limiter=_rate_limiter(clock=clock))
+    token = _subject_token(issuer)
+
+    async with _client(app) as client:
+        first = await _exchange(client, token)
+        second = await _exchange(client, token)
+
+    for response in (first, second):
+        assert response.status_code == 200, response.text
+        assert response.json()["access_token"]
+
+
+async def test_token_exchange_rate_limit_is_per_subject() -> None:
+    """Ein anderes Subjekt teilt sich das Budget nicht mit dem erschöpften."""
+    issuer = _issuer()
+    clock = _FakeClock()
+    app = _app(issuer, token_exchange_rate_limiter=_rate_limiter(clock=clock))
+    first = _subject_token(issuer, subject="42")
+    second = _subject_token(issuer, subject="43")
+
+    async with _client(app) as client:
+        for _ in range(3):
+            assert (await _exchange(client, first)).status_code == 200
+        denied = await _exchange(client, first)
+        other = await _exchange(client, second)
+
+    assert denied.status_code == 429, denied.text
+    assert other.status_code == 200, other.text
+
+
+async def test_token_exchange_rate_limit_keeps_existing_error_responses() -> None:
+    """Ein erschöpftes Budget verändert weder 401 noch 400."""
+    issuer = _issuer()
+    clock = _FakeClock()
+    app = _app(issuer, token_exchange_rate_limiter=_rate_limiter(clock=clock))
+    token = _subject_token(issuer)
+
+    async with _client(app) as client:
+        for _ in range(3):
+            await _exchange(client, token)
+        assert (await _exchange(client, token)).status_code == 429
+        invalid = await _exchange(client, "kein-jwt")
+        wrong_target = await _exchange(client, token, audience=_BACKEND)
+
+    _assert_error(invalid, 401, "invalid_token")
+    _assert_error(wrong_target, 400, "invalid_target")
 
 
 # ---------------------------------------------------------------------------
