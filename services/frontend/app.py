@@ -853,7 +853,7 @@ def create_frontend_app(
             app,
             tracer_provider=provider,
             meter_provider=resolved_meter_provider,
-            excluded_urls="/otel/.*,/healthz",
+            excluded_urls="/otel/.*,/healthz,/auth/(jwks|workload-token)",
             exclude_spans=_EXCLUDE_SPANS,
         )
         HTTPXClientInstrumentor().instrument(tracer_provider=provider)
