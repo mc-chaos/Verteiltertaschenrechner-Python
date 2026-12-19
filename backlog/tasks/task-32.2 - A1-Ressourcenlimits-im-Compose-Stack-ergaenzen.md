@@ -1,9 +1,10 @@
 ---
 id: TASK-32.2
 title: 'A1: Ressourcenlimits im Compose-Stack ergaenzen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:20'
+updated_date: '2026-12-19 02:30'
 labels:
   - architektur
 dependencies: []

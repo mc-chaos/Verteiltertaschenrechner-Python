@@ -1,9 +1,10 @@
 ---
 id: TASK-34.5
 title: 'D5: Direkt-Push-Ausnahme gegen ADR-008 entscheiden und dokumentieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
+updated_date: '2026-12-19 02:30'
 labels:
   - dokumentation
 dependencies: []
