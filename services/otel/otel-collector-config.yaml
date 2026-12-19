@@ -64,6 +64,36 @@ processors:
     check_interval: 1s
     limit_mib: 128
     spike_limit_mib: 32
+  # Zentrale Redaction (1/2): exakte, bekannte sensible Schluessel.
+  attributes/redact:
+    actions:
+      - key: authorization
+        action: delete
+      - key: cookie
+        action: delete
+      - key: set-cookie
+        action: delete
+      - key: http.request.header.authorization
+        action: delete
+      - key: http.response.header.set-cookie
+        action: delete
+  # Zentrale Redaction (2/2): namensbasierter Catch-all fuer Attribute, deren
+  # Name token, secret oder password enthaelt. db.statement wird nicht
+  # angetastet (der healthz-Filter wertet es aus).
+  transform/redact:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - delete_matching_keys(attributes, "(?i)(token|secret|password)")
+    log_statements:
+      - context: log
+        statements:
+          - delete_matching_keys(attributes, "(?i)(token|secret|password)")
+    metric_statements:
+      - context: datapoint
+        statements:
+          - delete_matching_keys(attributes, "(?i)(token|secret|password)")
   filter/drop_healthz:
     error_mode: ignore
     traces:
@@ -139,6 +169,8 @@ service:
         - otlp/nginx
       processors:
         - memory_limiter
+        - attributes/redact
+        - transform/redact
         - filter/drop_healthz
         - batch
       exporters:
@@ -158,6 +190,8 @@ service:
         - nginx
       processors:
         - memory_limiter
+        - attributes/redact
+        - transform/redact
         - batch
       exporters:
         - otlp
@@ -167,6 +201,8 @@ service:
         - otlp/pg
       processors:
         - memory_limiter
+        - attributes/redact
+        - transform/redact
         - batch
       exporters:
         - otlp
