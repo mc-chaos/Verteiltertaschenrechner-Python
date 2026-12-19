@@ -97,6 +97,32 @@ async def test_fetch_history_admin_uses_window_union_and_limits_thirty() -> None
     assert args == ()
 
 
+async def test_fetch_history_user_query_uses_owner_sub_without_coalesce() -> None:
+    """Die User-Abfrage vergleicht owner_sub direkt statt über COALESCE."""
+    pool = RecordingPool([_row(uuid4(), owner_sub="user-1")])
+    reader = RecentCalculationsReader(pool)
+
+    await cast(Any, reader).fetch_history(role="user", owner_sub="user-1")
+
+    query, _ = pool.calls[0]
+    normalized = " ".join(query.split()).upper()
+    assert "COALESCE" not in normalized
+    assert "WHERE OWNER_SUB = $1" in normalized
+
+
+async def test_fetch_history_admin_query_partitions_by_owner_sub_without_coalesce() -> None:
+    """Die Admin-Abfrage partitioniert direkt nach owner_sub statt über COALESCE."""
+    pool = RecordingPool([_row(uuid4(), owner_sub="admin")])
+    reader = RecentCalculationsReader(pool)
+
+    await cast(Any, reader).fetch_history(role="admin", owner_sub="admin")
+
+    query, _ = pool.calls[0]
+    normalized = " ".join(query.split()).upper()
+    assert "COALESCE" not in normalized
+    assert "PARTITION BY OWNER_SUB" in normalized
+
+
 async def test_fetch_history_rejects_unknown_role() -> None:
     """Eine unbekannte Rolle wird abgelehnt."""
     reader = RecentCalculationsReader(RecordingPool([]))
