@@ -81,6 +81,13 @@ SEED_PASSWORD_ENV = "SEED_USER1_PASSWORD"
 LOGIN_FAILED_HINT = "Anmeldung fehlgeschlagen"
 SESSION_COOKIE = "calc_session"
 CSRF_COOKIE = "calc_csrf"
+# Ein Klick exportiert genau drei Browser-Spans (ui.calculate,
+# calculator.calculate, records.load); abgesichert durch
+# test_browser_otlp_spans_are_batched_per_interaction.
+BROWSER_SPANS_PER_CALCULATION = 3
+# BatchSpanProcessor der Anwendungs-SDKs exportiert standardmaessig alle 5 s;
+# nach dem Schliessen des Browsers wartet der Test so lange auf den Flush.
+OTEL_FLUSH_SECONDS = 6.0
 
 
 def _prepare_temporary_directories() -> None:
@@ -286,6 +293,11 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
     assert health["status"] == "ok"
     assert health["collector_healthy"] is True
 
+    # Ausgangsstand des kumulativen Span-Zaehlers. Alles, was bis zum Ende der
+    # Interaktionen hinzukommt, stammt aus Seitenaufbau, Login, Historienladen
+    # und den Berechnungen - nicht aus dem Health-Abruf selbst.
+    spans_before = _fetch_health()["accepted_spans"]
+
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
             user_data_dir=str(CHROMIUM_PROFILE),
@@ -359,23 +371,39 @@ def test_full_stack_ui_geometry_calculations_and_observability() -> None:
         finally:
             context.close()
 
+    # Der Span-Zaehler ist kumulativ: Erst die Differenz zum Ausgangsstand sagt
+    # etwas ueber die Interaktionen aus. Zwischen den beiden Abrufen liegen nur
+    # die Browser-Sitzung und ein fester Flush-Wartezeitraum - kein Polling, das
+    # selbst Spans erzeugen und den Zaehler treiben wuerde.
+    time.sleep(OTEL_FLUSH_SECONDS)
+    settled_health = _fetch_health()
+    interaction_spans = settled_health["accepted_spans"] - spans_before
+
     # Traces, Metriken und Logs laufen ueber denselben OTLP-Endpunkt; der
     # Collector muss alle drei Signale angenommen haben (pg_otel liefert SQL-
     # Spans, die Anwendungen Metriken und Logs).
     deadline = time.monotonic() + 60.0
-    final_health = _fetch_health()
+    final_health = settled_health
     while time.monotonic() < deadline:
         final_health = _fetch_health()
         if (
-            final_health.get("accepted_spans", 0) > 0
-            and final_health.get("failed_spans", 1) == 0
+            final_health.get("failed_spans", 1) == 0
             and final_health.get("accepted_metric_points", 0) > 0
             and final_health.get("accepted_log_records", 0) > 0
         ):
             break
         time.sleep(0.5)
 
-    assert final_health["accepted_spans"] > 0
+    # Jeder Klick exportiert drei Browser-Spans; Nginx, Frontend, Backend,
+    # Rechen-Service und pg_otel tragen weitere Server-Spans bei. Die
+    # Untergrenze ist damit allein aus echten Interaktionen erreichbar:
+    # Scrapes erzeugen seit TASK-36.3 keinen Nginx-Wurzel-Span mehr und liefern
+    # hoechstens einen Batch pro 30 s - deutlich weniger als 36 Spans im
+    # Messfenster.
+    assert interaction_spans >= BROWSER_SPANS_PER_CALCULATION * len(CALCULATIONS), (
+        f"Nur {interaction_spans} Spans waehrend der Interaktionen akzeptiert; "
+        "das koennten Scrapes allein erklaeren."
+    )
     assert final_health["failed_spans"] == 0
     assert final_health["accepted_metric_points"] > 0
     assert final_health["accepted_log_records"] > 0
