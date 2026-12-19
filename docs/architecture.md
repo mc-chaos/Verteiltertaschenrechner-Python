@@ -360,7 +360,7 @@ zusätzlicher SQL-Round-Trip.
 
 `GET /api/health` führt Readiness-Prüfungen für Datenbank, Redis und Collector
 parallel aus. Die JSON-Antwort enthält `db`, `mq`, `collector_healthy` sowie
-`accepted_spans`, `failed_spans`, `accepted_metric_points` und
+`accepted_spans`, `failed_spans`, `refused_spans`, `accepted_metric_points` und
 `accepted_log_records`. `status` und HTTP-Statuscode richten sich nach Datenbank
 und Redis; der Collector-Zustand bleibt separat sichtbar.
 

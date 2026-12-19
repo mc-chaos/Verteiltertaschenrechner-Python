@@ -374,11 +374,34 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 ## Verifikation
 
 `GET /api/health` meldet `collector_healthy`, `accepted_spans`, `failed_spans`,
-`accepted_metric_points` und `accepted_log_records`. Die E2E-Suite verlangt,
-dass Traces, Metrikpunkte und LogRecords angenommen wurden und
-`failed_spans == 0`, ohne dass ein Collector-Port zum Host offen ist. Der
+`refused_spans`, `accepted_metric_points` und `accepted_log_records`. Die
+E2E-Suite verlangt, dass Traces, Metrikpunkte und LogRecords angenommen wurden
+und `failed_spans == 0`, ohne dass ein Collector-Port zum Host offen ist. Der
 Readiness-Status `status` richtet sich nach Datenbank und Redis; der
 Collector-Zustand und seine Signalzähler werden separat ausgewiesen.
+
+`collector_healthy` meldet, ob der Health-Endpunkt des Collectors (`13133`) mit
+`200` antwortet. Die Zähler liest das Frontend aus den Prometheus-Metriken unter
+`8888/metrics` und summiert je Metrikname alle Label-Kombinationen, also alle
+Receiver und Transportwege zusammen (`services/frontend/otel_gateway.py`,
+`services/frontend/app.py`):
+
+- **`accepted_spans`** – Summe von `otelcol_receiver_accepted_spans`: Spans, die
+  ein Receiver angenommen hat.
+- **`refused_spans`** – Summe von `otelcol_receiver_refused_spans`: Spans, die
+  ein Receiver abgelehnt hat, statt sie anzunehmen. Die Ablehnung tritt bereits
+  am Eingang auf und ist damit unabhängig von den Export-Fehlern.
+- **`failed_spans`** – Summe von `otelcol_exporter_send_failed_spans`: Spans, die
+  ein Exporter nicht an das Ziel `oteltui` zustellen konnte.
+- **`accepted_metric_points`**, **`accepted_log_records`** – Summen von
+  `otelcol_receiver_accepted_metric_points` und
+  `otelcol_receiver_accepted_log_records`.
+
+`accepted_spans` und `refused_spans` beschreiben damit die Receiver-Ebene,
+`failed_spans` die Exporter-Ebene. Ein hoher `failed_spans`-Wert deutet auf eine
+gestörte Export-Strecke bis `oteltui`, ein hoher `refused_spans`-Wert auf ein
+Problem am Collector-Eingang. Werte ungleich `0` bei `refused_spans` oder
+`failed_spans` bedeuten Telemetrieverlust.
 
 ## Bedienung von `otel-tui`
 
