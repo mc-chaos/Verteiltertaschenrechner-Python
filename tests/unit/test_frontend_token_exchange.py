@@ -294,6 +294,29 @@ async def test_token_exchange_rejects_unsupported_scope(scope: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Größenlimit des Request-Bodys
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("padding", "expected_status"),
+    [(16, 200), (1024 * 1024, 413)],
+    ids=["normaler-body", "uebergrosser-body"],
+)
+async def test_token_exchange_enforces_body_size_limit(padding: int, expected_status: int) -> None:
+    """Ein übergroßer Body wird mit 413 abgewiesen, ein normaler bleibt beim alten Status."""
+    issuer = _issuer()
+    app = _app(issuer)
+    subject_token = _subject_token(issuer)
+    data = {**_form(subject_token), "padding": "x" * padding}
+
+    async with _client(app) as client:
+        response = await client.post(_EXCHANGE_PATH, data=data)
+
+    assert response.status_code == expected_status, response.text
+
+
+# ---------------------------------------------------------------------------
 # Keine Geheimnis-Leaks in Fehlerantworten
 # ---------------------------------------------------------------------------
 

@@ -237,6 +237,25 @@ async def test_wrong_or_missing_grant_type_returns_400(
     assert issuer.issued == []
 
 
+@pytest.mark.parametrize(
+    ("padding", "expected_status"),
+    [(16, 200), (1024 * 1024, 413)],
+    ids=["normaler-body", "uebergrosser-body"],
+)
+async def test_workload_token_enforces_body_size_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    padding: int,
+    expected_status: int,
+) -> None:
+    """Ein übergroßer Body wird mit 413 abgewiesen, ein normaler bleibt beim alten Status."""
+    app, _ = _make_app(monkeypatch)
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form(padding="x" * padding))
+
+    assert response.status_code == expected_status, response.text
+
+
 async def test_unconfigured_client_credentials_fail_closed_with_503(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
