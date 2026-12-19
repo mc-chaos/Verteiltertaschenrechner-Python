@@ -176,7 +176,44 @@ async def test_otel_gateway_parses_health_and_span_metrics() -> None:
         )
         status = await gateway.check_collector_status()
 
-    assert status == CollectorStatus(healthy=True, accepted_spans=10, failed_spans=1)
+    assert status == CollectorStatus(
+        healthy=True,
+        accepted_spans=10,
+        failed_spans=1,
+        accepted_spans_by_receiver={"otlp": 7, "otlp/2": 3},
+    )
+
+
+async def test_otel_gateway_breaks_down_accepted_spans_per_receiver() -> None:
+    """Akzeptierte Spans werden je ``receiver``-Label aufgeschlüsselt, das Aggregat bleibt."""
+    metrics = "\n".join(
+        [
+            "# HELP otelcol_receiver_accepted_spans Akzeptierte Spans",
+            'otelcol_receiver_accepted_spans{receiver="otlp/grpc",transport="grpc"} 4',
+            'otelcol_receiver_accepted_spans{receiver="otlp/grpc",transport="http"} 2',
+            'otelcol_receiver_accepted_spans{receiver="otlp/http"} 5',
+            'otelcol_receiver_accepted_metric_points{receiver="otlp"} 9',
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/":
+            return httpx.Response(200, text="Server available")
+        if request.url.path == "/metrics":
+            return httpx.Response(200, text=metrics)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        gateway = OtelGateway(
+            http_client,
+            traces_url="http://otel-collector:4318/v1/traces",
+            health_url="http://otel-collector:13133/",
+            metrics_url="http://otel-collector:8888/metrics",
+        )
+        status = await gateway.check_collector_status()
+
+    assert status.accepted_spans == 11
+    assert status.accepted_spans_by_receiver == {"otlp/grpc": 6, "otlp/http": 5}
 
 
 async def test_otel_gateway_counts_receiver_refused_spans() -> None:
@@ -212,6 +249,7 @@ async def test_otel_gateway_counts_receiver_refused_spans() -> None:
         accepted_spans=7,
         failed_spans=1,
         refused_spans=5,
+        accepted_spans_by_receiver={"otlp": 7},
     )
 
 

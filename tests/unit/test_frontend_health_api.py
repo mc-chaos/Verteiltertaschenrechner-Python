@@ -26,6 +26,7 @@ async def test_health_returns_db_mq_and_collector_details() -> None:
             accepted_spans=42,
             failed_spans=0,
             refused_spans=4,
+            accepted_spans_by_receiver={"otlp/grpc": 40, "otlp/http": 2},
         )
     )
     app = make_app(otel=otel)
@@ -40,6 +41,7 @@ async def test_health_returns_db_mq_and_collector_details() -> None:
         "mq": "ok",
         "collector_healthy": True,
         "accepted_spans": 42,
+        "accepted_spans_by_receiver": {"otlp/grpc": 40, "otlp/http": 2},
         "failed_spans": 0,
         "refused_spans": 4,
         "accepted_metric_points": 0,
