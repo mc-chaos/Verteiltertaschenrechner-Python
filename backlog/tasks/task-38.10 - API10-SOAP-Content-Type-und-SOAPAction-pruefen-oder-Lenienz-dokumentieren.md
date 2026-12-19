@@ -1,9 +1,10 @@
 ---
 id: TASK-38.10
 title: 'API10: SOAP Content-Type und SOAPAction pruefen oder Lenienz dokumentieren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 01:44'
 labels:
   - api
 dependencies: []
