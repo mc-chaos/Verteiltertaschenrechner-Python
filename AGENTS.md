@@ -78,7 +78,7 @@ uv sync
 # Tests und Linter
 .venv/bin/pytest tests/unit -v
 shellcheck scripts/*.sh .githooks/autohook.sh .githooks/hooks/*/*
-taplo check pyproject.toml
+taplo check pyproject.toml uv.toml
 bats tests/unit/test_doctor_and_hooks.bats
 ```
 
