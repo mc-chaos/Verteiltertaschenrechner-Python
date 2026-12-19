@@ -98,6 +98,12 @@ smith)
 prover)
   role_paths=(tests/)
   ;;
+judge)
+  # Gate-Rolle: schreibt nur ihr Vote-File, Quelle ist die
+  # Agenten-Config (.opencode/oh-my-opencode-slim.json). Noch nicht in
+  # docs/workflow.md Abschnitt 7 eingetragen.
+  role_paths=(review/judge/)
+  ;;
 warden)
   role_paths=(podman-compose.yml config/ scripts/ .githooks/ .tools/ opencode.jsonc .megalinter.yaml .yamllint .markdownlint.yaml .editorconfig .gitignore .dockerignore .containerignore .opencode/ Makefile skills-lock.json .env.example .github/workflows/ .github/dependabot.yml)
   ;;
@@ -106,7 +112,7 @@ backlog)
   ;;
 *)
   echo "[role-write-scope] FEHLER: Unbekannte Rolle '$role'." >&2
-  echo "[role-write-scope]   Erlaubt: orchestrator, governance, smith, prover, warden, backlog." >&2
+  echo "[role-write-scope]   Erlaubt: orchestrator, governance, smith, prover, judge, warden, backlog." >&2
   exit 1
   ;;
 esac
