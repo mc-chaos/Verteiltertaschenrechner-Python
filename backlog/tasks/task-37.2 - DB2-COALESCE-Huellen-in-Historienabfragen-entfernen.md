@@ -1,10 +1,10 @@
 ---
 id: TASK-37.2
 title: 'DB2: COALESCE-Huellen in Historienabfragen entfernen'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 19:32'
-updated_date: '2026-12-19 00:46'
+updated_date: '2026-12-19 05:15'
 labels:
   - datenbank
 dependencies: []
@@ -27,5 +27,5 @@ Mittel: owner_sub ist seit Migration 003 NOT NULL - COALESCE(owner_sub,'admin') 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-COALESCE-Huellen entfernt (committet). AC #2 (EXPLAIN ANALYZE gegen echte DB) offen: braucht DB-Integrationsumgebung.
+EXPLAIN ANALYZE auf 20k Zeilen/50 Eigentuemer: User-Query Index Scan (idx_calculations_owner_created_at_desc, 0,1 ms); Admin-LATERAL Seq Scan nur fuer SELECT DISTINCT owner_sub, Top-10-Lookups per Index Scan, 64 ms.
 <!-- SECTION:NOTES:END -->

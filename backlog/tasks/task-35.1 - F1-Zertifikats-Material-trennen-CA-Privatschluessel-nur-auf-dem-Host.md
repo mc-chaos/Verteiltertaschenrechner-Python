@@ -1,10 +1,10 @@
 ---
 id: TASK-35.1
 title: 'F1: Zertifikats-Material trennen - CA-Privatschluessel nur auf dem Host'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 19:17'
-updated_date: '2026-12-19 00:25'
+updated_date: '2026-12-19 05:15'
 labels:
   - sicherheit
   - threat-model

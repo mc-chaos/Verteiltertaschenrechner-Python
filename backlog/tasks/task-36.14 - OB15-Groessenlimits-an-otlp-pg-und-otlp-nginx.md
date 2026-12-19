@@ -1,9 +1,10 @@
 ---
 id: TASK-36.14
 title: 'OB15: Groessenlimits an otlp/pg und otlp/nginx'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:39'
+updated_date: '2026-12-19 05:15'
 labels:
   - observability
 dependencies: []
