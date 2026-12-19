@@ -168,14 +168,23 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions (expires_at);
 Bestehende Tabelle wird per Migration erweitert:
 
 ```sql
+-- Migration 001: Spalten ergänzen (owner_sub/owner_name zunächst nullable),
+-- status mit DEFAULT, Altzeilen zuordnen und Index anlegen.
 ALTER TABLE calculations
-    ADD COLUMN IF NOT EXISTS owner_sub TEXT NOT NULL DEFAULT '',
-    ADD COLUMN IF NOT EXISTS owner_name TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS owner_sub TEXT,
+    ADD COLUMN IF NOT EXISTS owner_name TEXT,
     ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'done'
         CHECK (status IN ('done', 'error', 'timeout'));
 
-CREATE INDEX IF NOT EXISTS idx_calculations_owner_created
+UPDATE calculations SET owner_sub = 'admin' WHERE owner_sub IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_calculations_owner_created_at_desc
     ON calculations (owner_sub, created_at DESC, id DESC);
+
+-- Migration 003: restliche Altzeilen zuordnen und NOT NULL erzwingen.
+UPDATE calculations SET owner_name = 'admin' WHERE owner_name IS NULL;
+ALTER TABLE calculations ALTER COLUMN owner_sub SET NOT NULL;
+ALTER TABLE calculations ALTER COLUMN owner_name SET NOT NULL;
 ```
 
 - `owner_sub`: autoritativer Eigentümer, entspricht der stabilen Nutzer-Identität (z. B. `users.id` als String oder ein stabiler Subjektwert). Maßgeblich für Berechtigungen.

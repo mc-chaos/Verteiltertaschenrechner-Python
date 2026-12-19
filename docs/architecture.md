@@ -292,10 +292,12 @@ CREATE TABLE IF NOT EXISTS calculations (
 `status` ist derzeit nur reserviert: Der CHECK erlaubt `done`, `error` und
 `timeout`, geschrieben wird aber ausschließlich `done` (der Insert nennt die
 Spalte nicht und nutzt den DEFAULT; Fehler und Timeouts erzeugen bewusst keine
-DB-Zeile, siehe [Datenfluss](#datenfluss)). Zwei absteigende Indizes
-beschleunigen den Verlaufsabruf: `(created_at DESC, id DESC)` für die
-allgemeine Sortierung und `(owner_sub, created_at DESC, id DESC)` für die
-Abfragen je Nutzer.
+DB-Zeile, siehe [Datenfluss](#datenfluss)). Ein absteigender Index
+beschleunigt den Verlaufsabruf: `(owner_sub, created_at DESC, id DESC)` für die
+Abfragen je Nutzer. Den früheren Index `(created_at DESC, id DESC)` für die
+allgemeine Sortierung entfernt
+`services/db/migrations/004_drop_calculations_created_at_index.sql` als
+ungenutzt.
 
 Die Tabellen `users` (lokaler Benutzer-Store mit Argon2id-Hashes und Rollen
 `admin`/`user`) und `sessions` (nur der Hash der Session-ID, `csrf_secret`,
