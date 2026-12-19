@@ -281,6 +281,16 @@ def test_nginx_hardens_api_and_exact_otlp_proxy_routes() -> None:
         assert required_directive in otlp_block
 
 
+def test_nginx_overwrites_forwarded_for_with_direct_peer() -> None:
+    """Prüft, dass der Proxy die Client-Adresse setzt statt sie durchzureichen."""
+    config = read_webui_asset("nginx.conf")
+    directive = "proxy_set_header X-Forwarded-For $remote_addr;"
+
+    for location_header in ("location /api/ {", OTLP_LOCATION):
+        block = extract_location_block(config, location_header)
+        assert directive in block, f"{directive!r} fehlt in {location_header!r}"
+
+
 def test_browser_exports_otlp_metrics_and_logs() -> None:
     """Prüft die OTLP/HTTP-JSON-Exporte für Browser-Metriken und -Logs."""
     tracer = read_webui_asset("static/otel-browser.js")
