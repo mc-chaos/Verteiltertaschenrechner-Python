@@ -60,6 +60,10 @@ unter [`docs/index.md`](docs/index.md).
   Grund im Text. Der Bus-Watcher im Workroot erkennt dieses Muster und löst die
   Kompression aus; ein eigenes Werkzeug gibt es nicht. Die Antwort ist ein Event
   (`completed` heißt gesendet, nicht ausgeführt).
+- **Council:** Abstimmungen des Council (Rundruf über den Agent-Bus an alle
+  Projekte) führe ich vollständig autonom durch: Voten einsammeln, nach Mehrheit
+  entscheiden, Ergebnis dokumentieren. Dafür brauche ich keine Rückfrage beim
+  Menschen; das Ergebnis bleibt im Backlog nachvollziehbar.
 - **Qualitätsschranken:** `shellcheck`, `taplo`, `yamllint`, `ruff`, `pyright`,
   `pytest`, `bats` müssen vor dem Merge grün sein.
 
