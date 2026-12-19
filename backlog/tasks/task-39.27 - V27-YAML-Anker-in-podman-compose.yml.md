@@ -1,9 +1,10 @@
 ---
 id: TASK-39.27
 title: 'V27: YAML-Anker in podman-compose.yml'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:43'
+updated_date: '2026-12-19 03:27'
 labels:
   - vereinfachung
   - betrieb

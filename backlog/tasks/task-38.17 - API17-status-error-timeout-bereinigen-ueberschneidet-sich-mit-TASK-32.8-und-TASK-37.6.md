@@ -3,9 +3,10 @@ id: TASK-38.17
 title: >-
   API17: status error/timeout bereinigen (ueberschneidet sich mit TASK-32.8 und
   TASK-37.6)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 03:27'
 labels:
   - api
 dependencies: []

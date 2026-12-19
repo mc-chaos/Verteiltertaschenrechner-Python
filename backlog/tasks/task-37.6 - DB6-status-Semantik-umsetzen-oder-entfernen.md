@@ -1,9 +1,10 @@
 ---
 id: TASK-37.6
 title: 'DB6: status-Semantik umsetzen oder entfernen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:33'
+updated_date: '2026-12-19 03:27'
 labels:
   - datenbank
 dependencies: []

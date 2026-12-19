@@ -1,9 +1,10 @@
 ---
 id: TASK-32.8
 title: 'A8: Historien-Statusregeln und Legacy-Eigentuemer klaeren'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:20'
+updated_date: '2026-12-19 03:27'
 labels:
   - architektur
 dependencies: []
