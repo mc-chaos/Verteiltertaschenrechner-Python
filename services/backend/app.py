@@ -48,6 +48,11 @@ from services.shared.bearer_auth import (
     JwksKeyResolver,
 )
 from services.shared.db_pool import reset_stateless_pg_connection
+from services.shared.http_body import (
+    BodyLimitExceededError,
+    InvalidContentLengthError,
+    read_limited_body,
+)
 from services.shared.migrations import MigrationConnection, ensure_schema
 from services.shared.models import Operator
 from services.shared.otel import (
@@ -70,6 +75,7 @@ _WSDL_MEDIA_TYPE = "text/xml"
 _ACCEPTED_STATUS = 202
 _FAULT_STATUS = 400
 _UNSUPPORTED_MEDIA_TYPE_STATUS = 415
+_PAYLOAD_TOO_LARGE_STATUS = 413
 _UNAVAILABLE_STATUS = 503
 _XML_MEDIA_TYPES = frozenset({"text/xml", "application/soap+xml"})
 _OVERLOAD_RETRY_AFTER_SECONDS = 5
@@ -409,12 +415,18 @@ def create_backend_app(
                     status_code=_UNSUPPORTED_MEDIA_TYPE_STATUS,
                 )
 
-        body = await request.body()
-        if len(body) > _MAX_SOAP_BODY_BYTES:
+        try:
+            body = await read_limited_body(request, _MAX_SOAP_BODY_BYTES)
+        except InvalidContentLengthError:
+            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
+            logger.warning("SOAP-Request mit ungültigem Content-Length-Header abgewiesen.")
+            return _soap_fault_response("Der Content-Length-Header ist ungültig.")
+        except BodyLimitExceededError:
             calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
             logger.warning("SOAP-Request wurde wegen Überschreitung des Größenlimits abgewiesen.")
             return _soap_fault_response(
-                "Der SOAP-Request überschreitet das erlaubte Größenlimit von 64 KiB."
+                "Der SOAP-Request überschreitet das erlaubte Größenlimit von 64 KiB.",
+                status_code=_PAYLOAD_TOO_LARGE_STATUS,
             )
         try:
             command = parse_submit_request_xml(body)

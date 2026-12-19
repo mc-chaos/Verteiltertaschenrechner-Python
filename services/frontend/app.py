@@ -88,6 +88,11 @@ from services.frontend.soap_client import (
     SoapTransportError,
 )
 from services.shared.db_pool import reset_stateless_pg_connection
+from services.shared.http_body import (
+    BodyLimitExceededError,
+    InvalidContentLengthError,
+    read_limited_body,
+)
 from services.shared.migrations import MigrationConnection
 from services.shared.models import (
     CalculateApiRequest,
@@ -549,32 +554,18 @@ async def _read_limited_body(request: Request, limit: int) -> bytes:
         HTTPException: ``413`` bei Überschreitung, ``400`` bei ungültigem
             ``Content-Length``-Header.
     """
-    declared_length = request.headers.get("content-length")
-    if declared_length is not None:
-        try:
-            declared = int(declared_length)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail="Der Content-Length-Header ist ungültig.",
-            ) from exc
-        if declared > limit:
-            raise HTTPException(
-                status_code=413,
-                detail=f"Der Request-Body überschreitet das Limit von {limit} Bytes.",
-            )
-
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > limit:
-            raise HTTPException(
-                status_code=413,
-                detail=f"Der Request-Body überschreitet das Limit von {limit} Bytes.",
-            )
-        chunks.append(chunk)
-    return b"".join(chunks)
+    try:
+        return await read_limited_body(request, limit)
+    except InvalidContentLengthError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Der Content-Length-Header ist ungültig.",
+        ) from exc
+    except BodyLimitExceededError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Der Request-Body überschreitet das Limit von {limit} Bytes.",
+        ) from exc
 
 
 async def _urlencoded_form(request: Request) -> dict[str, str]:

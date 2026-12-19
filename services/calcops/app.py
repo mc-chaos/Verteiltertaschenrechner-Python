@@ -31,6 +31,11 @@ from services.shared.decimal_math import (
     format_decimal_fixed,
     parse_operand,
 )
+from services.shared.http_body import (
+    BodyLimitExceededError,
+    InvalidContentLengthError,
+    read_limited_body,
+)
 from services.shared.otel import (
     configure_otel,
     configure_otel_logs,
@@ -59,6 +64,9 @@ _INVALID_OPERAND_DETAIL = (
 _FIELDS_DETAIL = "Der Request-Body darf genau operand_a und operand_b enthalten."
 _DIVISION_BY_ZERO_DETAIL = "Division durch Null ist nicht erlaubt."
 _BAD_JSON_DETAIL = "Der Request-Body ist kein gültiges JSON."
+_INVALID_CONTENT_LENGTH_DETAIL = "Der Content-Length-Header ist ungültig."
+_PAYLOAD_TOO_LARGE_DETAIL = "Der Request-Body überschreitet das Limit von 64 KiB."
+_MAX_COMPUTE_BODY_BYTES = 64 * 1024
 
 
 def create_calcops_app(
@@ -192,7 +200,16 @@ def create_calcops_app(
             return _error_response(_FORBIDDEN_STATUS, "FORBIDDEN", _FORBIDDEN_DETAIL)
 
         try:
-            raw_payload = await request.json()
+            raw_body = await read_limited_body(request, _MAX_COMPUTE_BODY_BYTES)
+        except InvalidContentLengthError:
+            computations_counter.add(1, {"operator": operator, "status": "error"})
+            return _error_response(400, "INVALID_INPUT", _INVALID_CONTENT_LENGTH_DETAIL)
+        except BodyLimitExceededError:
+            computations_counter.add(1, {"operator": operator, "status": "error"})
+            return _error_response(413, "PAYLOAD_TOO_LARGE", _PAYLOAD_TOO_LARGE_DETAIL)
+
+        try:
+            raw_payload = json.loads(raw_body)
         except json.JSONDecodeError:
             computations_counter.add(1, {"operator": operator, "status": "error"})
             return _error_response(400, "INVALID_INPUT", _BAD_JSON_DETAIL)
