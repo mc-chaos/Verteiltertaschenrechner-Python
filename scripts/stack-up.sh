@@ -239,7 +239,7 @@ grant_otlp_tls_access() {
   # Zuerst labeln, dann chown: nach dem chown gehoeren die Dateien dem
   # Collector-User und chcon als Host-User scheitert mit EPERM.
   if command -v chcon >/dev/null 2>&1; then
-    if ! chcon -t container_file_t "${ca_dir}" "${server_dir}" \
+    if ! chcon -l s0 -t container_file_t "${ca_dir}" "${server_dir}" \
       "${ca_dir}"/* "${server_dir}"/*; then
       printf 'WARNUNG: SELinux-Label container_file_t fuer %s oder %s konnte nicht gesetzt werden; ohne passendes Label kann der Container die Dateien evtl. nicht lesen.\n' \
         "${ca_dir}" "${server_dir}" >&2
