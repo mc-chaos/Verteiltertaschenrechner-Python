@@ -21,7 +21,9 @@ Das `backend` stellt eine SOAP-1.1-Schnittstelle mit WSDL bereit:
   läuft asynchron.
 - Ungültige Aufträge (z. B. Division durch `0`, XXE) liefern einen
   standardkonformen `<soapenv:Fault>` mit `soapenv:Client`.
-- Das `frontend` bildet einen SOAP-Fault auf `HTTP 422` ab.
+- Das `frontend` bildet Client-Faults auf `HTTP 422` ab; Server-Faults (auch
+  `503` Überlast) auf `HTTP 503` mit dem vom Backend gelieferten `Retry-After`
+  (Fallback 5 s, wenn der Header fehlt).
 - XML wird ausschließlich mit `defusedxml.ElementTree` geparst.
 
 ## Konsequenzen
