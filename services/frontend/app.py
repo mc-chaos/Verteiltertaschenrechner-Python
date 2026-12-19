@@ -105,6 +105,7 @@ from services.shared.soap_protocol import (
     SoapEnvelopeError,
     SoapServerFaultError,
 )
+from services.shared.version import API_VERSION
 
 _ALLOWED_OTLP_CONTENT_TYPES = {"application/json", "application/x-protobuf"}
 _MAX_TRACKED_KEYS = 4096
@@ -843,7 +844,11 @@ def create_frontend_app(
             if owns_meter_provider:
                 resolved_meter_provider.shutdown()
 
-    app = FastAPI(title="Verteilter Taschenrechner Frontend", lifespan=lifespan)
+    app = FastAPI(
+        title="Verteilter Taschenrechner Frontend",
+        version=API_VERSION,
+        lifespan=lifespan,
+    )
 
     if effective_settings.enable_instrumentation and owns_runtime:
         FastAPIInstrumentor.instrument_app(

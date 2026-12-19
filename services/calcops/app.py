@@ -37,6 +37,7 @@ from services.shared.otel import (
     configure_otel_metrics,
     ensure_otel_log_handler,
 )
+from services.shared.version import API_VERSION
 
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _LOGGER_NAME = "calculator.calcops"
@@ -133,7 +134,7 @@ def create_calcops_app(
 
     app = FastAPI(
         title="Verteilter Taschenrechner Berechnungs-Microservice",
-        version="1.0.0",
+        version=API_VERSION,
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
