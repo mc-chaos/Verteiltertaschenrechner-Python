@@ -1,0 +1,36 @@
+OB13 – Collector-Zähler über /api/health (Nachweis)
+Datum: 2026-12-19
+Zweck: Die Collector-Signalzähler (OB13) ohne temporären Debug-Exporter aus dem
+  Repository heraus reproduzierbar belegen. Der frühere :8889-Debug-Exporter ist
+  entfernt; die Zähler kommen jetzt aus dem regulären /api/health-Endpunkt.
+
+Reproduktion (aus der Wurzel, main):
+  1. scripts/stack-up.sh --init-local-secrets
+  2. curl -s http://localhost:8080/api/health
+     (Port 8080 ist der Standard-WEBUI_PORT; bei abweichendem WEBUI_PORT den
+     entsprechenden Port verwenden.)
+  3. scripts/stack-down.sh --volumes
+
+Hinweis: Diese Datei enthält keine Secrets, Tokens oder Passwörter.
+
+Rohausgabe (GET /api/health, exakt eine Zeile):
+{"status":"ok","db":"ok","mq":"ok","collector_healthy":true,"accepted_spans":21,"failed_spans":0,"refused_spans":0,"accepted_metric_points":145,"accepted_log_records":0}
+
+Feld-Erläuterung (siehe docs/observability.md, Abschnitt "Verifikation"):
+  - status: Readiness des Stacks; richtet sich nach Datenbank und MQ.
+  - db: Zustand der PostgreSQL-Anbindung ("ok" = erreichbar).
+  - mq: Zustand der Redis-Anbindung ("ok" = erreichbar).
+  - collector_healthy: Health-Endpunkt des Collectors (:13133) antwortet mit 200.
+  - accepted_spans: Summe von otelcol_receiver_accepted_spans (alle Receiver und
+    Transportwege).
+  - failed_spans: Summe von otelcol_exporter_send_failed_spans (Export nach
+    oteltui fehlgeschlagen).
+  - refused_spans: Summe von otelcol_receiver_refused_spans (am Eingang
+    abgelehnt).
+  - accepted_metric_points: Summe von otelcol_receiver_accepted_metric_points.
+  - accepted_log_records: Summe von otelcol_receiver_accepted_log_records.
+
+Einordnung: failed_spans == 0 und refused_spans == 0 bedeuten keinen
+  Telemetrieverlust am Eingang bzw. beim Export. Die Werte sind kumulativ seit
+  Collector-Start und gelten je frischem Stack-Lauf; sie sind nicht über Läufe
+  hinweg aufsummierbar.
