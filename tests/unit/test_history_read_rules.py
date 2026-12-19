@@ -43,11 +43,9 @@ def _row(
     calculation_id: UUID,
     *,
     owner_sub: str = "user-1",
-    owner_name: str = "Alice",
-    status: str = "done",
     created_at: datetime | None = None,
 ) -> dict[str, object]:
-    """Erzeugt eine vollständige Datenbankzeile für den Reader."""
+    """Erzeugt eine Datenbankzeile wie nach Migration 001/003 (ohne Status-Sonderfälle)."""
     return {
         "calculation_id": calculation_id,
         "operand_a": Decimal("2.50"),
@@ -56,8 +54,6 @@ def _row(
         "result": Decimal("5.5000000000"),
         "created_at": created_at or datetime(2026, 1, 2, tzinfo=UTC),
         "owner_sub": owner_sub,
-        "owner_name": owner_name,
-        "status": status,
     }
 
 
@@ -154,36 +150,37 @@ async def test_fetch_by_id_returns_own_record_for_user() -> None:
     assert record.calculation_id == calc_id
 
 
-async def test_fetch_by_id_returns_none_for_foreign_timeout_even_for_admin() -> None:
-    """Ein fremder Timeout-Eintrag bleibt auch für Admin unsichtbar."""
+async def test_fetch_by_id_allows_admin_to_read_foreign_record() -> None:
+    """Admin darf fremde Einträge lesen - konsistent zur Admin-Historie."""
     calc_id = uuid4()
-    pool = RecordingPool([_row(calc_id, owner_sub="user-1", status="timeout")])
+    pool = RecordingPool([_row(calc_id, owner_sub="user-1")])
     reader = RecentCalculationsReader(pool)
 
     record = await cast(Any, reader).fetch_by_id(calc_id, role="admin", owner_sub="admin")
+
+    assert record is not None
+    assert record.calculation_id == calc_id
+
+
+async def test_fetch_by_id_query_has_no_status_visibility_rule() -> None:
+    """Die Einzelabfrage liest keinen Status mehr, da nur ``done`` existiert."""
+    calc_id = uuid4()
+    pool = RecordingPool([_row(calc_id, owner_sub="user-1")])
+    reader = RecentCalculationsReader(pool)
+
+    await cast(Any, reader).fetch_by_id(calc_id, role="admin", owner_sub="admin")
+
+    query, args = pool.calls[0]
+    normalized = " ".join(query.split()).upper()
+    assert "STATUS" not in normalized
+    assert "OWNER_SUB" in normalized
+    assert args == (calc_id,)
+
+
+async def test_fetch_by_id_returns_none_for_missing_record() -> None:
+    """Eine unbekannte ID liefert ``None`` (-> 404)."""
+    reader = RecentCalculationsReader(RecordingPool([]))
+
+    record = await cast(Any, reader).fetch_by_id(uuid4(), role="user", owner_sub="user-1")
 
     assert record is None
-
-
-async def test_fetch_by_id_allows_admin_to_read_foreign_done_record() -> None:
-    """Admin darf fremde done/error-Einträge lesen (nicht-timeout)."""
-    calc_id = uuid4()
-    pool = RecordingPool([_row(calc_id, owner_sub="user-1", status="done")])
-    reader = RecentCalculationsReader(pool)
-
-    record = await cast(Any, reader).fetch_by_id(calc_id, role="admin", owner_sub="admin")
-
-    assert record is not None
-    assert record.calculation_id == calc_id
-
-
-async def test_fetch_by_id_allows_owner_to_read_own_timeout() -> None:
-    """Der Eigentümer darf seinen eigenen Timeout-Eintrag lesen."""
-    calc_id = uuid4()
-    pool = RecordingPool([_row(calc_id, owner_sub="user-1", status="timeout")])
-    reader = RecentCalculationsReader(pool)
-
-    record = await cast(Any, reader).fetch_by_id(calc_id, role="user", owner_sub="user-1")
-
-    assert record is not None
-    assert record.calculation_id == calc_id
