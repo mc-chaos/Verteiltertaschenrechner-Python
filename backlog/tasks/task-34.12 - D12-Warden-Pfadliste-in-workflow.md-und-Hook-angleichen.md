@@ -1,10 +1,10 @@
 ---
 id: TASK-34.12
 title: 'D12: Warden-Pfadliste in workflow.md und Hook angleichen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:28'
-updated_date: '2026-12-19 09:57'
+updated_date: '2026-12-19 12:54'
 labels:
   - dokumentation
 dependencies: []
@@ -27,5 +27,5 @@ Niedrig: Die Tabelle und der commit-msg-Hook weichen bei der Beispiel-Umgebungsd
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Angleichen blockiert: der Sentinel blockt jede Edit-Variante (Hinzufuegen in die Tabelle wie Entfernen aus dem Hook), weil der Dateiname im Payload steht. Ausnahme in der Sentinel-Allowlist durch den Menschen noetig. Ist-Stand in docs/workflow.md dokumentiert.
+Erledigt: Hook und Tabelle deckungsgleich. Voll-Rewrite des Hooks mit Zustimmung des Menschen, weil der Sentinel den Edit-Inhalt blockte. Laufzeit-Recht fuer *.example bleibt in .opencode erhalten.
 <!-- SECTION:NOTES:END -->
