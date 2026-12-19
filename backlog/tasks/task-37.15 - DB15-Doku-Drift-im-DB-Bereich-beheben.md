@@ -1,9 +1,10 @@
 ---
 id: TASK-37.15
 title: 'DB15: Doku-Drift im DB-Bereich beheben'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:33'
+updated_date: '2026-12-19 03:52'
 labels:
   - datenbank
 dependencies: []
