@@ -12,6 +12,7 @@ Ausstellers.
 
 import base64
 import json
+from functools import cache
 from typing import Any, cast
 
 import httpx
@@ -35,8 +36,14 @@ _BACKEND = "backend"
 _OTHER_ISSUER = "http://frontend-other:8000"
 
 
+@cache
 def _issuer(*, issuer: str = _ISSUER, ttl_seconds: int = 60) -> TokenIssuer:
-    """Erzeugt einen frischen Test-Aussteller."""
+    """Liefert den Test-Aussteller je Konfiguration einmalig (RSA-Erzeugung ist teuer)."""
+    return TokenIssuer(issuer=issuer, ttl_seconds=ttl_seconds)
+
+
+def _fresh_issuer(*, issuer: str = _ISSUER, ttl_seconds: int = 60) -> TokenIssuer:
+    """Erzeugt bewusst einen neuen Aussteller mit eigenem Schlüssel."""
     return TokenIssuer(issuer=issuer, ttl_seconds=ttl_seconds)
 
 
@@ -96,7 +103,7 @@ def test_missing_or_malformed_authorization_is_rejected(authorization: str | Non
 def test_token_with_unknown_kid_is_rejected() -> None:
     """Ein Token eines fremden Ausstellers ist unbekannt, wenn dessen kid fehlt."""
     known = _issuer()
-    foreign = _issuer()
+    foreign = _fresh_issuer()
 
     with pytest.raises(InvalidTokenError):
         _validator(known).validate(_bearer(_token(foreign)), audience=_BACKEND)
@@ -105,7 +112,7 @@ def test_token_with_unknown_kid_is_rejected() -> None:
 def test_token_with_wrong_signature_for_known_kid_is_rejected() -> None:
     """Passt die Signatur nicht zum aufgelösten Schlüssel, wird abgewiesen."""
     signing = _issuer()
-    foreign = _issuer()
+    foreign = _fresh_issuer()
     validator = BearerTokenValidator(
         StaticKeyResolver({signing.kid: _public_key(foreign)}),
         issuer=_ISSUER,
@@ -275,7 +282,7 @@ def test_reload_after_cooldown_sees_rotated_key(monkeypatch: pytest.MonkeyPatch)
     """Nach Ablauf der Abkühlzeit macht ein erneuter Abruf einen rotierten Schlüssel sichtbar."""
     clock = _FakeClock()
     old_issuer = _issuer()
-    new_issuer = _issuer()
+    new_issuer = _fresh_issuer()
     responses = [_jwks_response(old_issuer), _jwks_response(new_issuer)]
     fetches: list[str] = []
 

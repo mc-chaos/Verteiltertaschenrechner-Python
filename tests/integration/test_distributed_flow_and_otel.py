@@ -22,6 +22,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import cache
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -74,6 +75,12 @@ _CALC_SERVICE_NAMES: dict[Operator, str] = {
     "*": "calculator-mul",
     "/": "calculator-div",
 }
+
+
+@cache
+def _shared_token_issuer(issuer: str, ttl_seconds: int) -> TokenIssuer:
+    """Liefert den Token-Aussteller je Konfiguration einmalig (RSA-Erzeugung ist teuer)."""
+    return TokenIssuer(issuer=issuer, ttl_seconds=ttl_seconds)
 
 
 class InMemoryCalculations:
@@ -455,7 +462,7 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
         repository = InMemoryRepository(store, fail=self._fail_repository)
         publisher = ResultStreamPublisher(cast(Any, broker))
         backend_settings = BackendSettings()
-        token_issuer = TokenIssuer(issuer=backend_settings.auth_issuer, ttl_seconds=60)
+        token_issuer = _shared_token_issuer(backend_settings.auth_issuer, 60)
         jwks_keys = cast(list[dict[str, Any]], token_issuer.jwks()["keys"])
         public_key = RSAAlgorithm.from_jwk(jwks_keys[0])
         token_validator = BearerTokenValidator(

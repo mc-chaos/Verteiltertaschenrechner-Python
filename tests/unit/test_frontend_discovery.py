@@ -12,6 +12,7 @@ bewusst vor ihrer Implementierung (RED); es gibt keinen Netzwerkzugriff.
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Any, cast
 
 import httpx
@@ -28,8 +29,9 @@ _ISSUER_WITH_SLASH = "https://auth.example.test/"
 _client_credential = "otlp-super-secret"
 
 
+@cache
 def _token_issuer(issuer: str = _ISSUER) -> TokenIssuer:
-    """Erzeugt einen echten Aussteller mit dem gewünschten ``iss``-Wert."""
+    """Liefert den echten Aussteller je ``iss``-Wert einmalig (RSA-Erzeugung ist teuer)."""
     return TokenIssuer(issuer=issuer, ttl_seconds=60)
 
 

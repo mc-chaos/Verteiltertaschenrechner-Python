@@ -13,6 +13,7 @@ Access-Token mit ``scope=invoke``. Die Tests bauen die App mit einem echten
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Any, cast
 
 import httpx
@@ -38,8 +39,9 @@ _ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 _client_credential = "client-secret-super-geheim"
 
 
+@cache
 def _issuer(*, issuer: str = _ISSUER, ttl_seconds: int = 60) -> TokenIssuer:
-    """Erzeugt einen frischen Test-Aussteller."""
+    """Liefert den Test-Aussteller je Konfiguration einmalig (RSA-Erzeugung ist teuer)."""
     return TokenIssuer(issuer=issuer, ttl_seconds=ttl_seconds)
 
 
