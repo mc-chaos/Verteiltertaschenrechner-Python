@@ -11,6 +11,7 @@ ein calcops-Service für die schnellen Unit-Tests benötigt werden.
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import cache
@@ -667,13 +668,34 @@ async def test_oversized_soap_body_returns_fault() -> None:
             headers={"Content-Type": "text/xml; charset=utf-8"},
         )
 
-    assert response.status_code == 400
+    assert response.status_code == 413
     assert response.headers["content-type"].startswith("text/xml")
     assert "Fault" in response.text
     assert "Größenlimit" in response.text
     assert repository.calls == []
     assert publisher.success == []
     assert publisher.errors == []
+
+
+async def test_oversized_streamed_soap_body_returns_fault() -> None:
+    """Ohne Content-Length bricht das Streaming-Limit den Body hart ab."""
+    app = _make_app(FakeRepository([]), FakePublisher([]))
+
+    async def _chunks() -> AsyncIterator[bytes]:
+        yield b"<soapenv:Envelope>"
+        for _ in range(65):
+            yield b"A" * 1024
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/ws/calculator",
+            content=_chunks(),
+            headers={"Content-Type": "text/xml; charset=utf-8"},
+        )
+
+    assert response.status_code == 413
+    assert "Fault" in response.text
+    assert "Größenlimit" in response.text
 
 
 async def test_worker_limits_concurrent_database_writes() -> None:

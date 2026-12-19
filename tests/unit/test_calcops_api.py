@@ -45,6 +45,7 @@ _INVALID_OPERAND_DETAIL = (
 _FIELDS_DETAIL = "Der Request-Body darf genau operand_a und operand_b enthalten."
 _DIVISION_BY_ZERO_DETAIL = "Division durch Null ist nicht erlaubt."
 _BAD_JSON_DETAIL = "Der Request-Body ist kein gültiges JSON."
+_PAYLOAD_TOO_LARGE_DETAIL = "Der Request-Body überschreitet das Limit von 64 KiB."
 _OPERATOR_ENV_ERROR = "CALC_OPERATOR muss genau einer der Werte +, -, * oder / sein."
 
 _ISSUER = "http://frontend:8000"
@@ -383,6 +384,19 @@ async def test_malformed_json_returns_400(monkeypatch: pytest.MonkeyPatch, raw_b
         )
 
     _assert_error(response, 400, "INVALID_INPUT", _BAD_JSON_DETAIL)
+
+
+async def test_oversized_json_body_returns_413(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ein JSON-Body über 64 KiB wird vor dem Parsen mit 413 abgewiesen."""
+    app = _make_app(monkeypatch, "+")
+    oversized = b'{"operand_a": "1", "operand_b": "2", "padding": "' + b"x" * (64 * 1024) + b'"}'
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/compute", content=oversized, headers={"content-type": "application/json"}
+        )
+
+    _assert_error(response, 413, "PAYLOAD_TOO_LARGE", _PAYLOAD_TOO_LARGE_DETAIL)
 
 
 async def test_unknown_path_returns_404(monkeypatch: pytest.MonkeyPatch) -> None:
