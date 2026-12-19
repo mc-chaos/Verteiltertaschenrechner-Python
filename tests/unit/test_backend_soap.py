@@ -740,7 +740,11 @@ async def test_worker_factory_applies_limits_from_settings() -> None:
 
 
 async def test_submit_returns_server_fault_when_pending_queue_is_full() -> None:
-    """Bei erreichter ``max_pending``-Grenze antwortet das Backend mit 503-Fault."""
+    """Bei erreichter ``max_pending``-Grenze antwortet das Backend mit 503-Fault.
+
+    Der Überlast-Pfad trägt zusätzlich ``Retry-After`` mit dem dokumentierten
+    Wert von 5 Sekunden, damit das Frontend keine Wartezeit erfinden muss.
+    """
     repository = BlockingRepository()
     publisher = FakePublisher([])
     settings = BackendSettings(worker_max_concurrency=1, worker_max_pending=1)
@@ -774,6 +778,7 @@ async def test_submit_returns_server_fault_when_pending_queue_is_full() -> None:
     assert first.status_code == 202
     assert second.status_code == 503
     assert second.headers["content-type"].startswith("text/xml")
+    assert second.headers["retry-after"] == "5"
     assert len(repository.calls) == 1
     assert len(publisher.success) == 1
 

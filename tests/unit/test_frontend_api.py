@@ -707,7 +707,11 @@ async def test_calculate_maps_soap_envelope_error_to_502() -> None:
 
 
 async def test_calculate_maps_backend_overload_to_503_with_retry_after() -> None:
-    """Ein HTTP-503 des Backends wird auf 503 mit Retry-After abgebildet, nicht 502."""
+    """Ein HTTP-503 des Backends wird auf 503 mit dessen Retry-After abgebildet.
+
+    Das Frontend übernimmt den vom Backend gesendeten Wert exakt, statt ihn
+    durch einen eigenen festen Wert zu ersetzen.
+    """
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -727,9 +731,33 @@ async def test_calculate_maps_backend_overload_to_503_with_retry_after() -> None
             )
 
     assert response.status_code == 503
-    assert "retry-after" in response.headers
-    assert response.headers["retry-after"].isdigit()
-    assert int(response.headers["retry-after"]) >= 1
+    assert response.headers["retry-after"] == "7"
+    assert response.json()["detail"].startswith("Das SOAP-Backend ist überlastet:")
+
+
+async def test_calculate_falls_back_to_default_retry_after_without_backend_header() -> None:
+    """Fehlt am Backend-503 der Retry-After-Header, gilt der Fallback von 5 s."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503,
+            content=build_soap_fault_xml("soapenv:Server", "Backend überlastet."),
+            headers={"content-type": "text/xml"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
+        app = _make_app(soap=soap)
+
+        async with _client(app) as client:
+            response = await client.post(
+                "/api/calculate",
+                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+            )
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "5"
+    assert response.json()["detail"].startswith("Das SOAP-Backend ist überlastet:")
 
 
 async def test_calculate_maps_backend_computation_error_to_502() -> None:
