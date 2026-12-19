@@ -68,6 +68,10 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
+    # Python-ASGI-Frontend: begrenzt, damit ein Amoklauf den Host nicht sättigt.
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
     volumes:
       - ./tmp/otlp-tls/ca:/certs:ro
   backend:
@@ -120,6 +124,10 @@ services:
       calc-div:
         condition: service_started
     restart: unless-stopped
+    # Python-SOAP-Backend: ein Worker, knapp bemessen.
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
     volumes:
       - ./tmp/otlp-tls/ca:/certs:ro
   calc-add:
@@ -158,6 +166,10 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
+    # Kleiner Rechendienst: ein Prozess, wenig Zustand.
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
     volumes:
       - ./tmp/otlp-tls/ca:/certs:ro
   calc-sub:
@@ -196,6 +208,10 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
+    # Kleiner Rechendienst: ein Prozess, wenig Zustand.
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
     volumes:
       - ./tmp/otlp-tls/ca:/certs:ro
   calc-mul:
@@ -234,6 +250,10 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
+    # Kleiner Rechendienst: ein Prozess, wenig Zustand.
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
     volumes:
       - ./tmp/otlp-tls/ca:/certs:ro
   calc-div:
@@ -272,6 +292,10 @@ services:
       otel-collector:
         condition: service_started
     restart: unless-stopped
+    # Kleiner Rechendienst: ein Prozess, wenig Zustand.
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
     volumes:
       - ./tmp/otlp-tls/ca:/certs:ro
   db:
@@ -312,6 +336,10 @@ services:
       retries: 12
       start_period: 10s
     restart: unless-stopped
+    # PostgreSQL + pg_otel: mehrere Prozesse pro Verbindung, daher mehr PIDs.
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
   mq:
     image: docker.io/library/redis:7.4.1-alpine
     env_file:
@@ -336,6 +364,10 @@ services:
       retries: 12
       start_period: 5s
     restart: unless-stopped
+    # Redis ohne Persistenz: kleiner Speicherbedarf.
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
   otel-collector:
     image: docker.io/otel/opentelemetry-collector-contrib:0.114.0
     user: 10001:10001
@@ -364,6 +396,10 @@ services:
       oteltui:
         condition: service_started
     restart: unless-stopped
+    # Collector puffert Batches mehrerer Signale; etwas Luft für Spitzen.
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 256
   oteltui:
     image: docker.io/ymtdzzz/otel-tui:v0.7.6
     container_name: calc-oteltui
