@@ -1,9 +1,10 @@
 ---
 id: TASK-39.15
 title: 'V15: _start_runtime zerlegen'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:42'
+updated_date: '2026-12-19 02:52'
 labels:
   - vereinfachung
   - code

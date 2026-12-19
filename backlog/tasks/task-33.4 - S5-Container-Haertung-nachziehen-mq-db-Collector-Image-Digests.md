@@ -1,9 +1,10 @@
 ---
 id: TASK-33.4
 title: 'S5: Container-Haertung nachziehen (mq, db, Collector, Image-Digests)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:18'
+updated_date: '2026-12-19 02:52'
 labels:
   - sicherheit
   - container
