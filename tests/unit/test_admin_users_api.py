@@ -474,6 +474,48 @@ async def test_create_user_rejects_invalid_body(payload: dict[str, object]) -> N
     assert store.deleted_users == []
 
 
+@pytest.mark.parametrize("username", ["   ", "\t", " \n "])
+async def test_create_user_rejects_whitespace_only_username(username: str) -> None:
+    """Ein Name aus reinen Leerzeichen wird nach dem Trimmen als leer abgewiesen (422)."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity())
+    app = _make_app(repository, store)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/admin/users",
+            json={"username": username, "password": "geheim123", "role": "user"},
+            headers={"X-CSRF-Token": _CSRF_SECRET},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+
+    assert response.status_code == 422
+    assert repository.create_calls == []
+    assert store.deleted_users == []
+
+
+async def test_create_user_strips_username_before_persisting() -> None:
+    """Ein Name mit umgebenden Leerzeichen wird getrimmt gespeichert und zurückgegeben."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity())
+    app = _make_app(repository, store)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/admin/users",
+            json={"username": "  admin  ", "password": "geheim123", "role": "user"},
+            headers={"X-CSRF-Token": _CSRF_SECRET},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+
+    assert response.status_code == 201
+    assert response.json()["username"] == "admin"
+    assert repository.create_calls[0][0] == "admin"
+    created = repository.record(response.json()["id"])
+    assert created is not None
+    assert created.username == "admin"
+
+
 @pytest.mark.parametrize("csrf", [None, "", "falsch"])
 async def test_create_user_requires_csrf(csrf: str | None) -> None:
     """Ohne gültiges CSRF-Token wird nicht angelegt (403)."""

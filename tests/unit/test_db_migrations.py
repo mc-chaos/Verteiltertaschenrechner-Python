@@ -211,3 +211,21 @@ async def test_created_at_index_drop_migration_is_applied_once() -> None:
     assert "IDX_CALCULATIONS_CREATED_AT_DESC" in drop_sql
     assert "IF EXISTS" in drop_sql
     assert await apply_migrations(conn) == []
+
+
+async def test_users_username_not_empty_check_migration_is_applied_once() -> None:
+    """Eine Migration erzwingt per CHECK, dass der Nutzername nicht leer ist."""
+    conn = FakeMigrationConnection()
+
+    await apply_migrations(conn)
+
+    check_sqls = [
+        sql
+        for sql in conn.executed_sql
+        if "ALTER TABLE USERS" in sql.upper() and "CHECK" in sql.upper()
+    ]
+    assert len(check_sqls) == 1
+    check_sql = check_sqls[0].upper().replace('"', "")
+    assert "USERNAME <> ''" in check_sql
+    # Idempotenz: die Version ist eingetragen, ein zweiter Lauf führt nichts aus.
+    assert await apply_migrations(conn) == []
