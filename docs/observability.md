@@ -106,6 +106,26 @@ Die PostgreSQL-Monitoring-Rolle `otel_monitor` hat ausschließlich `pg_monitor`.
 Das Redis-Passwort wird über die Umgebung bereitgestellt und nicht im
 Collector-Konfigurationsfile hinterlegt.
 
+### Startreihenfolge und Healthcheck
+
+- **Kein In-Container-Healthcheck:** Das Collector-Image
+  `docker.io/otel/opentelemetry-collector-contrib:0.114.0` ist
+  upstream-distroless und enthält weder eine Shell noch `curl`/`wget`. Ein
+  Healthcheck-Kommando im Container ist daher nicht möglich. Die
+  `health_check`-Extension lauscht zwar auf `13133`, ist aber nur im internen
+  Netz erreichbar; der Collector veröffentlicht keinen Port am Host.
+- **Startreihenfolge:** In `podman-compose.yml` startet `otel-collector` nach
+  `frontend` (`depends_on: service_healthy`), weil der OIDC-Authenticator die
+  Discovery am Issuer `http://frontend:8000` benötigt. Die Sender `frontend`,
+  `backend` und `calcops` hängen bewusst nicht vom Collector ab: Andernfalls
+  entstünde ein Zyklus (der Collector wartet auf `frontend`, die Sender würden
+  auf den Collector warten), den `podman-compose` mit einem `RecursionError`
+  abbricht. OTLP-Exporte puffern und wiederholen fehlgeschlagene Sendungen; ein
+  später startender Collector ist deshalb unkritisch.
+- **Bereitschaftsprüfung:** `scripts/stack-up.sh` wartet nach dem Start auf
+  `/api/health` des Frontends (über die WebUI, standardmäßig 90 s) und nicht
+  auf den Collector.
+
 ## OTLP-Authentifizierung
 
 - **Sender:** `frontend`, `backend` und `calcops` authentifizieren sich am
