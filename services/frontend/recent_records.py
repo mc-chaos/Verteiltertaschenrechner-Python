@@ -25,24 +25,29 @@ LIMIT 10
 """
 
 _HISTORY_ADMIN_QUERY = """
-WITH ranked AS (
+SELECT
+    newest.calculation_id,
+    newest.operand_a,
+    newest.operator,
+    newest.operand_b,
+    newest.result,
+    newest.created_at
+FROM (SELECT DISTINCT owner_sub FROM calculations) AS owners
+CROSS JOIN LATERAL (
     SELECT
-        calculation_id,
-        operand_a,
-        operator,
-        operand_b,
-        result,
-        created_at,
-        ROW_NUMBER() OVER (
-            PARTITION BY owner_sub
-            ORDER BY created_at DESC, id DESC
-        ) AS rn
-    FROM calculations
-)
-SELECT calculation_id, operand_a, operator, operand_b, result, created_at
-FROM ranked
-WHERE rn <= 10
-ORDER BY created_at DESC, id DESC
+        c.calculation_id,
+        c.operand_a,
+        c.operator,
+        c.operand_b,
+        c.result,
+        c.created_at,
+        c.id
+    FROM calculations AS c
+    WHERE c.owner_sub = owners.owner_sub
+    ORDER BY c.created_at DESC, c.id DESC
+    LIMIT 10
+) AS newest
+ORDER BY newest.created_at DESC, newest.id DESC
 LIMIT 30
 """
 
