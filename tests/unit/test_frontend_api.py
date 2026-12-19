@@ -15,7 +15,6 @@ import hmac
 import socket
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from datetime import UTC, datetime
 from decimal import Decimal
 from functools import cache
 from typing import Any, cast
@@ -62,7 +61,7 @@ from services.frontend.otel_gateway import (
     OtelGateway,
     OtelGatewayUnavailableError,
 )
-from services.frontend.recent_records import DatabasePool, RecentCalculationsReader
+from services.frontend.recent_records import DatabasePool
 from services.frontend.soap_client import BackendSoapClient, SoapTransportError
 from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
@@ -168,15 +167,9 @@ class FakeRecentReader:
         """Speichert Historie und DB-Ping-Status."""
         self.records = records or []
         self.ping_ok = ping_ok
-        self.fetch_count = 0
         self.history_calls: list[tuple[str, str]] = []
         self.by_id_calls: list[tuple[UUID | str, str, str]] = []
         self.ping_count = 0
-
-    async def fetch_latest_ten(self) -> list[CalculationRecord]:
-        """Liefert die vorbereitete Historie."""
-        self.fetch_count += 1
-        return self.records
 
     async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
         """Zeichnet Rolle und Owner auf und liefert die vorbereitete Historie."""
@@ -916,42 +909,6 @@ async def test_get_recent_records_returns_at_most_ten_items() -> None:
     # Seit dem Rollen-Vertrag liest der Endpunkt über fetch_history; der Owner
     # kommt aus der Session (Standard-Identität: admin, user_id 7).
     assert recent.history_calls == [("admin", str(_DEFAULT_USER_ID))]
-
-
-async def test_recent_reader_orders_limits_and_formats_database_rows() -> None:
-    """Die Reader-Abfrage sortiert absteigend, limitiert auf 10 und formatiert Decimal."""
-    first_id = uuid4()
-    second_id = uuid4()
-    rows: list[dict[str, object]] = [
-        {
-            "calculation_id": first_id,
-            "operand_a": Decimal("2.50"),
-            "operator": "+",
-            "operand_b": Decimal("3"),
-            "result": Decimal("5.5000000000"),
-            "created_at": datetime(2026, 1, 2, tzinfo=UTC),
-        },
-        {
-            "calculation_id": second_id,
-            "operand_a": Decimal("1"),
-            "operator": "-",
-            "operand_b": Decimal("2"),
-            "result": Decimal("-1.0000000000"),
-            "created_at": datetime(2026, 1, 1, tzinfo=UTC),
-        },
-    ]
-    pool = FakePool(rows)
-    reader = RecentCalculationsReader(pool)
-
-    records = await reader.fetch_latest_ten()
-
-    normalized_query = " ".join(pool.queries[0].split())
-    assert "ORDER BY created_at DESC, id DESC" in normalized_query
-    assert "LIMIT 10" in normalized_query
-    assert [record.calculation_id for record in records] == [first_id, second_id]
-    assert records[0].operand_a == "2.5"
-    assert records[0].result == "5.5"
-    assert records[0].created_at == "2026-01-02T00:00:00Z"
 
 
 # ---------------------------------------------------------------------------

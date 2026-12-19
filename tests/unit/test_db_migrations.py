@@ -198,3 +198,16 @@ async def test_owner_not_null_migration_is_applied_once() -> None:
     assert "ALTER TABLE CALCULATIONS" in owner_sql
     assert owner_sql.count("SET NOT NULL") >= 2
     assert await apply_migrations(conn) == []
+
+
+async def test_created_at_index_drop_migration_is_applied_once() -> None:
+    """Migration 004 entfernt den ungenutzten created_at-Index idempotent."""
+    conn = FakeMigrationConnection()
+
+    applied = await apply_migrations(conn)
+
+    assert "004_drop_calculations_created_at_index" in applied
+    drop_sql = next(sql for sql in conn.executed_sql if "DROP INDEX" in sql.upper()).upper()
+    assert "IDX_CALCULATIONS_CREATED_AT_DESC" in drop_sql
+    assert "IF EXISTS" in drop_sql
+    assert await apply_migrations(conn) == []

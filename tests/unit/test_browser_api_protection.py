@@ -152,15 +152,9 @@ class FakeRecentReader:
         """Speichert Historie, Einzelabruf-Ergebnis und Aufrufprotokolle."""
         self.records = records or []
         self.by_id = by_id
-        self.latest_ten_calls = 0
         self.history_calls: list[tuple[str, str]] = []
         self.by_id_calls: list[tuple[UUID | str, str, str]] = []
         self.ping_calls = 0
-
-    async def fetch_latest_ten(self) -> list[CalculationRecord]:
-        """Zählt den Alt-Abruf und liefert die vorbereitete Historie."""
-        self.latest_ten_calls += 1
-        return self.records
 
     async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
         """Zeichnet Rolle und Owner auf und liefert die vorbereitete Historie."""
@@ -403,7 +397,6 @@ async def test_history_passes_session_role_and_owner_to_reader(
     assert response.status_code == 200
     assert response.json() == {"items": [record.model_dump(mode="json") for record in records]}
     assert recent.history_calls == [(role, str(user_id))]
-    assert recent.latest_ten_calls == 0
 
 
 # ---------------------------------------------------------------------------
@@ -483,11 +476,7 @@ async def test_result_unknown_foreign_and_foreign_timeout_are_indistinguishable(
 
 
 class _LegacyReader:
-    """Reader mit dem alten Vertrag (nur letzte zehn Einträge und Ping)."""
-
-    async def fetch_latest_ten(self) -> list[CalculationRecord]:
-        """Liefert keine Einträge."""
-        return []
+    """Reader mit dem alten Vertrag (nur Ping, ohne Historie)."""
 
     async def ping(self) -> bool:
         """Meldet eine erreichbare Datenbank."""
@@ -496,10 +485,6 @@ class _LegacyReader:
 
 class _FullReader:
     """Reader mit dem erweiterten Vertrag inklusive Historie und Einzelabruf."""
-
-    async def fetch_latest_ten(self) -> list[CalculationRecord]:
-        """Liefert keine Einträge."""
-        return []
 
     async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
         """Liefert keine Einträge."""
