@@ -1,9 +1,10 @@
 ---
 id: TASK-36.7
 title: 'OB7: Zentrale Redaction im Collector'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-18 19:39'
+updated_date: '2026-12-19 03:16'
 labels:
   - observability
 dependencies: []
