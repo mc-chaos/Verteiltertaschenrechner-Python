@@ -142,12 +142,27 @@ def _json_body(response: httpx.Response) -> dict[str, Any]:
     return cast(dict[str, Any], response.json())
 
 
-def _error_detail(response: httpx.Response) -> str:
-    """Liefert die nicht-leere deutsche Fehlermeldung einer Fehlerantwort."""
+def _oauth_error(response: httpx.Response) -> tuple[str, str]:
+    """Liefert OAuth-Fehlercode und nicht-leere deutsche Beschreibung.
+
+    Der OAuth-Fehlerbody laut RFC 6749 §5.2 enthält ``error`` und
+    ``error_description``; das FastAPI-Format mit ``detail`` ist unzulässig.
+    """
     body = _json_body(response)
-    detail = body.get("detail")
-    assert isinstance(detail, str) and detail.strip(), f"Erwartet deutsche Fehlermeldung: {body}"
-    return detail
+    assert "detail" not in body, f"FastAPI-detail statt OAuth-Fehlerformat: {body}"
+    error = body.get("error")
+    description = body.get("error_description")
+    assert isinstance(error, str) and error, f"Erwartet OAuth-Fehlercode: {body}"
+    assert isinstance(description, str) and description.strip(), (
+        f"Erwartet deutsche Fehlerbeschreibung: {body}"
+    )
+    return error, description
+
+
+def _assert_token_error_headers(response: httpx.Response) -> None:
+    """Token-Fehlerantworten dürfen laut RFC 6749 §5.1/§5.2 nicht zwischengespeichert werden."""
+    assert response.headers.get("cache-control") == "no-store", response.headers
+    assert response.headers.get("pragma") == "no-cache", response.headers
 
 
 def _public_key(jwks: dict[str, Any], kid: str) -> Any:
@@ -216,7 +231,7 @@ async def test_invalid_client_credentials_return_uniform_401_without_leak(
 ) -> None:
     """Falsche, leere oder fehlende Credentials ergeben 401 mit identischer Meldung."""
     app, issuer = _make_app(monkeypatch)
-    details: list[str] = []
+    errors: list[tuple[str, str]] = []
 
     async with _client(app) as client:
         for overrides in _INVALID_CREDENTIAL_CASES:
@@ -228,9 +243,13 @@ async def test_invalid_client_credentials_return_uniform_401_without_leak(
             for value in overrides.values():
                 if value:
                     assert value not in response.text
-            details.append(_error_detail(response))
+            errors.append(_oauth_error(response))
+            assert response.headers.get("www-authenticate") == "Bearer", response.headers
+            _assert_token_error_headers(response)
 
-    assert len(set(details)) == 1, f"Fehlermeldungen müssen einheitlich sein: {details}"
+    assert {error for error, _ in errors} == {"invalid_client"}, errors
+    descriptions = {description for _, description in errors}
+    assert len(descriptions) == 1, f"Fehlermeldungen müssen einheitlich sein: {errors}"
     assert issuer.issued == []
 
 
@@ -248,7 +267,9 @@ async def test_wrong_or_missing_grant_type_returns_400(
     assert response.status_code == 400
     assert "access_token" not in _json_body(response)
     assert _CLIENT_CREDENTIAL not in response.text
-    assert _error_detail(response)
+    error, _ = _oauth_error(response)
+    assert error == "invalid_request"
+    _assert_token_error_headers(response)
     assert issuer.issued == []
 
 
@@ -283,5 +304,7 @@ async def test_unconfigured_client_credentials_fail_closed_with_503(
     assert response.status_code == 503
     assert "access_token" not in _json_body(response)
     assert _CLIENT_CREDENTIAL not in response.text
-    assert _error_detail(response)
+    error, _ = _oauth_error(response)
+    assert error in {"temporarily_unavailable", "server_error"}, error
+    _assert_token_error_headers(response)
     assert issuer.issued == []

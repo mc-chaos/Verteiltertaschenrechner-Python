@@ -118,9 +118,11 @@ def _form(
 
 
 def _assert_error(response: httpx.Response, status_code: int, error: str) -> None:
-    """Prüft Status und einheitlichen Fehler-Body exakt."""
+    """Prüft Status, einheitlichen Fehler-Body und Nicht-Wiederverwendbarkeit."""
     assert response.status_code == status_code, response.text
     assert response.json() == {"error": error}
+    assert response.headers.get("cache-control") == "no-store"
+    assert response.headers.get("pragma") == "no-cache"
 
 
 def _public_key(response: httpx.Response) -> Any:
@@ -343,6 +345,40 @@ async def test_token_exchange_enforces_body_size_limit(padding: int, expected_st
 
 
 # ---------------------------------------------------------------------------
+# Aussteller ohne Prüffähigkeit: OAuth-Fehlerbody statt FastAPI-detail
+# ---------------------------------------------------------------------------
+
+
+class _NonVerifyingIssuer:
+    """Aussteller-Attrappe, die Subjekt-Tokens nicht prüfen kann."""
+
+    issuer = _ISSUER
+
+    def jwks(self) -> dict[str, Any]:
+        """Liefert eine leere Schlüsselmenge."""
+        return {"keys": []}
+
+
+async def test_token_exchange_unavailable_issuer_returns_oauth_error_503() -> None:
+    """Ohne Prüffähigkeit antwortet der Endpunkt 503 im OAuth-Fehlerformat."""
+    app = _app(cast(TokenIssuer, _NonVerifyingIssuer()))
+    token = _subject_token(_issuer())
+
+    async with _client(app) as client:
+        response = await client.post(_EXCHANGE_PATH, data=_form(token))
+
+    assert response.status_code == 503, response.text
+    body = response.json()
+    assert "detail" not in body, body
+    assert {"error", "error_description"} <= set(body), body
+    assert body["error"] in {"temporarily_unavailable", "server_error"}, body
+    description = body["error_description"]
+    assert isinstance(description, str) and description.strip(), body
+    assert response.headers.get("cache-control") == "no-store"
+    assert response.headers.get("pragma") == "no-cache"
+
+
+# ---------------------------------------------------------------------------
 # Rate-Limit am Token-Endpunkt (pro Subjekt-Claim)
 # ---------------------------------------------------------------------------
 
@@ -390,6 +426,8 @@ async def test_token_exchange_repeated_requests_over_limit_return_429() -> None:
 
     assert [response.status_code for response in allowed] == [200, 200, 200]
     assert denied.status_code == 429, denied.text
+    assert denied.headers.get("cache-control") == "no-store"
+    assert denied.headers.get("pragma") == "no-cache"
     retry_after = denied.headers.get("retry-after")
     assert retry_after is not None
     assert 1 <= int(retry_after) <= 60
