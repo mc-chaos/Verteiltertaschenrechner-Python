@@ -9,7 +9,7 @@
 | Python-Tests | `pytest` | calcops-API, Dispatch-Client und übrige Tests; `pyproject.toml` |
 | Shell | `shellcheck` | Hook + CI-Skripte |
 | Shell-Tests | `bats` | `tests/unit/*.bats` |
-| TOML | `taplo` | `taplo check pyproject.toml` |
+| TOML | `taplo` | `taplo check pyproject.toml uv.toml` |
 | YAML | `yamllint` | `.yamllint` |
 | JSON | `python3 -m json.tool` | pre-commit Hook |
 | Umgebung | `scripts/doctor.sh` | Exit `0` bei gesunder Basis |
