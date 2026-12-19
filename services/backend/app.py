@@ -82,6 +82,7 @@ _BEARER_CHALLENGE = 'Bearer realm="verteilter-taschenrechner", error="invalid_to
 _UNAUTHORIZED_STATUS = 401
 _FORBIDDEN_STATUS = 403
 _ALLOWED_ROLES = frozenset({"admin", "user"})
+_HTTP_TIMEOUT = httpx.Timeout(connect=0.4, read=0.8, write=0.8, pool=0.4)
 
 
 def _operator_from_body(body: bytes) -> str:
@@ -187,6 +188,12 @@ def create_backend_app(
     )
     tracer = provider.get_tracer(__name__)
     worker_tasks: set[asyncio.Task[None]] = set()
+    eager_http_client: httpx.AsyncClient | None = None
+    if token_exchanger is None and repository is not None and publisher is not None:
+        eager_http_client = httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+        token_exchanger = TokenExchangeClient.from_settings(
+            resolved_settings, client=eager_http_client
+        )
     worker: CalculationWorker | None = (
         CalculationWorker.from_settings(
             resolved_settings,
@@ -197,7 +204,7 @@ def create_backend_app(
             meter_provider=resolved_meter_provider,
             calculations_counter=calculations_counter,
             logger=logger,
-            token_exchanger=token_exchanger or TokenExchangeClient.from_settings(resolved_settings),
+            token_exchanger=token_exchanger,
         )
         if repository is not None and publisher is not None
         else None
@@ -209,7 +216,7 @@ def create_backend_app(
         current_settings = cast(BackendSettings, application.state.settings)
         pool = cast(asyncpg.Pool | None, application.state.pool)
         redis_client = cast(Redis | None, application.state.redis)
-        http_client: httpx.AsyncClient | None = None
+        http_client: httpx.AsyncClient | None = eager_http_client
         repository_instance = cast(
             CalculationRepositoryProtocol | None,
             application.state.repository,
@@ -250,9 +257,8 @@ def create_backend_app(
 
         active_worker = cast(CalculationWorker | None, application.state.worker)
         if active_worker is None:
-            http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=0.4, read=0.8, write=0.8, pool=0.4),
-            )
+            if http_client is None:
+                http_client = httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
             endpoints: dict[Operator, str] = {
                 "+": current_settings.calc_service_add_url,
                 "-": current_settings.calc_service_sub_url,

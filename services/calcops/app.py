@@ -37,12 +37,12 @@ from services.shared.otel import (
     configure_otel_metrics,
     ensure_otel_log_handler,
 )
+from services.shared.service_names import container_name
 from services.shared.version import API_VERSION
 
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _LOGGER_NAME = "calculator.calcops"
 _METER_NAME = "calculator.calcops"
-_CONTAINER_NAMES = {"+": "calc-add", "-": "calc-sub", "*": "calc-mul", "/": "calc-div"}
 _EXPECTED_FIELDS = frozenset({"operand_a", "operand_b"})
 _CALCOPS_AUDIENCE = "calcops"
 _INVOKE_SCOPE = "invoke"
@@ -171,7 +171,7 @@ def create_calcops_app(
     async def compute(request: Request) -> JSONResponse:
         """Prüft Bearer-Token, validiert die Operanden und liefert das Ergebnis."""
         operator = resolved_settings.operator
-        service_name = _CONTAINER_NAMES[operator]
+        service_name = container_name(operator)
 
         try:
             resolved_token_validator.validate(

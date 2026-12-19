@@ -8,6 +8,8 @@ import os
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from services.shared.service_names import compute_url
+
 
 class BackendSettings(BaseModel):
     """Unveränderliche Verbindungs- und Dienstparameter des Backends.
@@ -36,10 +38,10 @@ class BackendSettings(BaseModel):
     auth_issuer: str = "http://frontend:8000"
     otlp_grpc_endpoint: str | None = None
     soap_service_url: str = "http://backend:8001/ws/calculator"
-    calc_service_add_url: str = "http://calc-add:8002/compute"
-    calc_service_sub_url: str = "http://calc-sub:8002/compute"
-    calc_service_mul_url: str = "http://calc-mul:8002/compute"
-    calc_service_div_url: str = "http://calc-div:8002/compute"
+    calc_service_add_url: str = compute_url("+")
+    calc_service_sub_url: str = compute_url("-")
+    calc_service_mul_url: str = compute_url("*")
+    calc_service_div_url: str = compute_url("/")
     calc_client_max_attempts: int = Field(default=3, ge=1, le=3)
 
     @classmethod
@@ -88,21 +90,9 @@ class BackendSettings(BaseModel):
                 "BACKEND_SOAP_SERVICE_URL",
                 "http://backend:8001/ws/calculator",
             ),
-            calc_service_add_url=os.environ.get(
-                "CALC_SERVICE_ADD_URL",
-                "http://calc-add:8002/compute",
-            ),
-            calc_service_sub_url=os.environ.get(
-                "CALC_SERVICE_SUB_URL",
-                "http://calc-sub:8002/compute",
-            ),
-            calc_service_mul_url=os.environ.get(
-                "CALC_SERVICE_MUL_URL",
-                "http://calc-mul:8002/compute",
-            ),
-            calc_service_div_url=os.environ.get(
-                "CALC_SERVICE_DIV_URL",
-                "http://calc-div:8002/compute",
-            ),
+            calc_service_add_url=os.environ.get("CALC_SERVICE_ADD_URL", compute_url("+")),
+            calc_service_sub_url=os.environ.get("CALC_SERVICE_SUB_URL", compute_url("-")),
+            calc_service_mul_url=os.environ.get("CALC_SERVICE_MUL_URL", compute_url("*")),
+            calc_service_div_url=os.environ.get("CALC_SERVICE_DIV_URL", compute_url("/")),
             calc_client_max_attempts=calc_client_max_attempts,
         )

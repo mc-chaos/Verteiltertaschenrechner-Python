@@ -27,18 +27,12 @@ from services.backend.token_exchange import TokenExchangerProtocol
 from services.shared.decimal_math import format_decimal_fixed, format_utc_timestamp
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 from services.shared.otel import current_traceparent
+from services.shared.service_names import container_name
 
 _module_logger = logging.getLogger(__name__)
 
 _DISPATCH_SPAN_NAME = "calculator.dispatch"
 _ERROR_DETAIL = "Berechnung fehlgeschlagen"
-
-_SERVICE_BY_OPERATOR: dict[str, str] = {
-    "+": "calc-add",
-    "-": "calc-sub",
-    "*": "calc-mul",
-    "/": "calc-div",
-}
 
 
 class WorkerOverloadedError(RuntimeError):
@@ -220,7 +214,7 @@ class CalculationWorker:
             with self._tracer.start_as_current_span(_DISPATCH_SPAN_NAME) as span:
                 span.set_attribute("calculation.id", str(cmd.calculation_id))
                 span.set_attribute("calculation.operator", cmd.operator)
-                span.set_attribute("calculation.service", _SERVICE_BY_OPERATOR[cmd.operator])
+                span.set_attribute("calculation.service", container_name(cmd.operator))
                 async with self._semaphore:
                     succeeded = await self._execute(span, cmd, subject_token)
         finally:

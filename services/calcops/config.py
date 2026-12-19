@@ -9,15 +9,10 @@ from dataclasses import dataclass
 from typing import cast
 
 from services.shared.models import Operator
+from services.shared.service_names import otel_service_name
 
 _OPERATORS = frozenset({"+", "-", "*", "/"})
 _OPERATOR_ERROR = "CALC_OPERATOR muss genau einer der Werte +, -, * oder / sein."
-_OTEL_SERVICE_NAMES = {
-    "+": "calculator-add",
-    "-": "calculator-sub",
-    "*": "calculator-mul",
-    "/": "calculator-div",
-}
 
 
 @dataclass(frozen=True)
@@ -54,7 +49,7 @@ class CalcopsSettings:
         return cls(
             operator=operator,
             port=int(os.environ.get("CALC_PORT", "8002")),
-            service_name=os.environ.get("OTEL_SERVICE_NAME") or _OTEL_SERVICE_NAMES[operator],
+            service_name=os.environ.get("OTEL_SERVICE_NAME") or otel_service_name(operator),
             otlp_grpc_endpoint=otlp_endpoint or None,
             auth_jwks_url=os.environ.get(
                 "AUTH_JWKS_URL",
