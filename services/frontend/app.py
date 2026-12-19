@@ -15,7 +15,7 @@ import logging
 import math
 import secrets
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -221,12 +221,23 @@ def _unauthorized() -> HTTPException:
     )
 
 
-def _oauth_error(status_code: int, error: str) -> JSONResponse:
-    """Erzeugt einen einheitlichen OAuth-Fehlerbody ohne Details."""
+def _oauth_error(
+    status_code: int,
+    error: str,
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
+    """Erzeugt einen einheitlichen OAuth-Fehlerbody ohne Details.
+
+    Args:
+        status_code: HTTP-Status der Fehlerantwort.
+        error: OAuth-Fehlercode ohne interne Details.
+        headers: Optionale zusätzliche Antwort-Header, etwa ``Retry-After``.
+    """
+    merged_headers = {"Cache-Control": "no-store", **(headers or {})}
     return JSONResponse(
         status_code=status_code,
         content={"error": error},
-        headers={"Cache-Control": "no-store"},
+        headers=merged_headers,
     )
 
 
@@ -508,6 +519,7 @@ class FrontendServices:
     token_issuer: AccessTokenIssuer | None = None
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None
     login_rate_limiter: LoginRateLimiterProtocol | None = None
+    token_exchange_rate_limiter: OtlpRateLimiterProtocol | None = None
     db_pool: asyncpg.Pool | None = None
 
 
@@ -716,6 +728,7 @@ def create_frontend_app(
     token_issuer: AccessTokenIssuer | None = None,
     otlp_rate_limiter: OtlpRateLimiterProtocol | None = None,
     login_rate_limiter: LoginRateLimiterProtocol | None = None,
+    token_exchange_rate_limiter: OtlpRateLimiterProtocol | None = None,
     tracer_provider: TracerProvider | None = None,
     meter_provider: MeterProvider | None = None,
     logger_provider: LoggerProvider | None = None,
@@ -736,6 +749,10 @@ def create_frontend_app(
             wird er beim Start der Laufzeit erzeugt.
         login_rate_limiter: Optionaler Login-Limiter (Test-Injektion); sonst
             wird er beim Start der Laufzeit erzeugt.
+        token_exchange_rate_limiter: Optionaler Limiter für Token-Austausche
+            (Test-Injektion); ohne Angabe wird sofort ein
+            :class:`MintRateLimiter` mit Standardbudget erzeugt, damit der
+            Endpunkt auch ohne Lifespan (etwa unter ``ASGITransport``) begrenzt.
         tracer_provider: Optionaler TracerProvider; sonst wird einer erzeugt.
         meter_provider: Optionaler MeterProvider; sonst wird einer erzeugt.
         logger_provider: Optionaler LoggerProvider; sonst wird einer erzeugt.
@@ -789,6 +806,7 @@ def create_frontend_app(
         token_issuer=token_issuer,
         otlp_rate_limiter=otlp_rate_limiter,
         login_rate_limiter=login_rate_limiter,
+        token_exchange_rate_limiter=token_exchange_rate_limiter or MintRateLimiter(),
     )
     owns_runtime = all(
         dependency is None
@@ -802,6 +820,7 @@ def create_frontend_app(
             token_issuer,
             otlp_rate_limiter,
             login_rate_limiter,
+            token_exchange_rate_limiter,
         )
     )
 
@@ -947,6 +966,11 @@ def create_frontend_app(
     async def token_exchange(request: Request) -> JSONResponse:
         """Tauscht ein Backend-Access-Token gegen ein verengtes calcops-Token.
 
+        Nach erfolgreicher Prüfung von Signatur, Claims und Parametern zählt
+        jeder Austausch gegen das Budget des ``sub``-Claims; ein erschöpftes
+        Budget liefert ``429`` mit ``Retry-After``, ohne das bestehende
+        ``400``/``401``-Verhalten zu ändern.
+
         Args:
             request: Form-urlencoded RFC-8693-Request.
 
@@ -989,6 +1013,14 @@ def create_frontend_app(
         scope = _form_value(fields, "scope") or _TOKEN_EXCHANGE_SCOPE
         if scope != _TOKEN_EXCHANGE_SCOPE:
             return _oauth_error(400, "invalid_scope")
+        limiter = _require(services.token_exchange_rate_limiter, "Token-Exchange-Rate-Limiter")
+        retry_after = limiter.allow(str(claims["sub"]))
+        if retry_after is not None:
+            return _oauth_error(
+                429,
+                "temporarily_unavailable",
+                headers={"Retry-After": str(max(1, retry_after))},
+            )
         access_token = issuer.issue(
             subject=str(claims["sub"]),
             name=str(claims.get("name", "")),
