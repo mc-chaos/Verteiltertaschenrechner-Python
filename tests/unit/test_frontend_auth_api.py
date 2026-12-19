@@ -265,6 +265,24 @@ async def test_login_sets_session_and_csrf_cookies_for_valid_credentials() -> No
     assert "path=/" in csrf_cookie
 
 
+@pytest.mark.parametrize("sent", ["ADA", "Ada"])
+async def test_login_finds_user_regardless_of_username_case(sent: str) -> None:
+    """Jede Schreibweise des Namens meldet den vorhandenen Nutzer an."""
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    repository = FakeUserRepository([user])
+    app = _make_app(repository, FakeSessionStore(), FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/login",
+            json={"username": sent, "password": "geheim123"},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"user": {"name": "ada", "role": "admin"}}
+    assert repository.username_calls == ["ada"]
+
+
 async def test_login_sets_secure_cookies_for_forwarded_https() -> None:
     """``X-Forwarded-Proto: https`` des vertrauenswürdigen Proxys setzt ``Secure``.
 
@@ -467,7 +485,8 @@ async def test_login_rejects_sql_injection_like_credentials_uniformly(
     assert injected.json() == unknown.json()
     assert _LOGIN_FAILED in str(injected.json())
     assert store.created == []
-    assert repository.username_calls == [username, "zoe"]
+    # Das Repository erhält den kanonisierten Namen als Parameter, nie als SQL-Text.
+    assert repository.username_calls == [username.strip().lower(), "zoe"]
 
 
 @pytest.mark.parametrize(

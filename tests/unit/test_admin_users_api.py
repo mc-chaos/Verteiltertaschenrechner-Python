@@ -12,7 +12,7 @@ Session-Invalidierung des Zielnutzers.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -22,7 +22,7 @@ from fastapi import FastAPI
 from services.frontend.app import create_frontend_app
 from services.frontend.auth.passwords import verify_password
 from services.frontend.auth.sessions import SessionIdentity
-from services.frontend.auth.users import UserRecord
+from services.frontend.auth.users import UserRecord, UserRepository
 from tests.unit.support import settings as _settings
 
 _SESSION_COOKIE = "calc_session"
@@ -181,6 +181,60 @@ class FakeUserRepository:
         """Löscht einen Nutzer und meldet, ob er existierte."""
         self.delete_calls.append(user_id)
         return self._by_id.pop(user_id, None) is not None
+
+
+class CaseSensitiveUserPool:
+    """asyncpg-ähnlicher Pool mit exaktem UNIQUE wie das bisherige Schema.
+
+    Modelliert die Datenbank, nicht das Repository: Ein Insert mit anderer
+    Schreibweise kollidiert nur, wenn die Abfrage selbst ``lower(username)``
+    als Konfliktziel nennt.
+    """
+
+    def __init__(self, rows: Sequence[Mapping[str, object]] | None = None) -> None:
+        """Kopiert die Zeilen und initialisiert das Abfrageprotokoll."""
+        self.rows: list[dict[str, object]] = [dict(row) for row in (rows or [])]
+        self.queries: list[tuple[str, tuple[object, ...]]] = []
+
+    async def fetchrow(self, query: str, *args: object) -> dict[str, object] | None:
+        """Emuliert INSERT mit Konfliktziel sowie SELECT nach Name oder ID."""
+        self.queries.append((query, args))
+        compact = "".join(query.upper().split())
+        if "INSERT" in compact:
+            username = str(args[0])
+            case_insensitive = "LOWER(USERNAME)" in compact
+            conflict = any(
+                row["username"] == username
+                or (case_insensitive and str(row["username"]).casefold() == username.casefold())
+                for row in self.rows
+            )
+            if conflict:
+                return None
+            user_id = 100 + len(self.rows)
+            row: dict[str, object] = {
+                "id": user_id,
+                "user_id": user_id,
+                "username": username,
+                "role": str(args[2]),
+                "password_hash": str(args[1]),
+                "disabled": False,
+            }
+            self.rows.append(row)
+            return row
+        if "LOWER(USERNAME)" in compact:
+            wanted = str(args[0]).casefold()
+            return next(
+                (row for row in self.rows if str(row["username"]).casefold() == wanted),
+                None,
+            )
+        if "WHEREID=" in compact:
+            return next((row for row in self.rows if row["id"] == args[-1]), None)
+        return None
+
+    async def fetch(self, query: str, *args: object) -> Sequence[Mapping[str, object]]:
+        """Liefert alle Zeilen; die Admin-Liste braucht keine Filterung."""
+        self.queries.append((query, args))
+        return [dict(row) for row in self.rows]
 
 
 class FakeSessionStore:
@@ -474,6 +528,37 @@ async def test_create_user_with_existing_username_is_conflict() -> None:
 
     assert response.status_code == 409
     assert {record.user_id: record.username for record in repository.records} == before
+    assert store.deleted_users == []
+
+
+async def test_create_user_with_case_variant_username_is_conflict() -> None:
+    """Ein Name, der sich nur in Groß-/Kleinschreibung unterscheidet, ergibt 409."""
+    pool = CaseSensitiveUserPool(
+        [
+            {
+                "id": 7,
+                "user_id": 7,
+                "username": "admin",
+                "role": "admin",
+                "password_hash": "admin-hash",
+                "disabled": False,
+            }
+        ]
+    )
+    repository = UserRepository(pool)
+    store = FakeSessionStore(identity=_identity())
+    app = _make_app(repository, store)  # type: ignore[arg-type]
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/admin/users",
+            json={"username": "Admin", "password": "geheim123", "role": "user"},
+            headers={"X-CSRF-Token": _CSRF_SECRET},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+
+    assert response.status_code == 409
+    assert [row["username"] for row in pool.rows] == ["admin"]
     assert store.deleted_users == []
 
 

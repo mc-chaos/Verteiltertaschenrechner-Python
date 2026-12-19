@@ -213,6 +213,24 @@ async def test_created_at_index_drop_migration_is_applied_once() -> None:
     assert await apply_migrations(conn) == []
 
 
+async def test_users_username_lower_unique_index_migration_is_applied_once() -> None:
+    """Eine Migration erzwingt die Eindeutigkeit des Namens über ``lower(username)``."""
+    conn = FakeMigrationConnection()
+
+    await apply_migrations(conn)
+
+    index_sqls = [
+        sql
+        for sql in conn.executed_sql
+        if "UNIQUEINDEX" in "".join(sql.upper().split()).replace('"', "")
+        and "LOWER(USERNAME)" in "".join(sql.upper().split()).replace('"', "")
+    ]
+    assert len(index_sqls) == 1
+    assert "USERS" in index_sqls[0].upper()
+    # Idempotenz: die Version ist eingetragen, ein zweiter Lauf führt nichts aus.
+    assert await apply_migrations(conn) == []
+
+
 async def test_users_username_not_empty_check_migration_is_applied_once() -> None:
     """Eine Migration erzwingt per CHECK, dass der Nutzername nicht leer ist."""
     conn = FakeMigrationConnection()

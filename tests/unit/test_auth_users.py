@@ -232,6 +232,37 @@ async def test_create_trims_username() -> None:
     assert pool.queries[0][1][0] == "bob"
 
 
+async def test_create_stores_username_canonically_lowercased() -> None:
+    """Der Nutzername wird kanonisch (kleingeschrieben) gespeichert."""
+    users = _users()
+    pool = FakeUserPool()
+    repository = users.UserRepository(pool)
+
+    record = await repository.create("  Admin  ", "argon2id-hash", "user")
+
+    assert pool.queries[0][1] == ("admin", "argon2id-hash", "user")
+    assert record is not None
+    assert record.username == "admin"
+    assert "admin" in pool.rows
+
+
+async def test_create_rejects_case_variant_duplicate() -> None:
+    """Ein Name, der sich nur in der Schreibweise unterscheidet, ist ein Konflikt.
+
+    Der Admin-Endpunkt bildet ``None`` auf ``409`` ab (siehe
+    ``test_admin_users_api``); hier wird der Konflikt selbst geprüft.
+    """
+    users = _users()
+    pool = FakeUserPool({"admin": _row(username="admin", password_hash="alter-hash")})
+    repository = users.UserRepository(pool)
+
+    record = await repository.create("Admin", "neuer-hash", "user")
+
+    assert record is None
+    assert list(pool.rows) == ["admin"]
+    assert pool.rows["admin"]["password_hash"] == "alter-hash"
+
+
 # ---------------------------------------------------------------------------
 # Admin-Verwaltung: list_all, update, delete
 # ---------------------------------------------------------------------------
