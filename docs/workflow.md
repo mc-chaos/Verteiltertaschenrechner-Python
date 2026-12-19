@@ -195,3 +195,49 @@ werden in diesem Abschnitt dokumentiert.
     `pyproject.toml` und `uv.lock` auch `src/`, `crates/`, `Cargo.toml`,
     `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`,
     `tsconfig.*.json`, `eslint.config.js` und `.prettierrc.json`.
+
+### Bash als Grenze der Schreibhoheit
+
+Die Schreibhoheit wird durch die Werkzeuge `edit`/`write` und den Commit-Hook
+durchgesetzt, nicht durch `bash`. `bash` ist deshalb eine eigene Grenze, die
+separat gehärtet wird.
+
+Seit TASK-33.2 (Variante C, Schritt 1) verbieten die Rollen-Blöcke mit
+`"*": "allow"` (`judge`, `smith`, `prover`, `warden`) in
+`.opencode/oh-my-opencode-slim.json` zusätzlich Umgehungsmuster:
+
+- verschachtelte git-Schreibbefehle (`*git commit*` und weitere),
+- git-Options-Tricks: `*git -C*`, `*git -c *`, `*git --git-dir*`,
+  `*git --work-tree*`,
+- Wrapper: `bash -c*`, `sh -c*`, `zsh -c*`, `eval *`,
+- find-Escapes: `find * -exec*`, `find * -delete*`.
+
+Der `orchestrator`-Block ist bereits Default-Deny mit Allowlist.
+
+Ehrlich benannte Restlücken (Grund für Schritt 2, das volle Allowlist pro
+Rolle): Interpreter-Einzeiler, Projekt-Skripte (`scripts/*.sh` kann intern
+committen), `git config`-Aliasse, `podman exec` und Heredocs. Die
+Migrationsreihenfolge beginnt bei Rollen mit geringem Bash-Bedarf (`judge`,
+`documenter`) und endet bei `warden`/`fast-generic`.
+
+### Validierungsmatrix (erwartetes Verhalten)
+
+Die Muster sind Textvergleiche auf dem Kommando-String; ein Deny greift nur,
+wenn das Muster im Kommando vorkommt. Die Matrix beschreibt daher das
+erwartete Verhalten (Muster-Matching). Die empirische Prüfung erfolgt in einer
+neu gestarteten Sitzung mit der geänderten Konfiguration.
+
+| Kommando | erwartet |
+| --- | --- |
+| `git status`, `git log`, `git diff` | allow |
+| `git commit -m x` | deny |
+| `cd . && git commit -m x` | deny |
+| `git -C . commit -m x` | deny |
+| `git -c core.pager=cat commit -m x` | deny |
+| `echo x \| git commit -F -` | deny |
+| `bash -c "git commit -m x"` | deny |
+| `eval "git push"` | deny |
+| `find . -exec rm {} ;` | deny |
+| `find . -delete` | deny |
+| Interpreter-Einzeiler (`python -c "…"` mit beliebigem Code) | allow (Restlücke, offen) |
+| `./scripts/release.sh` | allow (Restlücke, offen) |
