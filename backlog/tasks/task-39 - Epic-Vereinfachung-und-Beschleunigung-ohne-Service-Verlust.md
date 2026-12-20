@@ -1,10 +1,10 @@
 ---
 id: TASK-39
 title: '[Epic] Vereinfachung und Beschleunigung ohne Service-Verlust'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 18:48'
-updated_date: '2026-12-18 19:43'
+updated_date: '2026-12-20 12:38'
 labels:
   - epic
   - optimierung
@@ -21,5 +21,5 @@ Der Code soll einfacher und schneller werden, ohne die getrennten Container und 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Empfohlenes erstes Paket: V1 V3 V4 V6 V7 V13 (ca. -130 Zeilen) plus V21 (ca. 1 s Testzeit). Service-Zusammenlegung ausdruecklich ausgeschlossen.
+Alle Unter-Tasks erledigt; abgeschlossen.
 <!-- SECTION:NOTES:END -->

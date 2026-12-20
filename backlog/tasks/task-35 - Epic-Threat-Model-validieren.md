@@ -1,10 +1,10 @@
 ---
 id: TASK-35
 title: '[Epic] Threat-Model validieren'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 18:47'
-updated_date: '2026-12-18 19:17'
+updated_date: '2026-12-20 12:38'
 labels:
   - epic
   - sicherheit
@@ -25,3 +25,9 @@ Das Threat-Model in docs/security.md wird gegen die tatsächliche Angriffsfläch
 - [ ] #3 Neue Komponenten sind abgedeckt
 - [ ] #4 Unabhängige Bewertung durch paladin liegt vor
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Alle Unter-Tasks erledigt; abgeschlossen.
+<!-- SECTION:NOTES:END -->

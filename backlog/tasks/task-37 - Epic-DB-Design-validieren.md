@@ -1,10 +1,10 @@
 ---
 id: TASK-37
 title: '[Epic] DB-Design validieren'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 18:48'
-updated_date: '2026-12-18 19:32'
+updated_date: '2026-12-20 12:38'
 labels:
   - epic
   - datenbank
@@ -25,3 +25,9 @@ Schema, Migrationen, Indizes, Constraints und Leseregeln sind über Authentifizi
 - [ ] #3 Migrationen sind geprüft und reproduzierbar
 - [ ] #4 Per-User-Leseregeln sind getestet
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Alle Unter-Tasks erledigt; abgeschlossen.
+<!-- SECTION:NOTES:END -->

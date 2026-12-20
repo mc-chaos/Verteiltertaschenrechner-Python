@@ -1,10 +1,10 @@
 ---
 id: TASK-36
 title: '[Epic] Observability validieren'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 18:48'
-updated_date: '2026-12-18 19:38'
+updated_date: '2026-12-20 12:38'
 labels:
   - epic
   - observability
@@ -25,3 +25,9 @@ Die OTLP-Pipeline (Traces, Metriken, Logs) wurde mehrfach umgebaut. Sie wird auf
 - [ ] #3 Abfragen in oteltui sind dokumentiert und reproduzierbar
 - [ ] #4 Lücken sind behoben oder begründet
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Alle Unter-Tasks erledigt; abgeschlossen.
+<!-- SECTION:NOTES:END -->

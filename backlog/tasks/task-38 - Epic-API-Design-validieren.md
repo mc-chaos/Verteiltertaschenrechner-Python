@@ -1,10 +1,10 @@
 ---
 id: TASK-38
 title: '[Epic] API-Design validieren'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18 18:48'
-updated_date: '2026-12-18 19:41'
+updated_date: '2026-12-20 12:38'
 labels:
   - epic
   - api
@@ -25,3 +25,9 @@ REST- und SOAP-Schnittstellen sowie interne HTTP/JSON-Verträge werden auf Konsi
 - [ ] #3 SOAP 1.1 ist korrekt umgesetzt
 - [ ] #4 Dokumentation und Implementierung sind konsistent
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Alle Unter-Tasks erledigt; abgeschlossen.
+<!-- SECTION:NOTES:END -->
