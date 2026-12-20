@@ -206,36 +206,34 @@ Die Schreibhoheit wird durch die Werkzeuge `edit`/`write` und den Commit-Hook
 durchgesetzt, nicht durch `bash`. `bash` ist deshalb eine eigene Grenze, die
 separat gehärtet wird.
 
-Die Rollen-Blöcke in `.opencode/oh-my-opencode-slim.json` nutzen zwei
-Strukturen:
+Alle Rollen-Blöcke in `.opencode/oh-my-opencode-slim.json` – `orchestrator`,
+`judge`, `prover`, `smith` und `warden` – nutzen Default-Deny mit Allowlist
+(`"*": "deny"` plus Allows).
 
-- **B-Modus** (`"*": "allow"` mit Deny-Liste): `smith`, `prover`, `judge` und
-  `warden`. Die Deny-Liste verbietet Schreibbefehle und Umgehungsvektoren:
-  - verschachtelte git-Schreibbefehle (`*git commit*` und weitere),
-  - git-Options-Tricks: `*git -C*`, `*git -c *`, `*git --git-dir*`,
-    `*git --work-tree*`,
-  - Wrapper: `bash -c*`, `sh -c*`, `zsh -c*`, `eval *`,
-  - find-Escapes: `find * -exec*`, `find * -delete*`,
-  - `rm`, `sed -i`, `tee`, `cp`, `mv`.
-- **A-Modus** (Default-Deny mit Allowlist, `"*": "deny"` plus Allows):
-  `orchestrator`. Das funktioniert in der Hauptsitzung nachweislich
-  (`git status` erlaubt, `ls` verweigert).
+Voraussetzung war ein Host-Reload: Vor dem Reload sperrte die
+Default-Deny-Struktur in Subagenten-Sitzungen alle Shell-Kommandos; nach dem
+Reload funktionieren die erlaubten Kommandos.
 
-Experiment-Befund (belegt): In Subagenten-Sitzungen sperrte dieselbe
-A-Struktur (`"*": "deny"` plus Allows) alle Shell-Kommandos – auch `git status`,
-`pytest` und `shellcheck` –, während der B-Modus im Subagenten funktionierte
-(warden-Probe: alle vier geprüften Kommandos Exit 0). Die Migration von
-`judge` und `prover` auf den A-Modus wurde deshalb zurückgenommen.
+Probes (belegt):
 
-Offen: Ob eine A-Struktur für Subagenten erst nach einem Host-Neustart oder
-einer neuen Generation greift, ist ungeklärt; die `judge`-Sonde blieb auch nach
-dem Rückbau gesperrt (vermutlich eine zwischengespeicherte Generation). Nächster
-Schritt: nach Host-Neustart erneut prüfen. `TASK-33.2` bleibt deshalb offen
-(Schritt 2 nicht abgeschlossen).
+- `judge`: `git status`, `pytest` und `shellcheck` erlaubt; `git branch`
+  verweigert.
+- `prover`: `pytest`, `ruff`, `pyright`, `git status`, `git log`, `find` und
+  `head` erlaubt; `git commit` verweigert.
+- `smith`: `pytest`, `ruff`, `pyright`, `uv --version` und `ls` erlaubt;
+  `git add` verweigert.
+- `warden`: `podman ps`, `sed -n`, `pytest` und `shellcheck` erlaubt; `sed -i`
+  und `git commit` verweigert; `.gitignore` unverändert.
 
-Ehrlich benannte Restlücken des Allowlist-Ansatzes (A-Modus):
-Interpreter-Einzeiler, Projekt-Skripte (`scripts/*.sh` kann intern committen),
-`git config`-Aliasse, `podman exec` und Heredocs.
+Beobachtung: Die Engine lässt einzelne harmlose Lesebefehle (z. B. `ls`) auch
+zu, wenn sie nicht explizit in der Allowlist stehen. Die Allowlist ist damit
+eine Obergrenze für Schreib- und Wirkbefehle, keine vollständige Positivliste.
+
+Restlücken bleiben: Interpreter-Einzeiler, Projekt-Skripte (`scripts/*.sh` kann
+intern committen) und Heredocs. Gehärtet wird weiter über Denies und die
+Rollen-Schreibhoheit.
+
+`TASK-33.2` ist damit abgeschlossen.
 
 Praktischer Befund aus einem echten Gate-Lauf (TASK-34.12, PASS):
 
