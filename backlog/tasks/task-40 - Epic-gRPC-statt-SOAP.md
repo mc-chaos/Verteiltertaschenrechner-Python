@@ -1,10 +1,10 @@
 ---
 id: TASK-40
 title: '[Epic] gRPC statt SOAP'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-21 20:28'
-updated_date: '2026-12-21 21:45'
+updated_date: '2026-12-21 21:47'
 labels:
   - direktive-2026-12-21
 milestone: m-1
