@@ -22,7 +22,7 @@ import shutil
 import socket
 import subprocess
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypedDict, cast
@@ -66,10 +66,25 @@ def _resolve_main_root() -> Path:
 MAIN_ROOT = _resolve_main_root()
 TMP_ROOT = MAIN_ROOT / "tmp"
 CHROMIUM_PROFILE = TMP_ROOT / "ce2e"
-BASE_URL = os.environ.get(
-    "CALC_E2E_BASE_URL",
-    f"http://localhost:{os.environ.get('WEBUI_PORT', '8080')}",
-)
+DEFAULT_WEBUI_PORT = "8110"
+
+
+def _base_url_from_environment(environ: Mapping[str, str]) -> str:
+    """Löst die E2E-Basis-URL auf; ohne Override gilt der WebUI-Standardport.
+
+    Args:
+        environ: Umgebung mit optionalem ``CALC_E2E_BASE_URL`` und ``WEBUI_PORT``.
+
+    Returns:
+        Vollständige Basis-URL der WebUI.
+    """
+    return environ.get(
+        "CALC_E2E_BASE_URL",
+        f"http://localhost:{environ.get('WEBUI_PORT', DEFAULT_WEBUI_PORT)}",
+    )
+
+
+BASE_URL = _base_url_from_environment(os.environ)
 CALCULATIONS = [
     ("2", "+", "3", "5"),
     ("9", "-", "4", "5"),
@@ -416,6 +431,11 @@ def _install_otlp_export_recorder(page: Page) -> list[OtlpExport]:
 
     page.on("response", record)
     return exports
+
+
+def test_base_url_defaults_to_webui_port_8110() -> None:
+    """Ohne ``WEBUI_PORT``/``CALC_E2E_BASE_URL`` zielt die E2E-Suite auf Port 8110."""
+    assert _base_url_from_environment({}) == "http://localhost:8110"
 
 
 @pytest.mark.e2e

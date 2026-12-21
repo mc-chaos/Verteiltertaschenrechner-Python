@@ -407,6 +407,19 @@ EOF
   [ "${otlp_tls_dir}" != "./tmp/otlp-tls" ]
 }
 
+@test "stack-up.sh --init-local-secrets schreibt WEBUI_PORT=8110 in die Vorlage" {
+  sandbox="${TMPDIR}/stack-up-webui-port"
+  _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
+
+  _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
+  [ "$status" -eq 0 ]
+
+  secrets="${sandbox}/config/local-secrets.conf"
+  run grep -qx 'WEBUI_PORT=8110' "${secrets}"
+  [ "$status" -eq 0 ]
+}
+
 @test "stack-up.sh --init-local-secrets ueberschreibt vorhandene TLS-Zertifikate nicht" {
   sandbox="${TMPDIR}/stack-up-cert-idempotent"
   _make_stack_sandbox "${sandbox}"

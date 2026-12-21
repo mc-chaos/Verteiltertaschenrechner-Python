@@ -457,6 +457,55 @@ def test_login_form_labels_inputs_and_masks_password() -> None:
     assert 'type="password"' in opening_tag_for_id(html, "login-password")
 
 
+def _section_span(markup: str, element_id: str) -> tuple[int, int]:
+    """Liefert Anfang und Ende des ``<section id=...>``-Elements.
+
+    Args:
+        markup: Vollständiger HTML-Text.
+        element_id: Wert des gesuchten ``id``-Attributs.
+
+    Returns:
+        Tupel aus Startposition des öffnenden Tags und Endposition nach dem
+        zugehörigen Schluss-Tag.
+    """
+    start = markup.index(f'<section id="{element_id}"')
+    depth = 0
+    for tag in re.finditer(r"<section\b|</section>", markup[start:]):
+        if tag.group(0) == "</section>":
+            depth -= 1
+            if depth == 0:
+                return start, start + tag.end()
+        else:
+            depth += 1
+    raise AssertionError(f"Section {element_id!r} ist nicht geschlossen")
+
+
+def test_project_name_is_always_visible_in_page_shell() -> None:
+    """Prüft den Projektnamen "Python" dauerhaft sichtbar außerhalb der Ansichten."""
+    html = read_webui_asset("static/index.html")
+
+    badge = re.search(
+        r"<(?P<tag>[a-zA-Z][a-zA-Z0-9-]*)\b(?P<attrs>[^>]*\bid=\"project-name\"[^>]*)>"
+        r"(?P<text>.*?)</(?P=tag)>",
+        html,
+        re.DOTALL,
+    )
+    assert badge is not None, "Element mit id=project-name fehlt"
+    assert badge.group("text").strip() == "Python"
+    assert re.search(r"\bhidden\b", badge.group("attrs")) is None, (
+        "Projekt-Badge darf nicht versteckt sein"
+    )
+
+    page_shell = re.search(r'class="[^"]*\bpage-shell\b[^"]*"', html)
+    assert page_shell is not None, ".page-shell fehlt"
+    assert badge.start() > page_shell.start(), "Projekt-Badge muss in .page-shell stehen"
+    for view_id in ("login-view", "app-view"):
+        view_start, view_end = _section_span(html, view_id)
+        assert not view_start <= badge.start() < view_end, (
+            f"Projekt-Badge darf nicht in #{view_id} stehen"
+        )
+
+
 def test_app_js_bootstraps_session_and_authenticates() -> None:
     """Prüft Session-Initialisierung sowie Login- und Logout-Aufrufe."""
     app = read_webui_asset("static/app.js")
