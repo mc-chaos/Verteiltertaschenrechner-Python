@@ -8,11 +8,11 @@ from typing import Any, cast
 
 from services.frontend.app import create_frontend_app
 from tests.unit.support import (
+    FakeGrpcClient,
     FakeMqReader,
     FakeOtelGateway,
     FakeRecentReader,
     FakeSessionStore,
-    FakeSoapClient,
     FakeUserRepository,
     client,
     frontend_settings,
@@ -40,7 +40,7 @@ async def test_jwks_without_bound_issuer_is_unavailable() -> None:
     """Ohne gebundenen Aussteller antwortet der Endpunkt fail-closed mit 503."""
     app = create_frontend_app(
         settings=frontend_settings(),
-        soap_client=FakeSoapClient(),
+        grpc_client=FakeGrpcClient(),
         mq_reader=FakeMqReader(),
         recent_reader=FakeRecentReader(),
         otel_gateway=FakeOtelGateway(),

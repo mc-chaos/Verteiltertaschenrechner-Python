@@ -8,7 +8,6 @@ from collections.abc import Awaitable, Callable
 from typing import cast
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
-import httpx
 import pytest
 import redis.asyncio as redis_asyncio
 from opentelemetry.sdk.trace import TracerProvider
@@ -19,15 +18,15 @@ from services.frontend.app import (
     create_frontend_app,
 )
 from services.frontend.config import FrontendSettings
-from services.frontend.soap_client import BackendSoapClient
+from services.frontend.grpc_client import BackendGrpcClient
 from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.otel import AsyncTcpRelay
 from tests.unit.support import (
+    FakeGrpcClient,
     FakeMqReader,
     FakeOtelGateway,
     FakeRecentReader,
     FakeSessionStore,
-    FakeSoapClient,
     FakeUserRepository,
     default_identity,
     issuer,
@@ -131,10 +130,9 @@ async def test_start_runtime_starts_relay_and_configures_clients(
         assert relay is not None
         assert relay.bound_port > 0
 
-        soap = cast(BackendSoapClient, services.soap_client)
-        assert isinstance(soap.http_client.timeout, httpx.Timeout)
-        assert soap.http_client.timeout.connect == 1.0
-        assert soap.http_client.timeout.read == 2.0
+        grpc_client = cast(BackendGrpcClient, services.grpc_client)
+        assert isinstance(grpc_client, BackendGrpcClient)
+        assert grpc_client.channel is not None
         assert pool_factory.max_connections == 32
         assert pool_factory.decode_responses is True
         assert pool_kwargs["min_size"] == 1
@@ -228,7 +226,7 @@ async def test_lifespan_seeds_configured_users_once() -> None:
     )
     app = create_frontend_app(
         settings=settings,
-        soap_client=FakeSoapClient(),
+        grpc_client=FakeGrpcClient(),
         mq_reader=FakeMqReader(),
         recent_reader=FakeRecentReader(),
         otel_gateway=FakeOtelGateway(),

@@ -22,11 +22,11 @@ from opentelemetry.sdk.trace import TracerProvider
 from services.frontend.app import create_frontend_app
 from services.frontend.config import FrontendSettings
 from tests.unit.support import (
+    FakeGrpcClient,
     FakeMqReader,
     FakeOtelGateway,
     FakeRecentReader,
     FakeSessionStore,
-    FakeSoapClient,
     FakeUserRepository,
     default_identity,
     issuer,
@@ -357,7 +357,7 @@ def _app_with_session_store(store: FakeSessionStore) -> Any:
             enable_trace_export=False,
             enable_instrumentation=False,
         ),
-        soap_client=FakeSoapClient(),
+        grpc_client=FakeGrpcClient(),
         mq_reader=FakeMqReader(),
         recent_reader=FakeRecentReader(),
         otel_gateway=FakeOtelGateway(),

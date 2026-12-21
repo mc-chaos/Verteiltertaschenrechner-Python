@@ -15,11 +15,11 @@ from services.frontend.app import create_frontend_app
 from services.frontend.mq_reader import ResultTimeoutError
 from services.frontend.otel_gateway import CollectorStatus
 from tests.unit.support import (
+    FakeGrpcClient,
     FakeMqReader,
     FakeOtelGateway,
     FakeRecentReader,
     FakeSessionStore,
-    FakeSoapClient,
     FakeUserRepository,
     client,
     default_identity,
@@ -61,7 +61,7 @@ async def test_frontend_records_custom_metrics_and_structured_logs() -> None:
     logger_provider.add_log_record_processor(SimpleLogRecordProcessor(log_exporter))
     app = create_frontend_app(
         settings=frontend_settings(),
-        soap_client=FakeSoapClient(),
+        grpc_client=FakeGrpcClient(),
         mq_reader=FakeMqReader(),
         recent_reader=FakeRecentReader(),
         otel_gateway=FakeOtelGateway(),
@@ -101,7 +101,7 @@ async def test_frontend_records_timeout_outcome_metric() -> None:
     meter_provider = MeterProvider(metric_readers=[reader])
     app = create_frontend_app(
         settings=frontend_settings(),
-        soap_client=FakeSoapClient(),
+        grpc_client=FakeGrpcClient(),
         mq_reader=FakeMqReader(error=ResultTimeoutError("kein Ergebnis")),
         recent_reader=FakeRecentReader(),
         otel_gateway=FakeOtelGateway(),
