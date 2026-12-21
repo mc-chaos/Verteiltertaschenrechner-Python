@@ -4,7 +4,7 @@
 # Frameworks: shellcheck, podman-compose, pytest, playwright
 #
 # Baut den kompletten Stack frisch auf, fuehrt die Playwright-E2E-Suite gegen
-# http://localhost:8110 aus und baut den Stack per trap wieder ab. Mit
+# https://localhost:8110 aus und baut den Stack per trap wieder ab. Mit
 # --keep-up bleibt der Stack nach dem Lauf stehen.
 set -euo pipefail
 

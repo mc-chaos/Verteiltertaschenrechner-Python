@@ -67,6 +67,8 @@ services:
     networks:
       - edge_net
     <<: [*read-only, *security]
+    volumes:
+      - ${WEBUI_TLS_DIR:-./tmp/webui-tls}:/etc/nginx/tls:ro,Z
     depends_on:
       frontend:
         condition: service_healthy

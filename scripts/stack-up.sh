@@ -240,6 +240,44 @@ EOF
   install -m 600 "${server_key}" "${server_dir}/"
 }
 
+# Erzeugt ein selbstsigniertes TLS-Zertifikat fuer die WebUI unter
+# ${WEBUI_TLS_DIR}. Ein vorhandenes, noch ausreichend gueltiges Zertifikat wird
+# wiederverwendet; sonst werden Zertifikat und Schluessel neu erzeugt (30 Tage).
+# WEBUI_TLS_DIR wird an podman-compose exportiert, damit der Mount auch aus
+# einem verlinkten Worktree auf das Haupt-Checkout zeigt.
+ensure_webui_tls() {
+  local tls_dir="${WEBUI_TLS_DIR}"
+  local key_name="server.key"
+  local crt_name="server.crt"
+  local server_key="${tls_dir}/${key_name}"
+  local server_crt="${tls_dir}/${crt_name}"
+  local renew_threshold=86400
+  local validity_days=30
+
+  if ! command -v openssl >/dev/null 2>&1; then
+    printf 'WARNUNG: openssl fehlt; WebUI-TLS-Dateien unter %s wurden nicht erzeugt.\n' \
+      "${tls_dir}" >&2
+    return 0
+  fi
+  mkdir -p "${tls_dir}"
+
+  # Zertifikat nur behalten, solange es noch ausreichend gueltig ist.
+  if [[ -f "${server_key}" && -f "${server_crt}" ]] &&
+    openssl x509 -in "${server_crt}" -noout \
+      -checkend "${renew_threshold}" >/dev/null 2>&1; then
+    :
+  else
+    rm -f "${server_key}" "${server_crt}"
+    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "${validity_days}" \
+      -keyout "${server_key}" -out "${server_crt}" \
+      -subj '/CN=localhost' \
+      -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' >/dev/null 2>&1
+  fi
+
+  chmod 600 "${server_key}"
+  chmod 644 "${server_crt}"
+}
+
 # Best-effort: Besitz fuer den Collector-User und SELinux-Label setzen.
 # Fehler werden nur gewarnt, damit der lokale Start nicht daran scheitert.
 grant_otlp_tls_access() {
@@ -329,10 +367,12 @@ fi
 # Compose loest relative Mounts aber gegen das Verzeichnis der Compose-Datei
 # auf; der absolute Pfad vereinheitlicht beide Wurzeln.
 export OTLP_TLS_DIR="${TMPDIR}/otlp-tls"
+export WEBUI_TLS_DIR="${TMPDIR}/webui-tls"
 
 compose_args=(-f "${COMPOSE_FILE}" -p "${PROJECT_NAME}")
 ensure_otlp_tls
 grant_otlp_tls_access "${OTLP_TLS_DIR}"
+ensure_webui_tls
 up_args=(up -d)
 if [[ "${rebuild}" == true ]]; then
   up_args+=(--build)
@@ -340,13 +380,13 @@ fi
 printf 'Starte Stack mit podman-compose (Projekt %s) ...\n' "${PROJECT_NAME}"
 podman-compose "${compose_args[@]}" "${up_args[@]}"
 
-printf 'Warte bis zu %s s auf http://localhost:%s/api/health ...\n' \
+printf 'Warte bis zu %s s auf https://localhost:%s/api/health ...\n' \
   "${health_timeout}" "${WEBUI_PORT}"
 deadline=$((SECONDS + health_timeout))
 while ((SECONDS < deadline)); do
-  if curl --fail --silent --show-error --max-time 2 \
-    "http://localhost:${WEBUI_PORT}/api/health" >/dev/null 2>&1; then
-    printf 'Stack ist bereit: http://localhost:%s\n' "${WEBUI_PORT}"
+  if curl --fail --silent --show-error --max-time 2 -k \
+    "https://localhost:${WEBUI_PORT}/api/health" >/dev/null 2>&1; then
+    printf 'Stack ist bereit: https://localhost:%s\n' "${WEBUI_PORT}"
     podman-compose "${compose_args[@]}" ps
     exit 0
   fi
