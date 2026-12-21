@@ -42,7 +42,9 @@ unter [`docs/index.md`](docs/index.md).
   `# Linting: ...`, `# Testing: ...`, `# Frameworks: ...`.
 - **Sicherheit:** Keine Secrets oder rohen IP-Adressen im Repository. Versioniert
   wird nur `config/env-template`; lokale Werte stehen in der ignorierten Datei
-  `config/local-secrets.conf`. XML wird ausschließlich mit `defusedxml` geparst.
+  `config/local-secrets.conf`. Der interne Vertrag ist gRPC/protobuf (ADR-013);
+  SOAP/XML wird nicht mehr verarbeitet – falls fremdes XML hinzukommt,
+  ausschließlich mit `defusedxml` parsen.
 - **Sprache:** Dokumentation und Fehlermeldungen auf Deutsch, Code-Bezeichner und
   Commit-Typen auf Englisch (Conventional Commits).
 - **Bus-Kommunikation:** Der Agent-Bus ist die gemeinsame Ablage für Nachrichten
