@@ -10,6 +10,9 @@ auf 8080. Die Dateien werden nur gelesen, kein Podman oder Netzwerk benötigt.
 
 import re
 from pathlib import Path
+from typing import Any, cast
+
+import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,6 +36,43 @@ def test_compose_maps_webui_onto_host_port_8110_by_default() -> None:
     assert "${LOOPBACK_BIND:-127.0.0.1}:${WEBUI_PORT:-8110}:8080" in compose, (
         "webui muss standardmäßig auf Host-Port 8110 veröffentlichen; "
         "der interne Nginx-Port bleibt 8080"
+    )
+
+
+def test_compose_mounts_webui_tls_directory_read_only() -> None:
+    """Prüft, dass webui das TLS-Verzeichnis schreibgeschützt einbindet."""
+    compose = cast("dict[str, Any]", yaml.safe_load(read_project_file("podman-compose.yml")))
+    webui = cast("dict[str, Any]", compose["services"]["webui"])
+    volumes = cast("list[object]", webui.get("volumes", []))
+
+    assert any(
+        isinstance(volume, str) and "WEBUI_TLS_DIR" in volume and ":/etc/nginx/tls:ro" in volume
+        for volume in volumes
+    ), f"webui bindet kein TLS-Verzeichnis read-only ein: {volumes!r}"
+
+
+def test_e2e_base_url_defaults_to_https() -> None:
+    """Prüft, dass die E2E-Suite ohne Override auf HTTPS zielt."""
+    e2e = read_project_file("tests/e2e/test_stack_playwright.py")
+    default = re.search(
+        r'environ\.get\(\s*"CALC_E2E_BASE_URL",\s*f"([^"]+)"',
+        e2e,
+    )
+
+    assert default is not None, "E2E-Basis-URL lässt sich nicht aus der Umgebung auflösen"
+    assert default.group(1).startswith("https://localhost:"), (
+        f"E2E-Basis-URL ist nicht HTTPS: {default.group(1)!r}"
+    )
+
+
+def test_e2e_browser_context_ignores_self_signed_https_errors() -> None:
+    """Prüft, dass Playwright das selbstsignierte WebUI-Zertifikat akzeptiert."""
+    e2e = read_project_file("tests/e2e/test_stack_playwright.py")
+    launch = re.search(r"launch_persistent_context\((.*?)\n\s*\)", e2e, re.DOTALL)
+
+    assert launch is not None, "launch_persistent_context-Aufruf nicht gefunden"
+    assert "ignore_https_errors=True" in launch.group(1), (
+        "Playwright-Kontext muss ignore_https_errors=True setzen"
     )
 
 

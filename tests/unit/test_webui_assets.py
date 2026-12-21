@@ -175,6 +175,19 @@ def test_nginx_loads_otel_and_defines_read_only_runtime_settings() -> None:
         assert required_directive in config
 
 
+def test_nginx_serves_webui_only_over_tls() -> None:
+    """Prüft den einzigen TLS-Listener samt Zertifikatspfaden und Protokollversionen."""
+    config = read_webui_asset("nginx.conf")
+
+    assert "listen 8080 ssl;" in config
+    assert "ssl_certificate /etc/nginx/tls/server.crt;" in config
+    assert "ssl_certificate_key /etc/nginx/tls/server.key;" in config
+    assert "ssl_protocols TLSv1.2 TLSv1.3;" in config
+    assert re.search(r"listen\s+8080\s*;", config) is None, (
+        "Nginx darf die WebUI nicht unverschlüsselt auf 8080 anbieten"
+    )
+
+
 def test_html_exposes_otel_traceparent_meta_placeholder() -> None:
     """Prüft den leeren Meta-Platzhalter, den Nginx pro Request befüllt."""
     html = read_webui_asset("static/index.html")

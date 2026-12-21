@@ -420,6 +420,70 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "stack-up.sh erzeugt selbstsigniertes WebUI-Zertifikat unter tmp/webui-tls" {
+  sandbox="${TMPDIR}/stack-up-webui-tls"
+  _make_stack_sandbox "${sandbox}"
+
+  _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
+  [ "$status" -eq 0 ]
+
+  tls_dir="${sandbox}/tmp/webui-tls"
+  [ -f "${tls_dir}/server.crt" ]
+  [ -f "${tls_dir}/server.key" ]
+
+  run openssl x509 -in "${tls_dir}/server.crt" -noout
+  [ "$status" -eq 0 ]
+
+  san="$(openssl x509 -in "${tls_dir}/server.crt" -noout -ext subjectAltName 2>/dev/null)"
+  [[ "${san}" == *"DNS:localhost"* ]]
+  [[ "${san}" == *"IP Address:127.0.0.1"* ]]
+}
+
+@test "stack-up.sh uebergibt podman-compose einen absoluten WEBUI_TLS_DIR aus der Sandbox" {
+  sandbox="${TMPDIR}/stack-up-webui-tls-dir"
+  _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
+  recorded="${sandbox}/webui-tls-dir.txt"
+  # Fake-Compose schreibt nur den exportierten Wert, startet nichts.
+  cat >"${sandbox}/bin/podman-compose" <<EOF
+#!/bin/sh
+printf '%s' "\${WEBUI_TLS_DIR:-}" >"${recorded}"
+exit 0
+EOF
+  chmod +x "${sandbox}/bin/podman-compose"
+
+  _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
+  [ "$status" -eq 0 ]
+
+  [ -f "${recorded}" ]
+  webui_tls_dir="$(cat "${recorded}")"
+  [ -n "${webui_tls_dir}" ]
+  [[ "${webui_tls_dir}" == /* ]]
+  [ "${webui_tls_dir}" = "${sandbox}/tmp/webui-tls" ]
+}
+
+@test "stack-up.sh prueft den WebUI-Health-Endpunkt per HTTPS ohne Zertifikatspruefung" {
+  sandbox="${TMPDIR}/stack-up-webui-health"
+  _make_stack_sandbox "${sandbox}"
+  _seed_tls "${sandbox}"
+  recorded="${sandbox}/curl-args.txt"
+  cat >"${sandbox}/bin/curl" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >"${recorded}"
+exit 0
+EOF
+  chmod +x "${sandbox}/bin/curl"
+
+  _run_stack_up "${sandbox}" --init-local-secrets --timeout 5
+  [ "$status" -eq 0 ]
+
+  [ -f "${recorded}" ]
+  run grep -q 'https://localhost:' "${recorded}"
+  [ "$status" -eq 0 ]
+  run grep -qE '(^| )-k( |$)' "${recorded}"
+  [ "$status" -eq 0 ]
+}
+
 @test "stack-up.sh --init-local-secrets ueberschreibt vorhandene TLS-Zertifikate nicht" {
   sandbox="${TMPDIR}/stack-up-cert-idempotent"
   _make_stack_sandbox "${sandbox}"

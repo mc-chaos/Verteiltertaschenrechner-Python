@@ -5,7 +5,7 @@
 """Playwright-E2E-Test gegen den einzigen exponierten Loopback-Port.
 
 Der Test wird nur mit ``CALC_RUN_E2E=1`` ausgeführt und erwartet einen
-vollständig laufenden Stack unter ``http://localhost:<WEBUI_PORT>``. Vor jeder
+vollständig laufenden Stack unter ``https://localhost:<WEBUI_PORT>``. Vor jeder
 Rechen-Interaktion meldet er sich über das SPA-Formular an; der Benutzername
 stammt aus ``CALC_E2E_USERNAME`` (Default ``user1``), das Passwort aus
 ``SEED_USER1_PASSWORD`` - derselben Umgebung, aus der der Stack seine
@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import time
 from collections.abc import Generator, Mapping
@@ -42,6 +43,12 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 GIT_ROOT = Path(__file__).resolve().parents[2]
 TRACEPARENT_PATTERN = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-01")
+# Die WebUI nutzt ein lokal erzeugtes, selbstsigniertes Zertifikat. Der
+# Browser-Kontext setzt dafür ignore_https_errors; für direkte urllib-Aufrufe
+# gilt derselbe Verzicht auf die Zertifikatsprüfung.
+UNVERIFIED_TLS = ssl.create_default_context()
+UNVERIFIED_TLS.check_hostname = False
+UNVERIFIED_TLS.verify_mode = ssl.CERT_NONE
 
 
 def _resolve_main_root() -> Path:
@@ -80,7 +87,7 @@ def _base_url_from_environment(environ: Mapping[str, str]) -> str:
     """
     return environ.get(
         "CALC_E2E_BASE_URL",
-        f"http://localhost:{environ.get('WEBUI_PORT', DEFAULT_WEBUI_PORT)}",
+        f"https://localhost:{environ.get('WEBUI_PORT', DEFAULT_WEBUI_PORT)}",
     )
 
 
@@ -161,6 +168,7 @@ def browser_context() -> Generator[BrowserContext, None, None]:
             user_data_dir=str(CHROMIUM_PROFILE),
             executable_path="/usr/bin/chromium-browser",
             headless=True,
+            ignore_https_errors=True,
             viewport={"width": 1280, "height": 900},
             args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-crash-reporter"],
         )
@@ -273,7 +281,7 @@ def _browser_api_status(page: Page, method: str, path: str) -> int:
 
 def _fetch_health() -> dict[str, Any]:
     """Liest ``/api/health`` über den einzigen exponierten Loopback-Port."""
-    with urlopen(f"{BASE_URL}/api/health", timeout=5) as response:
+    with urlopen(f"{BASE_URL}/api/health", timeout=5, context=UNVERIFIED_TLS) as response:
         return cast(dict[str, Any], json.loads(response.read().decode("utf-8")))
 
 
@@ -433,9 +441,9 @@ def _install_otlp_export_recorder(page: Page) -> list[OtlpExport]:
     return exports
 
 
-def test_base_url_defaults_to_webui_port_8110() -> None:
+def test_base_url_defaults_to_https_on_webui_port_8110() -> None:
     """Ohne ``WEBUI_PORT``/``CALC_E2E_BASE_URL`` zielt die E2E-Suite auf Port 8110."""
-    assert _base_url_from_environment({}) == "http://localhost:8110"
+    assert _base_url_from_environment({}) == "https://localhost:8110"
 
 
 @pytest.mark.e2e
