@@ -4,6 +4,7 @@ title: '[Epic] gRPC statt SOAP'
 status: To Do
 assignee: []
 created_date: '2026-12-21 20:28'
+updated_date: '2026-12-21 21:45'
 labels:
   - direktive-2026-12-21
 milestone: m-1
@@ -26,3 +27,9 @@ Umsetzung der Direktive 2026-12-21 (Bus-Dokument `docs/24978c5ea6c632b1-direktiv
 - [ ] #4 Tests angepasst, SOAP-spezifische Tests entfernt
 - [ ] #5 SOAP-ADRs per Supersede abgelöst, Doku aktualisiert
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+gRPC statt SOAP umgesetzt: proto3-Vertrag CalculatorService.SubmitCalculation, eingecheckte Stubs, Backend-Servicer (Port 50051) mit Metadata-Auth und RetryInfo, Frontend-Client mit HTTP-Mapping, ADR-013 loest ADR-002 ab, SOAP-Module und defusedxml entfernt, Tests migriert (703 Unit gruen).
+<!-- SECTION:NOTES:END -->
