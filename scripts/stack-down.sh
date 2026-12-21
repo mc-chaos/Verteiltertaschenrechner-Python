@@ -45,7 +45,7 @@ if [[ -f "${SECRETS_FILE}" ]]; then
   set +a
 else
   export LOOPBACK_BIND="127.0.0.1"
-  export WEBUI_PORT="8080"
+  export WEBUI_PORT="8110"
 fi
 
 compose_args=(-f "${COMPOSE_FILE}" -p "${PROJECT_NAME}" down --remove-orphans)

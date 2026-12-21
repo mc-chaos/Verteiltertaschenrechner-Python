@@ -115,7 +115,7 @@ init_local_secrets() {
   loopback="$(resolve_loopback)"
   {
     printf 'LOOPBACK_BIND=%s\n' "${loopback}"
-    printf 'WEBUI_PORT=8080\n'
+    printf 'WEBUI_PORT=8110\n'
     printf 'POSTGRES_USER=calculator\n'
     printf 'POSTGRES_PASSWORD=%s\n' "$(random_hex)"
     printf 'POSTGRES_DB=calculator\n'
