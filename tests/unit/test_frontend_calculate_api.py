@@ -7,26 +7,27 @@
 from decimal import Decimal
 from typing import Any, cast
 
-import httpx
 import jwt
 from jwt.algorithms import RSAAlgorithm
 
 from services.frontend.auth.sessions import SessionIdentity
 from services.frontend.auth.users import UserRecord
-from services.frontend.mq_reader import BackendComputationError, ResultTimeoutError
-from services.frontend.soap_client import BackendSoapClient, SoapTransportError
-from services.shared.soap_protocol import (
-    SoapClientFaultError,
-    SoapEnvelopeError,
-    build_soap_fault_xml,
+from services.frontend.grpc_client import (
+    GrpcAuthError,
+    GrpcClientError,
+    GrpcInternalError,
+    GrpcProtocolError,
+    GrpcTransportError,
+    GrpcUnavailableError,
 )
+from services.frontend.mq_reader import BackendComputationError, ResultTimeoutError
 from tests.unit.support import (
     ISSUER,
     TEST_TIMEOUT_MS,
+    FakeGrpcClient,
     FakeMqReader,
     FakeRecentReader,
     FakeSessionStore,
-    FakeSoapClient,
     FakeUserRepository,
     client,
     issuer,
@@ -35,10 +36,10 @@ from tests.unit.support import (
 
 
 async def test_calculate_returns_record_and_calls_services() -> None:
-    """Gültige Eingabe erzeugt ID, ruft SOAP und MQ auf und liefert den Datensatz."""
-    soap = FakeSoapClient()
+    """Gültige Eingabe erzeugt ID, ruft gRPC und MQ auf und liefert den Datensatz."""
+    grpc_client = FakeGrpcClient()
     mq = FakeMqReader()
-    app = make_app(soap=soap, mq=mq, recent=FakeRecentReader())
+    app = make_app(grpc_client=grpc_client, mq=mq, recent=FakeRecentReader())
 
     async with client(app) as http_client:
         response = await http_client.post(
@@ -53,17 +54,17 @@ async def test_calculate_returns_record_and_calls_services() -> None:
     assert body["operand_b"] == "4"
     assert body["result"] == "50"
 
-    assert len(soap.commands) == 1
-    command = soap.commands[0]
+    assert len(grpc_client.commands) == 1
+    command = grpc_client.commands[0]
     assert str(command.calculation_id) == body["calculation_id"]
     assert command.operand_a == Decimal("12.5")
     assert mq.calls == [(command.calculation_id, TEST_TIMEOUT_MS)]
 
 
-async def test_calculate_rejects_division_by_zero_without_soap_call() -> None:
-    """Division durch Null wird vor jedem SOAP-Aufruf mit 422 abgewiesen."""
-    soap = FakeSoapClient()
-    app = make_app(soap=soap)
+async def test_calculate_rejects_division_by_zero_without_grpc_call() -> None:
+    """Division durch Null wird vor jedem gRPC-Aufruf mit 422 abgewiesen."""
+    grpc_client = FakeGrpcClient()
+    app = make_app(grpc_client=grpc_client)
 
     async with client(app) as http_client:
         response = await http_client.post(
@@ -72,13 +73,13 @@ async def test_calculate_rejects_division_by_zero_without_soap_call() -> None:
         )
 
     assert response.status_code == 422
-    assert soap.commands == []
+    assert grpc_client.commands == []
 
 
 async def test_calculate_rejects_invalid_operator_with_422() -> None:
     """Ein unbekannter Operator wird bereits von Pydantic mit 422 abgewiesen."""
-    soap = FakeSoapClient()
-    app = make_app(soap=soap)
+    grpc_client = FakeGrpcClient()
+    app = make_app(grpc_client=grpc_client)
 
     async with client(app) as http_client:
         response = await http_client.post(
@@ -87,15 +88,15 @@ async def test_calculate_rejects_invalid_operator_with_422() -> None:
         )
 
     assert response.status_code == 422
-    assert soap.commands == []
+    assert grpc_client.commands == []
     body = cast(dict[str, object], response.json())
     assert "detail" in body
 
 
-async def test_calculate_maps_soap_fault_to_422() -> None:
-    """Ein SOAP-Client-Fault des Backends wird auf HTTP 422 abgebildet."""
-    soap = FakeSoapClient(error=SoapClientFaultError("soapenv:Client: ungültig"))
-    app = make_app(soap=soap)
+async def test_calculate_maps_grpc_client_error_to_422() -> None:
+    """Ein ``GrpcClientError`` (INVALID_ARGUMENT) des Backends wird auf HTTP 422 abgebildet."""
+    grpc_client = FakeGrpcClient(error=GrpcClientError("ungültige Eingabe"))
+    app = make_app(grpc_client=grpc_client)
 
     async with client(app) as http_client:
         response = await http_client.post(
@@ -105,191 +106,110 @@ async def test_calculate_maps_soap_fault_to_422() -> None:
 
     assert response.status_code == 422
     body = cast(dict[str, object], response.json())
-    assert "soapenv:Client" in str(body["detail"])
+    assert "ungültige Eingabe" in str(body["detail"])
 
 
-async def test_calculate_maps_soap_transport_error_to_502() -> None:
-    """Ein Verbindungsfehler zum SOAP-Backend wird auf HTTP 502 abgebildet."""
-    soap = FakeSoapClient(error=SoapTransportError("Backend nicht erreichbar"))
-    app = make_app(soap=soap)
-
-    async with client(app) as http_client:
-        response = await http_client.post(
-            "/api/calculate",
-            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
-        )
-
-    assert response.status_code == 502
-
-
-async def test_calculate_maps_soap_envelope_error_to_502() -> None:
-    """Ein SOAP-Server-/Envelope-Fehler wird auf HTTP 502 abgebildet."""
-    soap = FakeSoapClient(error=SoapEnvelopeError("SOAP Server-Fehler (soapenv:Server)"))
-    app = make_app(soap=soap)
+async def test_calculate_maps_grpc_unavailable_to_503_with_retry_after() -> None:
+    """Ein ``GrpcUnavailableError`` mit RetryInfo wird auf 503 mit ``Retry-After`` abgebildet."""
+    grpc_client = FakeGrpcClient(error=GrpcUnavailableError("Backend überlastet", retry_after=7))
+    app = make_app(grpc_client=grpc_client)
 
     async with client(app) as http_client:
         response = await http_client.post(
             "/api/calculate",
             json={"operand_a": "1", "operator": "+", "operand_b": "2"},
         )
-
-    assert response.status_code == 502
-
-
-async def test_calculate_maps_backend_auth_fault_to_502_not_422() -> None:
-    """Ein abgelehntes Dienst-Token (401-SOAP-Fault) ergibt 502, nicht 422."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            401,
-            content=build_soap_fault_xml("soapenv:Client", "Ungültiges Dienst-Token oder Scope."),
-            headers={"content-type": "text/xml"},
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
-        app = make_app(soap=soap)
-
-        async with client(app) as frontend_client:
-            response = await frontend_client.post(
-                "/api/calculate",
-                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
-            )
-
-    assert response.status_code == 502, response.text
-    body = cast(dict[str, object], response.json())
-    assert "detail" in body
-
-
-async def test_calculate_maps_backend_forbidden_fault_to_502() -> None:
-    """Ein 403-SOAP-Fault (fehlender Scope) ergibt 502, nicht 422."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            403,
-            content=build_soap_fault_xml("soapenv:Client", "Scope fehlt."),
-            headers={"content-type": "text/xml"},
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
-        app = make_app(soap=soap)
-
-        async with client(app) as frontend_client:
-            response = await frontend_client.post(
-                "/api/calculate",
-                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
-            )
-
-    assert response.status_code == 502, response.text
-    body = cast(dict[str, object], response.json())
-    assert "detail" in body
-
-
-async def test_calculate_maps_backend_http_401_without_fault_to_502() -> None:
-    """Ein nacktes HTTP 401 des Backends gilt als Auth-Fehler (502), nicht als 422."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            401,
-            content=(
-                b'<?xml version="1.0" encoding="utf-8"?>'
-                b'<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">'
-                b"<soapenv:Body/></soapenv:Envelope>"
-            ),
-            headers={"content-type": "text/xml"},
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
-        app = make_app(soap=soap)
-
-        async with client(app) as frontend_client:
-            response = await frontend_client.post(
-                "/api/calculate",
-                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
-            )
-
-    assert response.status_code == 502, response.text
-
-
-async def test_calculate_keeps_genuine_client_fault_as_422() -> None:
-    """Ein echter Client-Fault (400) bleibt ein 422-Eingabefehler."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            400,
-            content=build_soap_fault_xml("soapenv:Client", "Null ist nicht erlaubt."),
-            headers={"content-type": "text/xml"},
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
-        app = make_app(soap=soap)
-
-        async with client(app) as frontend_client:
-            response = await frontend_client.post(
-                "/api/calculate",
-                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
-            )
-
-    assert response.status_code == 422, response.text
-    body = cast(dict[str, object], response.json())
-    assert "Null ist nicht erlaubt." in str(body["detail"])
-
-
-async def test_calculate_maps_backend_overload_to_503_with_retry_after() -> None:
-    """Ein HTTP-503 des Backends wird auf 503 mit dessen Retry-After abgebildet.
-
-    Das Frontend übernimmt den vom Backend gesendeten Wert exakt, statt ihn
-    durch einen eigenen festen Wert zu ersetzen.
-    """
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            503,
-            content=build_soap_fault_xml("soapenv:Server", "Backend überlastet."),
-            headers={"content-type": "text/xml", "retry-after": "7"},
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
-        app = make_app(soap=soap)
-
-        async with client(app) as frontend_client:
-            response = await frontend_client.post(
-                "/api/calculate",
-                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
-            )
 
     assert response.status_code == 503
     assert response.headers["retry-after"] == "7"
-    assert response.json()["detail"].startswith("Das SOAP-Backend ist überlastet:")
+    assert response.json()["detail"].startswith("Das Backend ist überlastet:")
 
 
-async def test_calculate_falls_back_to_default_retry_after_without_backend_header() -> None:
-    """Fehlt am Backend-503 der Retry-After-Header, gilt der Fallback von 5 s."""
+async def test_calculate_falls_back_to_default_retry_after_without_retry_info() -> None:
+    """Fehlt die RetryInfo, gilt der Fallback von 5 Sekunden."""
+    grpc_client = FakeGrpcClient(error=GrpcUnavailableError("Backend überlastet"))
+    app = make_app(grpc_client=grpc_client)
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            503,
-            content=build_soap_fault_xml("soapenv:Server", "Backend überlastet."),
-            headers={"content-type": "text/xml"},
+    async with client(app) as http_client:
+        response = await http_client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
         )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        soap = BackendSoapClient(http_client, "http://backend:8001/ws/calculator")
-        app = make_app(soap=soap)
-
-        async with client(app) as frontend_client:
-            response = await frontend_client.post(
-                "/api/calculate",
-                json={"operand_a": "1", "operator": "+", "operand_b": "2"},
-            )
 
     assert response.status_code == 503
     assert response.headers["retry-after"] == "5"
-    assert response.json()["detail"].startswith("Das SOAP-Backend ist überlastet:")
+
+
+async def test_calculate_maps_backend_auth_error_to_502_not_422() -> None:
+    """Ein abgelehntes Dienst-Token (UNAUTHENTICATED) ergibt 502, nicht 422."""
+    grpc_client = FakeGrpcClient(error=GrpcAuthError("Ungültiges Dienst-Token oder Scope."))
+    app = make_app(grpc_client=grpc_client)
+
+    async with client(app) as http_client:
+        response = await http_client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 502, response.text
+    body = cast(dict[str, object], response.json())
+    assert "detail" in body
+
+
+async def test_calculate_maps_backend_forbidden_to_502() -> None:
+    """Ein PERMISSION_DENIED (fehlender Scope) ergibt 502, nicht 422."""
+    grpc_client = FakeGrpcClient(error=GrpcAuthError("Scope fehlt."))
+    app = make_app(grpc_client=grpc_client)
+
+    async with client(app) as http_client:
+        response = await http_client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 502, response.text
+
+
+async def test_calculate_maps_grpc_internal_error_to_502() -> None:
+    """Ein ``GrpcInternalError`` wird auf HTTP 502 abgebildet."""
+    grpc_client = FakeGrpcClient(error=GrpcInternalError("Serverfehler"))
+    app = make_app(grpc_client=grpc_client)
+
+    async with client(app) as http_client:
+        response = await http_client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 502, response.text
+
+
+async def test_calculate_maps_grpc_transport_error_to_502() -> None:
+    """Ein ``GrpcTransportError`` wird auf HTTP 502 abgebildet."""
+    grpc_client = FakeGrpcClient(error=GrpcTransportError("Backend nicht erreichbar"))
+    app = make_app(grpc_client=grpc_client)
+
+    async with client(app) as http_client:
+        response = await http_client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 502, response.text
+
+
+async def test_calculate_maps_grpc_protocol_error_to_502() -> None:
+    """Ein ``GrpcProtocolError`` (unpassende Antwort-ID) wird auf HTTP 502 abgebildet."""
+    grpc_client = FakeGrpcClient(error=GrpcProtocolError("Andere calculation_id bestätigt."))
+    app = make_app(grpc_client=grpc_client)
+
+    async with client(app) as http_client:
+        response = await http_client.post(
+            "/api/calculate",
+            json={"operand_a": "1", "operator": "+", "operand_b": "2"},
+        )
+
+    assert response.status_code == 502, response.text
 
 
 async def test_calculate_maps_backend_computation_error_to_502() -> None:
@@ -335,8 +255,8 @@ def _decode_backend_token(token: str) -> dict[str, Any]:
 
 async def test_calculate_without_session_is_unauthorized() -> None:
     """Ohne Session-Cookie wird ``/api/calculate`` mit 401 abgewiesen."""
-    soap = FakeSoapClient()
-    app = make_app(soap=soap)
+    grpc_client = FakeGrpcClient()
+    app = make_app(grpc_client=grpc_client)
 
     async with client(app, authenticated=False) as http_client:
         response = await http_client.post(
@@ -346,13 +266,13 @@ async def test_calculate_without_session_is_unauthorized() -> None:
 
     assert response.status_code == 401
     assert response.headers.get("www-authenticate")
-    assert soap.commands == []
+    assert grpc_client.commands == []
 
 
 async def test_calculate_rejects_invalid_session() -> None:
     """Eine Session, die der Store nicht kennt (deaktiviert/gelöscht), ergibt 401."""
-    soap = FakeSoapClient()
-    app = make_app(soap=soap, session_store=FakeSessionStore(identity=None))
+    grpc_client = FakeGrpcClient()
+    app = make_app(grpc_client=grpc_client, session_store=FakeSessionStore(identity=None))
 
     async with client(app) as http_client:
         response = await http_client.post(
@@ -361,12 +281,12 @@ async def test_calculate_rejects_invalid_session() -> None:
         )
 
     assert response.status_code == 401
-    assert soap.commands == []
+    assert grpc_client.commands == []
 
 
-async def test_calculate_sends_minted_backend_token_to_soap_client() -> None:
-    """Der SOAP-Client erhält ein RS256-Token mit Identität aus Session und Nutzer."""
-    soap = FakeSoapClient()
+async def test_calculate_sends_minted_backend_token_to_grpc_client() -> None:
+    """Der gRPC-Client erhält ein RS256-Token mit Identität aus Session und Nutzer."""
+    grpc_client = FakeGrpcClient()
     user = UserRecord(
         user_id=9,
         username="grace",
@@ -378,7 +298,7 @@ async def test_calculate_sends_minted_backend_token_to_soap_client() -> None:
     store = FakeSessionStore(
         SessionIdentity(user_id=9, username="grace", role="user", csrf_secret="csrf-secret")
     )
-    app = make_app(soap=soap, user_repository=repository, session_store=store)
+    app = make_app(grpc_client=grpc_client, user_repository=repository, session_store=store)
 
     async with client(app) as http_client:
         response = await http_client.post(
@@ -390,8 +310,8 @@ async def test_calculate_sends_minted_backend_token_to_soap_client() -> None:
     # Eine Session-Abfrage pro Berechnung; kein zusätzliches Nutzer-Laden.
     assert store.get_calls == ["raw-session"]
     assert repository.id_calls == []
-    assert len(soap.bearer_tokens) == 1
-    payload = _decode_backend_token(soap.bearer_tokens[0])
+    assert len(grpc_client.bearer_tokens) == 1
+    payload = _decode_backend_token(grpc_client.bearer_tokens[0])
     assert payload["sub"] == "9"
     assert payload["name"] == "grace"
     assert payload["role"] == "user"

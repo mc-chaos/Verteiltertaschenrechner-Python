@@ -5,14 +5,14 @@
 """Integrations-Tests für den verteilten Rechenfluss und die OTel-Korrelation.
 
 Der Test koppelt die echte ``create_frontend_app`` über einen ASGI-``httpx``-
-Transport mit der echten ``create_backend_app``. Die vier echten calcops-Apps
-laufen ebenfalls in-process: Ein Routing-ASGI-Transport bindet sie über den
-``HttpCalculationClient`` in den Backend-Worker ein. Dadurch laufen die echte
-SOAP-1.1-Serialisierung, der WSDL-Endpunkt, der asynchrone Worker, der
+Transport an die echte ``create_backend_app``; der Frontend-gRPC-Client spricht
+mit einem in-process gestarteten ``grpc.aio``-Server des Backends. Die vier
+echten calcops-Apps laufen ebenfalls in-process: Ein Routing-ASGI-Transport
+bindet sie über den ``HttpCalculationClient`` in den Backend-Worker ein.
+Dadurch laufen der echte gRPC-Vertrag, der asynchrone Worker, der
 HTTP-Dispatch, die In-Memory-Persistenz und der In-Memory-Redis-Stream
 zusammen. Ein echter ``TracerProvider`` mit ``SimpleSpanProcessor`` und
-``InMemorySpanExporter`` macht die durchgehende ``trace_id`` und den Span-Link
-sichtbar.
+``InMemorySpanExporter`` macht die ``trace_id`` und den Span-Link sichtbar.
 """
 
 import asyncio
@@ -26,9 +26,9 @@ from functools import cache
 from typing import Any, Literal, cast
 from uuid import UUID
 
+import grpc
 import httpx
 import pytest
-from defusedxml import ElementTree as DefusedElementTree
 from jwt.algorithms import RSAAlgorithm
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import AsyncOpenTelemetryTransport
@@ -37,7 +37,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanContext, SpanKind
 
-from services.backend.app import create_backend_app
+from services.backend.app import CalculatorServicer, create_backend_app
 from services.backend.calc_client import HttpCalculationClient
 from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisher
@@ -50,18 +50,16 @@ from services.frontend.auth.sessions import SessionIdentity
 from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.auth.users import UserRecord
 from services.frontend.config import FrontendSettings
+from services.frontend.grpc_client import BackendGrpcClient
 from services.frontend.mq_reader import ResultStreamReader
 from services.frontend.otel_gateway import CollectorStatus, OtlpForwardResult
 from services.frontend.recent_records import RecentCalculationsReader
-from services.frontend.soap_client import BackendSoapClient
 from services.shared.bearer_auth import BearerTokenValidator, StaticKeyResolver
 from services.shared.models import Operator, SubmitCalculationCommand
-from services.shared.soap_protocol import CALC_NAMESPACE
+from services.shared.proto import calculator_pb2_grpc
 
 MAX_OTEL_BYTES = 262_144
-WSDL_NAMESPACE = "http://schemas.xmlsoap.org/wsdl/"
 BACKEND_BASE_URL = "http://backend:8001"
-SOAP_ENDPOINT = f"{BACKEND_BASE_URL}/ws/calculator"
 CALC_ADD_HEALTH_URL = "http://calc-add:8002/healthz"
 _SESSION_COOKIE = "calc_session"
 _SESSION_RAW_ID = "raw-session"
@@ -410,7 +408,8 @@ class Harness:
     calc_apps: Mapping[str, Any]
     backend_app: Any
     _frontend_app: Any
-    _soap_http: httpx.AsyncClient
+    _grpc_channel: grpc.aio.Channel
+    _grpc_server: grpc.aio.Server
     _exchange_http: httpx.AsyncClient
 
     async def drain(self) -> None:
@@ -422,7 +421,8 @@ class Harness:
         """Schließt Clients, entfernt Instrumentierung und fährt den Provider herunter."""
         await self.frontend.aclose()
         await self.backend.aclose()
-        await self._soap_http.aclose()
+        await self._grpc_channel.close()
+        await self._grpc_server.stop(None)
         await self._exchange_http.aclose()
         await self.calc_http.aclose()
         FastAPIInstrumentor.uninstrument_app(self._frontend_app)
@@ -521,15 +521,20 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             token_validator=token_validator,
             tracer_provider=provider,
         )
-        soap_transport = AsyncOpenTelemetryTransport(
-            httpx.ASGITransport(app=backend_app),
-            tracer_provider=provider,
+        grpc_server = grpc.aio.server()
+        calculator_pb2_grpc.add_CalculatorServiceServicer_to_server(  # pyright: ignore[reportUnknownMemberType]
+            CalculatorServicer(
+                backend_app,
+                token_validator,
+                backend_app.state.logger,
+                backend_app.state.meter_provider.get_meter("test").create_counter("test"),
+            ),
+            grpc_server,
         )
-        soap_http = httpx.AsyncClient(
-            transport=soap_transport,
-            base_url=BACKEND_BASE_URL,
-        )
-        soap_client = BackendSoapClient(soap_http, SOAP_ENDPOINT)
+        grpc_port = grpc_server.add_insecure_port("localhost:0")
+        await grpc_server.start()
+        grpc_channel = grpc.aio.insecure_channel(f"localhost:{grpc_port}")
+        grpc_client = BackendGrpcClient(grpc_channel, timeout=2.0)
         mq_reader = ResultStreamReader(
             cast(Any, broker),
             tracer=provider.get_tracer("calculator.frontend.mq"),
@@ -544,7 +549,7 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
         )
         frontend_app = create_frontend_app(
             settings=settings,
-            soap_client=soap_client,
+            grpc_client=grpc_client,
             mq_reader=mq_reader,
             recent_reader=recent_reader,
             otel_gateway=otel,
@@ -603,7 +608,8 @@ class HarnessContext(AbstractAsyncContextManager[Harness]):
             calc_apps=calc_apps,
             backend_app=backend_app,
             _frontend_app=frontend_app,
-            _soap_http=soap_http,
+            _grpc_channel=grpc_channel,
+            _grpc_server=grpc_server,
             _exchange_http=exchange_http,
         )
         return self._harness
@@ -640,32 +646,6 @@ async def _calculate(
         "/api/calculate",
         json={"operand_a": operand_a, "operator": operator, "operand_b": operand_b},
     )
-
-
-async def test_wsdl_endpoint_delivers_valid_wsdl_1_1() -> None:
-    """``GET /ws/calculator.wsdl`` liefert eine gültige WSDL-1.1-Beschreibung."""
-    async with _harness() as harness:
-        response = await harness.backend.get("/ws/calculator.wsdl")
-
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/xml")
-
-    root = DefusedElementTree.fromstring(response.content)
-    assert root.tag == f"{{{WSDL_NAMESPACE}}}definitions"
-    assert root.attrib["targetNamespace"] == CALC_NAMESPACE
-
-    service = root.find(f"{{{WSDL_NAMESPACE}}}service")
-    assert service is not None
-    assert service.attrib["name"] == "CalculatorSoapService"
-
-    operations = root.findall(f".//{{{WSDL_NAMESPACE}}}operation")
-    assert any(operation.attrib.get("name") == "SubmitCalculation" for operation in operations)
-
-    binding = root.find(f"{{{WSDL_NAMESPACE}}}binding")
-    assert binding is not None
-    soap_binding = binding.find("{http://schemas.xmlsoap.org/wsdl/soap/}binding")
-    assert soap_binding is not None
-    assert soap_binding.attrib["style"] == "document"
 
 
 async def test_all_operators_and_decimal_precision_end_to_end() -> None:
@@ -835,7 +815,13 @@ def _context(span: ReadableSpan) -> SpanContext:
 
 
 async def test_trace_id_and_span_link_are_continuous_across_services() -> None:
-    """Frontend, SOAP, Backend-Dispatch, calcops-Compute und MQ-Consume teilen eine ``trace_id``."""
+    """Frontend-Trace und Backend-Trace sind getrennt, aber über den MQ-Link verbunden.
+
+    gRPC wird in diesem Stack nicht per OTel instrumentiert; deshalb gibt es
+    keinen gRPC-Client-Span, der beide Seiten verbindet. Die Korrelation läuft
+    über den ``traceparent`` im Redis-Stream: der Consume-Span trägt einen Link
+    auf den Backend-Trace.
+    """
     async with _harness() as harness:
         response = await _calculate(harness, "6", "*", "7")
         assert response.status_code == 200, response.text
@@ -847,18 +833,6 @@ async def test_trace_id_and_span_link_are_continuous_across_services() -> None:
         span
         for span in spans
         if span.name == "POST /api/calculate" and span.kind is SpanKind.SERVER
-    )
-    soap_client = next(
-        span
-        for span in spans
-        if span.kind is SpanKind.CLIENT and _span_url(span).endswith("/ws/calculator")
-    )
-    backend_server = next(
-        span
-        for span in spans
-        if span.name == "POST /ws/calculator"
-        and _span_url(span).endswith("/ws/calculator")
-        and span.kind is not SpanKind.CLIENT
     )
     dispatch = next(span for span in spans if span.name == "calculator.dispatch")
     calc_client = next(
@@ -884,29 +858,25 @@ async def test_trace_id_and_span_link_are_continuous_across_services() -> None:
     assert compute.attributes["calculation.operator"] == "*"
     assert compute.attributes["calculation.service"] == "calc-mul"
 
-    trace_ids = {
+    frontend_trace_ids = {
         _context(frontend_server).trace_id,
-        _context(soap_client).trace_id,
-        _context(backend_server).trace_id,
+        _context(consume).trace_id,
+    }
+    assert len(frontend_trace_ids) == 1
+    backend_trace_ids = {
         _context(dispatch).trace_id,
         _context(calc_client).trace_id,
         _context(calcops_server).trace_id,
         _context(compute).trace_id,
-        _context(consume).trace_id,
     }
-    assert len(trace_ids) == 1
-    trace_id = trace_ids.pop()
+    assert len(backend_trace_ids) == 1
+    assert frontend_trace_ids.isdisjoint(backend_trace_ids)
+    backend_trace_id = backend_trace_ids.pop()
 
     consume_links = consume.links or ()
     assert consume_links
-    assert any(link.context.trace_id == trace_id for link in consume_links)
+    assert any(link.context.trace_id == backend_trace_id for link in consume_links)
 
-    assert soap_client.parent is not None
-    assert soap_client.parent.span_id == _context(frontend_server).span_id
-    assert backend_server.parent is not None
-    assert backend_server.parent.span_id == _context(soap_client).span_id
-    assert dispatch.parent is not None
-    assert dispatch.parent.span_id == _context(backend_server).span_id
     assert calc_client.parent is not None
     assert calc_client.parent.span_id == _context(dispatch).span_id
     assert calcops_server.parent is not None

@@ -171,7 +171,7 @@ class FakeRecentReader:
         return True
 
 
-class FakeSoapClient:
+class FakeGrpcClient:
     """Ersatz für ``BackendSoapClient`` mit aufgezeichneten Aufträgen."""
 
     def __init__(self) -> None:
@@ -183,10 +183,11 @@ class FakeSoapClient:
         self,
         cmd: SubmitCalculationCommand,
         bearer_token: str,
-    ) -> None:
-        """Zeichnet Auftrag und Bearer-Token auf."""
+    ) -> str:
+        """Zeichnet Auftrag und Bearer-Token auf und bestätigt die ID."""
         self.commands.append(cmd)
         self.bearer_tokens.append(bearer_token)
+        return str(cmd.calculation_id)
 
 
 class FakeMqReader:
@@ -253,14 +254,14 @@ def _make_app(
     recent: FakeRecentReader | None = None,
     session_store: FakeSessionStore | None = None,
     user_repository: FakeUserRepository | None = None,
-    soap: FakeSoapClient | None = None,
+    grpc_client: FakeGrpcClient | None = None,
     mq: FakeMqReader | None = None,
     token_issuer: FakeTokenIssuer | None = None,
 ) -> FastAPI:
     """Baut eine App mit ausschließlich injizierten Fakes."""
     return create_frontend_app(
         settings=_settings(),
-        soap_client=soap if soap is not None else FakeSoapClient(),
+        grpc_client=grpc_client if grpc_client is not None else FakeGrpcClient(),
         mq_reader=mq if mq is not None else FakeMqReader(),
         recent_reader=recent if recent is not None else FakeRecentReader(),
         user_repository=(
@@ -298,16 +299,16 @@ def _client(
 
 async def test_calculate_without_session_is_unauthorized() -> None:
     """Ohne Session-Cookie antwortet ``/api/calculate`` mit 401 und Challenge."""
-    soap = FakeSoapClient()
+    grpc = FakeGrpcClient()
     store = FakeSessionStore(identity=None)
-    app = _make_app(soap=soap, session_store=store)
+    app = _make_app(grpc_client=grpc, session_store=store)
 
     async with _client(app, authenticated=False) as client:
         response = await client.post("/api/calculate", json=_CALCULATE_PAYLOAD)
 
     assert response.status_code == 401
     assert response.headers.get("www-authenticate")
-    assert soap.commands == []
+    assert grpc.commands == []
     assert store.csrf_checks == []
 
 
@@ -316,44 +317,44 @@ async def test_calculate_with_missing_or_wrong_csrf_is_forbidden(
     header_value: str | None,
 ) -> None:
     """Fehlender oder falscher ``X-CSRF-Token`` ergibt 403 ohne Berechnung."""
-    soap = FakeSoapClient()
+    grpc = FakeGrpcClient()
     store = FakeSessionStore(_identity(csrf_secret=_CSRF_SECRET))
-    app = _make_app(soap=soap, session_store=store)
+    app = _make_app(grpc_client=grpc, session_store=store)
 
     async with _client(app, csrf=header_value) as client:
         response = await client.post("/api/calculate", json=_CALCULATE_PAYLOAD)
 
     assert response.status_code == 403
-    assert soap.commands == []
+    assert grpc.commands == []
     assert store.csrf_checks == [(header_value, _CSRF_SECRET)]
 
 
 async def test_calculate_rejects_csrf_header_from_another_session_secret() -> None:
     """Der Header muss zum CSRF-Secret der konkreten Session passen."""
-    soap = FakeSoapClient()
+    grpc = FakeGrpcClient()
     store = FakeSessionStore(_identity(csrf_secret="session-spezifisch"))
-    app = _make_app(soap=soap, session_store=store)
+    app = _make_app(grpc_client=grpc, session_store=store)
 
     async with _client(app, csrf=_CSRF_SECRET) as client:
         response = await client.post("/api/calculate", json=_CALCULATE_PAYLOAD)
 
     assert response.status_code == 403
-    assert soap.commands == []
+    assert grpc.commands == []
 
 
 async def test_calculate_with_valid_csrf_runs_calculation() -> None:
     """Mit gültigem CSRF-Token läuft die Berechnung wie bisher durch."""
-    soap = FakeSoapClient()
+    grpc = FakeGrpcClient()
     mq = FakeMqReader()
     store = FakeSessionStore(_identity(csrf_secret="session-spezifisch"))
-    app = _make_app(soap=soap, mq=mq, session_store=store)
+    app = _make_app(grpc_client=grpc, mq=mq, session_store=store)
 
     async with _client(app, csrf="session-spezifisch") as client:
         response = await client.post("/api/calculate", json=_CALCULATE_PAYLOAD)
 
     assert response.status_code == 200
-    assert len(soap.commands) == 1
-    assert mq.calls == [(soap.commands[0].calculation_id, 5000)]
+    assert len(grpc.commands) == 1
+    assert mq.calls == [(grpc.commands[0].calculation_id, 5000)]
     assert store.csrf_checks == [("session-spezifisch", "session-spezifisch")]
 
 

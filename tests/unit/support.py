@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import hmac
 from functools import cache
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 from uuid import UUID
 
+import grpc
 import httpx
 from fastapi import FastAPI
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
@@ -29,8 +30,8 @@ from services.frontend.auth.sessions import SessionIdentity
 from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.auth.users import UserRecord
 from services.frontend.config import FrontendSettings
+from services.frontend.grpc_client import BackendGrpcClientProtocol
 from services.frontend.otel_gateway import CollectorStatus, OtlpForwardResult
-from services.frontend.soap_client import BackendSoapClient
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 
 ISSUER = "http://frontend:8000"
@@ -38,6 +39,81 @@ SESSION_COOKIE = "calc_session"
 CSRF_TOKEN = "csrf-secret"
 DEFAULT_USER_ID = 7
 TEST_TIMEOUT_MS = 1234
+
+
+class FakeServicerContext(grpc.aio.ServicerContext[Any, Any]):
+    """Minimaler ``grpc.aio.ServicerContext`` für direkte Servicer-Aufrufe."""
+
+    def __init__(self, metadata: tuple[tuple[str, str], ...] = ()) -> None:
+        """Speichert die eingehende Metadata."""
+        self._metadata = metadata
+        self.status_code: grpc.StatusCode | None = None
+        self.status_details: str | None = None
+        self.sent_trailing_metadata: tuple[tuple[str, bytes], ...] | None = None
+
+    def invocation_metadata(self) -> Any:
+        """Liefert die eingehende Metadata."""
+        return self._metadata
+
+    def set_code(self, code: grpc.StatusCode) -> None:
+        """Zeichnet den Statuscode auf."""
+        self.status_code = code
+
+    def set_details(self, details: str) -> None:
+        """Zeichnet die Fehlerbeschreibung auf."""
+        self.status_details = details
+
+    def set_trailing_metadata(self, trailing_metadata: Any) -> None:
+        """Zeichnet die Trailing-Metadata auf."""
+        self.sent_trailing_metadata = tuple(trailing_metadata)
+
+    async def abort(
+        self,
+        code: grpc.StatusCode,
+        details: str = "",
+        trailing_metadata: Any = (),
+    ) -> NoReturn:
+        """Zeichnet den Abbruch auf und beendet den Aufruf wie das echte gRPC."""
+        self.set_code(code)
+        self.set_details(details)
+        self.set_trailing_metadata(trailing_metadata)
+        raise RuntimeError(details)
+
+    async def abort_with_status(self, status: grpc.Status) -> NoReturn:
+        """Bricht mit einem vollständigen Status ab."""
+        raise RuntimeError(status.details)
+
+    def auth_context(self) -> dict[str, list[bytes]]:
+        """Liefert einen leeren Auth-Kontext."""
+        return {}
+
+    def disable_next_message_compression(self) -> None:
+        """Ignoriert die Kompressionseinstellung."""
+
+    def peer(self) -> str:
+        """Liefert eine feste Peer-Beschreibung."""
+        return "fake-peer"
+
+    def peer_identities(self) -> None:
+        """Meldet keine Peer-Identitäten."""
+        return None
+
+    def peer_identity_key(self) -> None:
+        """Meldet keinen Peer-Identitätsschlüssel."""
+        return None
+
+    async def read(self) -> Any:
+        """Unterstützt kein Streaming."""
+        raise NotImplementedError
+
+    async def send_initial_metadata(self, initial_metadata: Any) -> None:
+        """Ignoriert Initial-Metadata."""
+
+    def set_compression(self, compression: grpc.Compression) -> None:
+        """Ignoriert die Kompressionseinstellung."""
+
+    async def write(self, message: Any) -> None:
+        """Ignoriert Streaming-Nachrichten."""
 
 
 class FakeClock:
@@ -121,12 +197,18 @@ def record(
     )
 
 
-class FakeSoapClient:
-    """Ersatz für :class:`BackendSoapClient` mit aufzeichnenden Aufrufen."""
+class FakeGrpcClient:
+    """Ersatz für :class:`BackendGrpcClient` mit aufzeichnenden Aufrufen."""
 
-    def __init__(self, error: Exception | None = None) -> None:
-        """Speichert den optionalen Fehler, den der Aufruf auslösen soll."""
+    def __init__(
+        self,
+        error: Exception | None = None,
+        *,
+        accepted_id: str | None = None,
+    ) -> None:
+        """Speichert den optionalen Fehler und die bestätigte ID."""
         self.error = error
+        self.accepted_id = accepted_id
         self.commands: list[SubmitCalculationCommand] = []
         self.bearer_tokens: list[str] = []
 
@@ -134,12 +216,13 @@ class FakeSoapClient:
         self,
         cmd: SubmitCalculationCommand,
         bearer_token: str,
-    ) -> None:
+    ) -> str:
         """Zeichnet Auftrag und Bearer-Token auf und löst optional den Fehler aus."""
         self.commands.append(cmd)
         self.bearer_tokens.append(bearer_token)
         if self.error is not None:
             raise self.error
+        return self.accepted_id or str(cmd.calculation_id)
 
 
 class FakeMqReader:
@@ -373,7 +456,7 @@ def frontend_settings() -> FrontendSettings:
 
 def make_app(
     *,
-    soap: FakeSoapClient | BackendSoapClient | None = None,
+    grpc_client: FakeGrpcClient | BackendGrpcClientProtocol | None = None,
     mq: FakeMqReader | None = None,
     recent: FakeRecentReader | None = None,
     otel: FakeOtelGateway | None = None,
@@ -388,7 +471,7 @@ def make_app(
         extra["otlp_rate_limiter"] = otlp_rate_limiter
     return create_frontend_app(
         settings=frontend_settings(),
-        soap_client=soap if soap is not None else FakeSoapClient(),
+        grpc_client=grpc_client if grpc_client is not None else FakeGrpcClient(),
         mq_reader=mq if mq is not None else FakeMqReader(),
         recent_reader=recent if recent is not None else FakeRecentReader(),
         otel_gateway=otel if otel is not None else FakeOtelGateway(),
