@@ -847,6 +847,7 @@
         "skill": "allow",
         "bash": {
           "*": "deny",
+          "cd *": "allow",
           "*git status*": "allow",
           "*git log*": "allow",
           "*git diff*": "allow",
@@ -1022,6 +1023,7 @@
         "apply_patch": "deny",
         "bash": {
           "*": "deny",
+          "cd *": "allow",
           "*git status*": "allow",
           "*git log*": "allow",
           "*git diff*": "allow",
@@ -1111,6 +1113,7 @@
         "apply_patch": "deny",
         "bash": {
           "*": "deny",
+          "cd *": "allow",
           "*git status*": "allow",
           "*git log*": "allow",
           "*git diff*": "allow",
@@ -1270,6 +1273,7 @@
         },
         "bash": {
           "*": "deny",
+          "cd *": "allow",
           "*git status*": "allow",
           "*git log*": "allow",
           "*git diff*": "allow",
