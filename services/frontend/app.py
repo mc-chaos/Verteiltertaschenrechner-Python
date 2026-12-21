@@ -27,6 +27,7 @@ from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
+import grpc
 import httpx
 import jwt
 import redis.asyncio as redis_asyncio
@@ -66,6 +67,16 @@ from services.frontend.auth.users import (
     UserWriteConnection,
 )
 from services.frontend.config import FrontendSettings
+from services.frontend.grpc_client import (
+    BackendGrpcClient,
+    BackendGrpcClientProtocol,
+    GrpcAuthError,
+    GrpcClientError,
+    GrpcInternalError,
+    GrpcProtocolError,
+    GrpcTransportError,
+    GrpcUnavailableError,
+)
 from services.frontend.mq_reader import (
     BackendComputationError,
     ResultStreamClient,
@@ -86,12 +97,6 @@ from services.frontend.recent_records import (
     RecentCalculationsReader,
     RecentCalculationsReaderProtocol,
 )
-from services.frontend.soap_client import (
-    BackendSoapClient,
-    BackendSoapClientProtocol,
-    SoapAuthFaultError,
-    SoapTransportError,
-)
 from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.http_body import (
     BodyLimitExceededError,
@@ -110,11 +115,6 @@ from services.shared.otel import (
     configure_otel_logs,
     configure_otel_metrics,
     ensure_otel_log_handler,
-)
-from services.shared.soap_protocol import (
-    SoapClientFaultError,
-    SoapEnvelopeError,
-    SoapServerFaultError,
 )
 from services.shared.version import API_VERSION
 
@@ -657,7 +657,7 @@ class SessionInvalidatorProtocol(Protocol):
 class FrontendServices:
     """Veränderlicher Container für die zur Laufzeit gebundenen Randdienste."""
 
-    soap_client: BackendSoapClientProtocol | None = None
+    grpc_client: BackendGrpcClientProtocol | None = None
     mq_reader: ResultStreamReaderProtocol | None = None
     recent_reader: RecentCalculationsReaderProtocol | None = None
     otel_gateway: OtelGatewayProtocol | None = None
@@ -731,30 +731,23 @@ async def _urlencoded_form(request: Request) -> dict[str, str]:
     return {key: values[-1] for key, values in parsed.items() if values}
 
 
-async def _ensure_soap_client(
+async def _ensure_grpc_client(
     services: FrontendServices,
     settings: FrontendSettings,
     closers: list[Callable[[], Awaitable[None]]],
 ) -> None:
-    """Bindet den SOAP-Client samt Timeout-Konfiguration, falls nicht injiziert.
+    """Bindet den gRPC-Client samt Kanal, falls nicht injiziert.
 
     Args:
-        services: Container, dessen fehlender SOAP-Client gebunden wird.
-        settings: Laufzeitkonfiguration für URL und Timeouts.
-        closers: Wird um das Schließen des HTTP-Clients ergänzt.
+        services: Container, dessen fehlender gRPC-Client gebunden wird.
+        settings: Laufzeitkonfiguration für Ziel und Frist.
+        closers: Wird um das Schließen des gRPC-Kanals ergänzt.
     """
-    if services.soap_client is not None:
+    if services.grpc_client is not None:
         return
-    soap_http = httpx.AsyncClient(
-        timeout=httpx.Timeout(
-            connect=settings.soap_connect_timeout,
-            read=settings.soap_read_timeout,
-            write=settings.soap_read_timeout,
-            pool=settings.soap_connect_timeout,
-        )
-    )
-    services.soap_client = BackendSoapClient(soap_http, settings.backend_soap_url)
-    closers.append(soap_http.aclose)
+    channel = grpc.aio.insecure_channel(settings.backend_grpc_target)
+    services.grpc_client = BackendGrpcClient(channel, timeout=settings.grpc_timeout)
+    closers.append(channel.close)
 
 
 async def _ensure_mq_reader(
@@ -906,7 +899,7 @@ async def _start_runtime(
     Returns:
         Der gestartete Relay oder ``None``, wenn ``enable_grpc_relay`` aus ist.
     """
-    await _ensure_soap_client(services, settings, closers)
+    await _ensure_grpc_client(services, settings, closers)
     await _ensure_mq_reader(services, settings, provider, closers)
     await _ensure_database_services(services, settings, closers)
     await _ensure_otel_gateway(services, settings, closers)
@@ -1404,11 +1397,11 @@ async def calculate(
     session: Annotated[SessionIdentity, Depends(require_session)],
     _csrf: Annotated[None, Depends(require_csrf)],
 ) -> CalculationRecord:
-    """Führt eine Berechnung über SOAP und den Redis-Stream aus."""
+    """Führt eine Berechnung über gRPC und den Redis-Stream aus."""
     services = _services_of(request)
     settings = _settings_of(request)
     runtime = _runtime_of(request)
-    soap = _require(services.soap_client, "SOAP-Client")
+    grpc_backend = _require(services.grpc_client, "gRPC-Client")
     mq = _require(services.mq_reader, "Redis-Stream-Reader")
     issuer = _require(services.token_issuer, "Token-Aussteller")
     bearer_token = issuer.issue(
@@ -1432,8 +1425,8 @@ async def calculate(
     outcome = "error"
     try:
         try:
-            await soap.submit_calculation(command, bearer_token)
-        except SoapClientFaultError as exc:
+            await grpc_backend.submit_calculation(command, bearer_token)
+        except GrpcClientError as exc:
             outcome = "rejected"
             runtime.logger.warning(
                 "Backend hat die Berechnung abgelehnt: calculation_id=%s detail=%s",
@@ -1444,37 +1437,27 @@ async def calculate(
                 status_code=422,
                 detail=f"Das Backend hat die Berechnung abgelehnt: {exc}",
             ) from exc
-        except SoapServerFaultError as exc:
+        except GrpcUnavailableError as exc:
             retry_after = exc.retry_after if exc.retry_after is not None else 5
             runtime.logger.error(
-                "SOAP-Backend überlastet: calculation_id=%s detail=%s",
+                "gRPC-Backend überlastet: calculation_id=%s detail=%s",
                 calculation_id,
                 exc,
             )
             raise HTTPException(
                 status_code=503,
-                detail=f"Das SOAP-Backend ist überlastet: {exc}",
+                detail=f"Das Backend ist überlastet: {exc}",
                 headers={"Retry-After": str(retry_after)},
             ) from exc
-        except SoapAuthFaultError as exc:
+        except (GrpcAuthError, GrpcInternalError, GrpcTransportError, GrpcProtocolError) as exc:
             runtime.logger.error(
-                "SOAP-Backend hat das Dienst-Token abgelehnt: calculation_id=%s detail=%s",
+                "gRPC-Aufruf an das Backend fehlgeschlagen: calculation_id=%s detail=%s",
                 calculation_id,
                 exc,
             )
             raise HTTPException(
                 status_code=502,
-                detail=f"Der SOAP-Aufruf an das Backend ist fehlgeschlagen: {exc}",
-            ) from exc
-        except (SoapTransportError, SoapEnvelopeError) as exc:
-            runtime.logger.error(
-                "SOAP-Aufruf an das Backend fehlgeschlagen: calculation_id=%s detail=%s",
-                calculation_id,
-                exc,
-            )
-            raise HTTPException(
-                status_code=502,
-                detail=f"Der SOAP-Aufruf an das Backend ist fehlgeschlagen: {exc}",
+                detail=f"Der gRPC-Aufruf an das Backend ist fehlgeschlagen: {exc}",
             ) from exc
 
         mq_started = time.perf_counter()
@@ -1922,7 +1905,7 @@ async def delete_user(
 
 def create_frontend_app(
     settings: FrontendSettings | None = None,
-    soap_client: BackendSoapClientProtocol | None = None,
+    grpc_client: BackendGrpcClientProtocol | None = None,
     mq_reader: ResultStreamReaderProtocol | None = None,
     recent_reader: RecentCalculationsReaderProtocol | None = None,
     otel_gateway: OtelGatewayProtocol | None = None,
@@ -1941,7 +1924,7 @@ def create_frontend_app(
 
     Args:
         settings: Laufzeiteinstellungen; ohne Angabe aus der Umgebung.
-        soap_client: Optionaler SOAP-Client (Test-Injektion).
+        grpc_client: Optionaler gRPC-Client (Test-Injektion).
         mq_reader: Optionaler Redis-Stream-Reader (Test-Injektion).
         recent_reader: Optionaler Historien-Reader (Test-Injektion).
         otel_gateway: Optionales OTel-Gateway (Test-Injektion).
@@ -1975,7 +1958,7 @@ def create_frontend_app(
         logger_provider,
     )
     services = FrontendServices(
-        soap_client=soap_client,
+        grpc_client=grpc_client,
         mq_reader=mq_reader,
         recent_reader=recent_reader,
         otel_gateway=otel_gateway,
@@ -1990,7 +1973,7 @@ def create_frontend_app(
     owns_runtime = all(
         dependency is None
         for dependency in (
-            soap_client,
+            grpc_client,
             mq_reader,
             recent_reader,
             otel_gateway,

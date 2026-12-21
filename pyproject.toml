@@ -48,7 +48,12 @@ target-version = "py312"
 line-length = 100
 cache-dir = "tmp/ruff_cache"
 include = ["services/**/*.py", "tests/**/*.py"]
-extend-exclude = ["tmp", ".venv", "worktrees", "backlog", "docs", "*.md"]
+# services/shared/proto: generierter Code aus grpc_tools; wird bei jeder
+# Regenerierung überschrieben und ist daher von Format- und Lintprüfung ausgenommen.
+extend-exclude = ["tmp", ".venv", "worktrees", "backlog", "docs", "*.md", "services/shared/proto"]
+# Auch explizit übergebene Pfade (z. B. `ruff format --check services/shared/proto`)
+# respektieren die Ausschlüsse.
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "ASYNC", "RUF"]

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/backend/config.py
-# Testing: pytest tests/unit/test_backend_soap.py
+# Testing: pytest tests/unit/
 # Frameworks: ruff, pytest
 """Laufzeitkonfiguration des Backend-Service aus Umgebungsvariablen."""
 
@@ -37,7 +37,7 @@ class BackendSettings(BaseModel):
     auth_jwks_url: str = "http://frontend:8000/auth/jwks"
     auth_issuer: str = "http://frontend:8000"
     otlp_grpc_endpoint: str | None = None
-    soap_service_url: str = "http://backend:8001/ws/calculator"
+    grpc_port: int = Field(default=50051, ge=0, le=65535)
     calc_service_add_url: str = compute_url("+")
     calc_service_sub_url: str = compute_url("-")
     calc_service_mul_url: str = compute_url("*")
@@ -86,10 +86,7 @@ class BackendSettings(BaseModel):
             ),
             auth_issuer=os.environ.get("AUTH_ISSUER", "http://frontend:8000"),
             otlp_grpc_endpoint=otlp_endpoint or None,
-            soap_service_url=os.environ.get(
-                "BACKEND_SOAP_SERVICE_URL",
-                "http://backend:8001/ws/calculator",
-            ),
+            grpc_port=int(os.environ.get("BACKEND_GRPC_PORT", "50051")),
             calc_service_add_url=os.environ.get("CALC_SERVICE_ADD_URL", compute_url("+")),
             calc_service_sub_url=os.environ.get("CALC_SERVICE_SUB_URL", compute_url("-")),
             calc_service_mul_url=os.environ.get("CALC_SERVICE_MUL_URL", compute_url("*")),

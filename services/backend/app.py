@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/backend/app.py
-# Testing: pytest tests/unit/test_backend_soap.py
+# Testing: pytest tests/unit/
 # Frameworks: ruff, pytest
-"""FastAPI-Anwendung des SOAP-1.1-Backends mit WSDL und Async-Worker."""
+"""FastAPI-Anwendung des gRPC-Backends mit HTTP-Health-Endpunkt und Async-Worker."""
 
 # pyright: reportMissingTypeStubs=false
 
 import asyncio
 import logging
-import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Literal, cast
 
 import asyncpg
+import grpc
 import httpx
-from fastapi import FastAPI, Request
-from fastapi.responses import Response
+from fastapi import FastAPI
+from google.rpc import error_details_pb2, status_pb2
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
@@ -48,87 +49,203 @@ from services.shared.bearer_auth import (
     JwksKeyResolver,
 )
 from services.shared.db_pool import reset_stateless_pg_connection
-from services.shared.http_body import (
-    BodyLimitExceededError,
-    InvalidContentLengthError,
-    read_limited_body,
-)
 from services.shared.migrations import MigrationConnection, ensure_schema
-from services.shared.models import Operator
+from services.shared.models import Operator, SubmitCalculationCommand
 from services.shared.otel import (
     configure_otel,
     configure_otel_logs,
     configure_otel_metrics,
     ensure_otel_log_handler,
 )
-from services.shared.soap_protocol import (
-    SoapClientFaultError,
-    SoapEnvelopeError,
-    build_soap_fault_xml,
-    build_submit_response_xml,
-    generate_calculator_wsdl,
-    parse_submit_request_xml,
-)
+from services.shared.proto import calculator_pb2, calculator_pb2_grpc
 from services.shared.version import API_VERSION
 
-_WSDL_MEDIA_TYPE = "text/xml"
-_ACCEPTED_STATUS = 202
-_FAULT_STATUS = 400
-_UNSUPPORTED_MEDIA_TYPE_STATUS = 415
-_PAYLOAD_TOO_LARGE_STATUS = 413
-_UNAVAILABLE_STATUS = 503
-_XML_MEDIA_TYPES = frozenset({"text/xml", "application/soap+xml"})
+_ACCEPTED_STATUS = "accepted"
 _OVERLOAD_RETRY_AFTER_SECONDS = 5
-_MAX_SOAP_BODY_BYTES = 64 * 1024
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _BACKEND_LOGGER_NAME = "calculator.backend"
 _METER_NAME = "calculator.backend"
-_OPERATOR_PATTERN = re.compile(rb"<(?:\w+:)?operator>\s*([+\-*/])\s*</(?:\w+:)?operator>")
-_BEARER_CHALLENGE = 'Bearer realm="verteilter-taschenrechner", error="invalid_token"'
-_UNAUTHORIZED_STATUS = 401
-_FORBIDDEN_STATUS = 403
 _ALLOWED_ROLES = frozenset({"admin", "user"})
+_GRPC_HOST = "0.0.0.0"
+_GRPC_GRACE_SECONDS = 5.0
 _HTTP_TIMEOUT = httpx.Timeout(connect=0.4, read=0.8, write=0.8, pool=0.4)
+_ServicerContext = grpc.aio.ServicerContext[
+    calculator_pb2.SubmitCalculationRequest,
+    calculator_pb2.SubmitCalculationResponse,
+]
 
 
-def _operator_from_body(body: bytes) -> str:
-    """Liest den Operator best-effort aus einem abgelehnten SOAP-Body.
+class CalculatorServicer(calculator_pb2_grpc.CalculatorServiceServicer):  # type: ignore[misc]
+    """gRPC-Servicer, der Berechnungen prüft und an den Worker übergibt."""
 
-    Args:
-        body: Rohe XML-Bytes des abgelehnten Requests.
+    def __init__(
+        self,
+        application: FastAPI,
+        token_validator: BearerTokenValidator,
+        logger: logging.Logger,
+        calculations_counter: Counter,
+    ) -> None:
+        """Speichert Anwendung, Token-Validator, Logger und Metrik-Zähler.
 
-    Returns:
-        Der erkannte Operator oder ``"unknown"``.
-    """
-    match = _OPERATOR_PATTERN.search(body)
-    if match is None:
-        return "unknown"
-    return match.group(1).decode("ascii")
+        Args:
+            application: Laufende FastAPI-Anwendung mit Worker und Einstellungen.
+            token_validator: Validator für das Bearer-Token aus der Metadata.
+            logger: Logger des Backends.
+            calculations_counter: Zähler für angenommene und abgelehnte Aufträge.
+        """
+        self._application = application
+        self._token_validator = token_validator
+        self._logger = logger
+        self._calculations_counter = calculations_counter
 
+    async def SubmitCalculation(  # noqa: N802
+        self,
+        request: calculator_pb2.SubmitCalculationRequest,
+        context: _ServicerContext,
+    ) -> calculator_pb2.SubmitCalculationResponse:
+        """Validiert Token und Request und übergibt den Auftrag an den Worker.
 
-def _soap_fault_response(
-    detail: str,
-    status_code: int = _FAULT_STATUS,
-    fault_code: str = "soapenv:Client",
-    headers: dict[str, str] | None = None,
-) -> Response:
-    """Erzeugt eine standardkonforme SOAP-Fault-Antwort.
+        Args:
+            request: gRPC-Request mit UUID, Operanden und Operator als Strings.
+            context: gRPC-Kontext für Fehlercodes, Details und Metadata.
 
-    Args:
-        detail: Deutschsprachige Fehlerbeschreibung.
-        status_code: HTTP-Statuscode der Antwort.
-        fault_code: SOAP-Fault-Code, z. B. ``soapenv:Client`` oder ``soapenv:Server``.
-        headers: Optionale zusätzliche HTTP-Header.
+        Returns:
+            Bestätigung mit Berechnungs-ID und Status ``accepted``.
+        """
+        authorization = self._authorization(context)
+        try:
+            identity = await self._token_validator.validate(
+                authorization,
+                audience="backend",
+            )
+        except InvalidTokenError as exc:
+            self._reject("unknown")
+            self._logger.warning("gRPC-Request ohne gültiges Bearer-Token abgewiesen: %s", exc)
+            context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+            context.set_details("Das Bearer-Token fehlt oder ist ungültig.")
+            return calculator_pb2.SubmitCalculationResponse()
+        except InsufficientScopeError as exc:
+            self._reject("unknown")
+            self._logger.warning("gRPC-Request mit unzureichendem Scope abgewiesen: %s", exc)
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            context.set_details(str(exc))
+            return calculator_pb2.SubmitCalculationResponse()
+        if identity.role not in _ALLOWED_ROLES:
+            self._reject("unknown")
+            self._logger.warning(
+                "gRPC-Request mit nicht berechtigter Rolle abgewiesen: role=%s",
+                identity.role,
+            )
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            context.set_details(
+                "Die Rolle des Bearer-Tokens ist für diesen Dienst nicht berechtigt."
+            )
+            return calculator_pb2.SubmitCalculationResponse()
 
-    Returns:
-        ``text/xml``-Antwort mit dem gewünschten SOAP-Fault.
-    """
-    return Response(
-        content=build_soap_fault_xml(fault_code, detail),
-        status_code=status_code,
-        media_type=_WSDL_MEDIA_TYPE,
-        headers=headers,
-    )
+        try:
+            command = SubmitCalculationCommand(
+                calculation_id=request.calculation_id,
+                operand_a=request.operand_a,
+                operator=request.operator,
+                operand_b=request.operand_b,
+                owner_sub=identity.subject,
+                owner_name=identity.name,
+            )
+        except ValidationError as exc:
+            self._reject(request.operator)
+            self._logger.warning("gRPC-Request wurde abgewiesen: %s", exc)
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details(str(exc))
+            return calculator_pb2.SubmitCalculationResponse()
+
+        active_worker = cast(CalculationWorker | None, self._application.state.worker)
+        if active_worker is None:
+            self._reject(command.operator)
+            self._logger.warning("gRPC-Request wurde abgewiesen: Worker nicht initialisiert.")
+            self._set_unavailable(context, "Der Berechnungsdienst ist nicht initialisiert.")
+            return calculator_pb2.SubmitCalculationResponse()
+
+        try:
+            active_worker.schedule(
+                command,
+                subject_token=self._subject_token(authorization),
+            )
+        except WorkerOverloadedError as exc:
+            self._reject(command.operator)
+            self._logger.warning("gRPC-Request wurde abgewiesen: %s", exc)
+            self._set_unavailable(context, str(exc))
+            return calculator_pb2.SubmitCalculationResponse()
+
+        self._logger.info(
+            "gRPC-Berechnung angenommen: operator=%s calculation_id=%s",
+            command.operator,
+            command.calculation_id,
+        )
+        return calculator_pb2.SubmitCalculationResponse(
+            calculation_id=str(command.calculation_id),
+            status=_ACCEPTED_STATUS,
+        )
+
+    def _reject(self, operator: str) -> None:
+        """Zählt einen abgelehnten Auftrag als Metrik.
+
+        Args:
+            operator: Erkannter Operator oder ``unknown``.
+        """
+        self._calculations_counter.add(1, {"operator": operator, "status": "rejected"})
+
+    @staticmethod
+    def _authorization(context: _ServicerContext) -> str | None:
+        """Liest den Authorization-Wert aus der gRPC-Metadata.
+
+        Args:
+            context: gRPC-Kontext des Aufrufs.
+
+        Returns:
+            Der Header-Wert oder ``None``, wenn er fehlt.
+        """
+        for key, value in context.invocation_metadata() or ():
+            if key.lower() == "authorization":
+                if isinstance(value, bytes):
+                    return value.decode("latin-1")
+                return value
+        return None
+
+    @staticmethod
+    def _subject_token(authorization: str | None) -> str | None:
+        """Schneidet das Bearer-Präfix vom Authorization-Wert ab.
+
+        Args:
+            authorization: Vollständiger Authorization-Wert.
+
+        Returns:
+            Das eigentliche Token oder ``None``.
+        """
+        if authorization is None or not authorization.startswith("Bearer "):
+            return None
+        token = authorization[len("Bearer ") :].strip()
+        return token or None
+
+    @staticmethod
+    def _set_unavailable(context: _ServicerContext, detail: str) -> None:
+        """Setzt ``UNAVAILABLE`` mit einer ``RetryInfo``-Detail von fünf Sekunden.
+
+        Args:
+            context: gRPC-Kontext des Aufrufs.
+            detail: Deutschsprachige Fehlerbeschreibung.
+        """
+        context.set_code(grpc.StatusCode.UNAVAILABLE)
+        context.set_details(detail)
+        status = status_pb2.Status(
+            code=grpc.StatusCode.UNAVAILABLE.value[0],
+            message=detail,
+        )
+        status.details.add().Pack(
+            error_details_pb2.RetryInfo(
+                retry_delay=timedelta(seconds=_OVERLOAD_RETRY_AFTER_SECONDS)
+            )
+        )
+        context.set_trailing_metadata((("grpc-status-details-bin", status.SerializeToString()),))
 
 
 def create_backend_app(
@@ -160,7 +277,7 @@ def create_backend_app(
         token_exchanger: Optionaler Tausch-Client für das calcops-Token.
 
     Returns:
-        Konfigurierte FastAPI-Anwendung mit SOAP-, WSDL- und Health-Endpunkten.
+        Konfigurierte FastAPI-Anwendung mit gRPC-Service und Health-Endpunkt.
     """
     resolved_settings = settings or BackendSettings.from_env()
     jwks_resolver: JwksKeyResolver | None = None
@@ -299,9 +416,28 @@ def create_backend_app(
             )
             application.state.worker = active_worker
 
+        grpc_server = grpc.aio.server()
+        calculator_pb2_grpc.add_CalculatorServiceServicer_to_server(  # pyright: ignore[reportUnknownMemberType]
+            CalculatorServicer(
+                application,
+                resolved_token_validator,
+                logger,
+                calculations_counter,
+            ),
+            grpc_server,
+        )
+        bound_port = grpc_server.add_insecure_port(f"{_GRPC_HOST}:{current_settings.grpc_port}")
+        if bound_port == 0:
+            raise RuntimeError(
+                f"Der gRPC-Port {current_settings.grpc_port} konnte nicht gebunden werden."
+            )
+        await grpc_server.start()
+        logger.info("gRPC-Server gestartet auf Port %s.", bound_port)
+
         try:
             yield
         finally:
+            await grpc_server.stop(_GRPC_GRACE_SECONDS)
             await active_worker.drain()
             if http_client is not None:
                 await http_client.aclose()
@@ -356,142 +492,5 @@ def create_backend_app(
     async def healthz() -> dict[str, str]:
         """Liefert den leichtgewichtigen Liveness-Status."""
         return {"status": "ok"}
-
-    @app.get("/ws/calculator.wsdl", response_class=Response)
-    async def calculator_wsdl() -> Response:
-        """Liefert die formale WSDL-1.1-Beschreibung des Calculator-Service."""
-        current_settings = cast(BackendSettings, app.state.settings)
-        return Response(
-            content=generate_calculator_wsdl(current_settings.soap_service_url),
-            media_type=_WSDL_MEDIA_TYPE,
-        )
-
-    @app.post("/ws/calculator", response_class=Response)
-    async def submit_calculation(request: Request) -> Response:
-        """Prüft Bearer-Token, Content-Type und SOAP-Request und nimmt ihn zur Berechnung an.
-
-        Ist die Warteschlange des Workers überlastet, antwortet das Backend mit
-        einem 503-Fault und dem Header ``Retry-After`` (Sekunden), damit das
-        Frontend die Wartezeit nicht selbst erfinden muss.
-
-        Ein gesetzter, aber nicht XML-fähiger ``Content-Type`` wird vor dem
-        Parsen des Bodys mit einem 415-Client-Fault abgewiesen; fehlt der Header,
-        bleibt der Endpunkt tolerant.
-        """
-        try:
-            identity = await resolved_token_validator.validate(
-                request.headers.get("authorization"),
-                audience="backend",
-            )
-        except InvalidTokenError as exc:
-            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
-            logger.warning("SOAP-Request ohne gültiges Bearer-Token abgewiesen: %s", exc)
-            return _soap_fault_response(
-                "Das Bearer-Token fehlt oder ist ungültig.",
-                status_code=_UNAUTHORIZED_STATUS,
-                headers={"WWW-Authenticate": _BEARER_CHALLENGE},
-            )
-        except InsufficientScopeError as exc:
-            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
-            logger.warning("SOAP-Request mit unzureichendem Scope abgewiesen: %s", exc)
-            return _soap_fault_response(str(exc), status_code=_FORBIDDEN_STATUS)
-        if identity.role not in _ALLOWED_ROLES:
-            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
-            logger.warning(
-                "SOAP-Request mit nicht berechtigter Rolle abgewiesen: role=%s",
-                identity.role,
-            )
-            return _soap_fault_response(
-                "Die Rolle des Bearer-Tokens ist für diesen Dienst nicht berechtigt.",
-                status_code=_FORBIDDEN_STATUS,
-            )
-
-        content_type = request.headers.get("content-type")
-        if content_type is not None:
-            media_type = content_type.split(";", 1)[0].strip().lower()
-            if media_type not in _XML_MEDIA_TYPES:
-                calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
-                logger.warning(
-                    "SOAP-Request mit nicht unterstütztem Content-Type abgewiesen: %s",
-                    content_type,
-                )
-                return _soap_fault_response(
-                    "Der Content-Type wird nicht unterstützt; erwartet wird XML.",
-                    status_code=_UNSUPPORTED_MEDIA_TYPE_STATUS,
-                )
-
-        try:
-            body = await read_limited_body(request, _MAX_SOAP_BODY_BYTES)
-        except InvalidContentLengthError:
-            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
-            logger.warning("SOAP-Request mit ungültigem Content-Length-Header abgewiesen.")
-            return _soap_fault_response("Der Content-Length-Header ist ungültig.")
-        except BodyLimitExceededError:
-            calculations_counter.add(1, {"operator": "unknown", "status": "rejected"})
-            logger.warning("SOAP-Request wurde wegen Überschreitung des Größenlimits abgewiesen.")
-            return _soap_fault_response(
-                "Der SOAP-Request überschreitet das erlaubte Größenlimit von 64 KiB.",
-                status_code=_PAYLOAD_TOO_LARGE_STATUS,
-            )
-        try:
-            command = parse_submit_request_xml(body)
-        except (SoapEnvelopeError, SoapClientFaultError, ValidationError) as exc:
-            calculations_counter.add(
-                1,
-                {"operator": _operator_from_body(body), "status": "rejected"},
-            )
-            logger.warning("SOAP-Request wurde abgewiesen: %s", exc)
-            return _soap_fault_response(str(exc))
-
-        command = command.model_copy(
-            update={"owner_sub": identity.subject, "owner_name": identity.name}
-        )
-
-        active_worker = cast(CalculationWorker | None, app.state.worker)
-        if active_worker is None:
-            calculations_counter.add(
-                1,
-                {"operator": command.operator, "status": "rejected"},
-            )
-            logger.warning("SOAP-Request wurde abgewiesen: Worker nicht initialisiert.")
-            return Response(
-                content=build_soap_fault_xml(
-                    "soapenv:Server",
-                    "Der Berechnungsdienst ist nicht initialisiert.",
-                ),
-                status_code=_UNAVAILABLE_STATUS,
-                media_type=_WSDL_MEDIA_TYPE,
-            )
-
-        try:
-            authorization = request.headers.get("authorization", "")
-            subject_token = (
-                authorization[len("Bearer ") :].strip()
-                if authorization.startswith("Bearer ")
-                else None
-            )
-            active_worker.schedule(command, subject_token=subject_token)
-        except WorkerOverloadedError as exc:
-            calculations_counter.add(
-                1,
-                {"operator": command.operator, "status": "rejected"},
-            )
-            logger.warning("SOAP-Request wurde abgewiesen: %s", exc)
-            return _soap_fault_response(
-                str(exc),
-                status_code=_UNAVAILABLE_STATUS,
-                fault_code="soapenv:Server",
-                headers={"Retry-After": str(_OVERLOAD_RETRY_AFTER_SECONDS)},
-            )
-        logger.info(
-            "SOAP-Berechnung angenommen: operator=%s calculation_id=%s",
-            command.operator,
-            command.calculation_id,
-        )
-        return Response(
-            content=build_submit_response_xml(command.calculation_id),
-            status_code=_ACCEPTED_STATUS,
-            media_type=_WSDL_MEDIA_TYPE,
-        )
 
     return app

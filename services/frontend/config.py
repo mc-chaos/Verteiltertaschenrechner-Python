@@ -14,7 +14,7 @@ from urllib.parse import quote_plus
 
 from services.frontend.auth.seed import SeedAccount
 
-_DEFAULT_SOAP_URL = "http://backend:8001/ws/calculator"
+_DEFAULT_GRPC_TARGET = "backend:50051"
 _DEFAULT_OTLP_ENDPOINT = "http://otel-collector:4317"
 _DEFAULT_TRACES_URL = "https://otel-collector:4318/v1/traces"
 _DEFAULT_OTLP_METRICS_URL = "https://otel-collector:4318/v1/metrics"
@@ -68,9 +68,8 @@ class FrontendSettings:
     der Umgebung stammen.
     """
 
-    backend_soap_url: str = _DEFAULT_SOAP_URL
-    soap_connect_timeout: float = 1.0
-    soap_read_timeout: float = 2.0
+    backend_grpc_target: str = _DEFAULT_GRPC_TARGET
+    grpc_timeout: float = 2.0
 
     redis_dsn: str | None = None
     redis_host: str = "mq"
@@ -124,9 +123,8 @@ class FrontendSettings:
     def from_env(cls) -> "FrontendSettings":
         """Erzeugt Einstellungen aus den Container-Umgebungsvariablen."""
         return cls(
-            backend_soap_url=_env("BACKEND_SOAP_URL", _DEFAULT_SOAP_URL),
-            soap_connect_timeout=_env_float("SOAP_CONNECT_TIMEOUT", 1.0),
-            soap_read_timeout=_env_float("SOAP_READ_TIMEOUT", 2.0),
+            backend_grpc_target=_env("BACKEND_GRPC_TARGET", _DEFAULT_GRPC_TARGET),
+            grpc_timeout=_env_float("GRPC_TIMEOUT", 2.0),
             redis_dsn=os.environ.get("REDIS_URL") or None,
             redis_host=_env("REDIS_HOST", "mq"),
             redis_port=_env_int("REDIS_PORT", 6379),
