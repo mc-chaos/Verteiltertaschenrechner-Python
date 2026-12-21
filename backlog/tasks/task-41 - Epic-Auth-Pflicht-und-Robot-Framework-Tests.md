@@ -1,9 +1,10 @@
 ---
 id: TASK-41
 title: '[Epic] Auth-Pflicht und Robot-Framework-Tests'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-21 20:29'
+updated_date: '2026-12-21 21:11'
 labels:
   - direktive-2026-12-21
 milestone: m-1
@@ -27,3 +28,9 @@ Umsetzung der Direktive 2026-12-21 (Bus-Dokument `docs/24978c5ea6c632b1-direktiv
 - [ ] #5 Robot-Test: Userwechsel nach Logout
 - [ ] #6 Robot-Test: History pro User getrennt
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Robot-Suite (Login, anonyme Sperre, Logout, Userwechsel, getrennte History) live 5/5 gruen; Runner scripts/run-robot.sh; TLS-Zertifikatsrechte fuer Container-UID 101 korrigiert.
+<!-- SECTION:NOTES:END -->
