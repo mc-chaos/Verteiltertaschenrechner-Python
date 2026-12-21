@@ -25,7 +25,7 @@ Historie war eine gemeinsame Liste aller Einträge. Mit Multi-User-Auth gilt:
 - **Historie je Nutzer:** Der Eigentümer eines Eintrags wird serverseitig aus
   der geprüften Identität abgeleitet, nie aus einem Client-Feld. Die
   Leseregeln hängen von der Rolle ab (Abschnitt [Konzept](#konzept)).
-- **Dienst-interne Absicherung:** Browser-Endpunkte, der SOAP-Aufruf
+- **Dienst-interne Absicherung:** Browser-Endpunkte, der gRPC-Aufruf
   Frontend → Backend, die Aufrufe Backend → calcops und der OTLP-Eingang
   werden geschützt. Dafür stellt das Frontend als lokaler Token-Aussteller
   kurzlebige RS256-JWTs mit je einer Audience pro Empfänger aus.
@@ -243,7 +243,7 @@ Namen bleiben unverändert (`ON CONFLICT DO NOTHING`).
 
 | Aufruf | Auth-Vertrag |
 |---|---|
-| `frontend` → `backend`, SOAP `POST /ws/calculator` | `Authorization: Bearer <jwt>` mit `aud=backend`, `typ=at+jwt`; Identität (`sub`, `name`) reist im Token, der SOAP-Body erhält kein Client-`owner`-Feld |
+| `frontend` → `backend`, gRPC `SubmitCalculation` (`backend:50051`) | `authorization: Bearer <jwt>` in der gRPC-Metadata, `aud=backend`, `typ=at+jwt`; Identität (`sub`, `name`) reist im Token, der Request erhält kein Client-`owner`-Feld |
 | `backend` → `calcops`, `POST /compute` | `Authorization: Bearer <jwt>` mit `aud=calcops`, `scope=invoke`, `typ=at+jwt`; das Token stammt aus dem RFC-8693-Token-Exchange am BFF. Der bestehende JSON-Vertrag (`operand_a`, `operand_b`) bleibt unverändert |
 | `backend`/`calcops` → `frontend`, `GET /auth/jwks` | Keine Authentifizierung; nur öffentliche Signaturschlüssel. Konfiguration über `AUTH_JWKS_URL` (Standard `http://frontend:8000/auth/jwks`); nur intern erreichbar, `webui` proxyt den Pfad nicht |
 | `frontend` → OTLP-Collector | `Authorization: Bearer <jwt>` mit `aud=otlp-collector`, `typ=at+jwt` |
@@ -300,10 +300,10 @@ Die Tabellen entstehen über die Migrationen in
 
 - **401 Unauthorized:** fehlende, abgelaufene oder ungültige Session bzw.
   fehlendes/ungültiges Token. Browser-Antworten tragen
-  `WWW-Authenticate: Session`; Token-Antworten des Backends
-  `WWW-Authenticate: Bearer realm="verteilter-taschenrechner", error="invalid_token"`
-  (im SOAP-Fault des Backends). Der Körper ist ein einheitliches
-  deutschsprachiges Fehlerobjekt ohne interne Details.
+  `WWW-Authenticate: Session`; das Backend meldet Token-Fehler über den
+  gRPC-Status `UNAUTHENTICATED` mit deutschsprachiger Detailmeldung. Der
+  Körper ist ein einheitliches deutschsprachiges Fehlerobjekt ohne interne
+  Details.
 - **403 Forbidden:** nur bei **gültiger** Identität ohne Berechtigung, etwa
   falsches CSRF-Token bei gültiger Session, eine Rolle, die der Dienst
   nicht zulässt, oder ein Nicht-Admin auf `/api/admin/users`. Für
@@ -326,7 +326,7 @@ Die Tabellen entstehen über die Migrationen in
 | Browser-Web-API (`/api/*`) | `{"detail": "<Text>"}`; Request-Validierung `422 {"detail": [{"loc", "msg", "type"}, ...]}` | FastAPI-Standard; `401` mit `WWW-Authenticate: Session`, `429` und der `503` bei Backend-Überlast mit `Retry-After`. |
 | Token-Endpunkte (`/auth/workload-token`, `/auth/token-exchange`) | `{"error": "<code>", "error_description": "<deutsch>"}` (RFC 6749 §5.2); Erfolg ist die OAuth-Token-Antwort | `error_description` ist optional; auch Fehler tragen `Cache-Control: no-store` und `Pragma: no-cache`; `401 invalid_client` am Workload-Endpunkt trägt `WWW-Authenticate: Bearer`. |
 
-Die Fehlerhüllen der internen Dienst-Schnittstellen (CalcOps REST, Backend SOAP,
+Die Fehlerhüllen der internen Dienst-Schnittstellen (CalcOps REST, Backend gRPC,
 OTLP-Proxy) stehen in [Architektur](architecture.md).
 
 ## Bedrohungsmodell
@@ -421,15 +421,16 @@ OTLP-Proxy) stehen in [Architektur](architecture.md).
   `aud=otlp-collector`, `aud=calcops` über den Token-Exchange; `scope` wird
   unterstützt) und veröffentlicht die öffentliche JWKS unter `GET /auth/jwks`
   (intern; `webui` proxyt den Pfad nicht).
-- **Backend-Bearer-Prüfung:** `POST /ws/calculator` verlangt ein
-  `aud=backend`-Token, prüft Signatur/Claims selbst (JWKS-Abruf mit
-  einmaligem Reload bei unbekanntem `kid`, fail closed), verlangt eine
-  Rolle `admin` oder `user` und leitet `owner_sub`/`owner_name` aus dem
-  verifizierten Token ab. Fehler werden als SOAP-Fault mit `401` bzw.
-  `403` abgebildet.
+- **Backend-Bearer-Prüfung:** Der gRPC-Service
+  `calculator.CalculatorService/SubmitCalculation` (Port `50051`) verlangt ein
+  `aud=backend`-Token in der Metadata `authorization`, prüft Signatur/Claims
+  selbst (JWKS-Abruf mit einmaligem Reload bei unbekanntem `kid`, fail closed),
+  verlangt eine Rolle `admin` oder `user` und leitet `owner_sub`/`owner_name`
+  aus dem verifizierten Token ab. Fehler werden als gRPC-Status
+  `UNAUTHENTICATED` bzw. `PERMISSION_DENIED` gemeldet.
 - **Browser-API-Schutz:** `POST /api/calculate` erfordert Session + CSRF,
   lehnt unbekannte/deaktivierte Nutzer ab und mintet ein
-  `aud=backend`-Token für den SOAP-Aufruf. `GET /api/history` liefert die
+  `aud=backend`-Token für den gRPC-Aufruf. `GET /api/history` liefert die
   rollenbasierte Historie (user: 10 eigene; admin: Union, max. 30).
   `GET /api/results/{id}` liefert nur sichtbare Einträge und sonst
   einheitlich `404`.

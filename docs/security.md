@@ -19,10 +19,11 @@
 3. **Secrets:** Keine Secrets und keine rohen IP-Adressen im Repository.
    Versioniert wird nur `config/env-template` mit Platzhaltern. Lokale Werte
    stehen in der git-ignorierten Datei `config/local-secrets.conf`.
-4. **XML-Härtung:** SOAP-Envelopes werden ausschließlich mit
-   `defusedxml.ElementTree` geparst. `DOCTYPE`- und `ENTITY`-Payloads werden
-   kontrolliert als `SoapEnvelopeError` abgewiesen (kein XXE, keine
-   Entity-Expansion).
+4. **Binärer interner Vertrag:** Der Aufruf zwischen `frontend` und `backend`
+   nutzt gRPC mit protobuf statt XML-Envelopes. Eine XML-Parsing-Härtung ist
+   damit entfallen; Eingaben validiert das Backend weiterhin über die
+   Pydantic-Modelle in `services/shared/models.py`
+   ([ADR-013](adr/ADR-013-grpc-statt-soap.md)).
 5. **Keine lokalen LLM-Ordner im Git:** `.claude/` und `.cursor/` sind
    ignoriert. Von `.opencode/` wird ausschließlich die projektlokale
    oh-my-opencode-Konfiguration versioniert (`.opencode/oh-my-opencode-slim.json`
@@ -183,7 +184,7 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
 |---|---|---|---|---|
 | Spoofing | Fremde Identität über gefälschte Cookies oder Tokens | `frontend`, `backend` | Opake Session-ID mit serverseitigem Lookup über den Hash; RS256-JWT je Audience, Prüfung von Signatur, `iss`, `exp`, `aud` und `typ=at+jwt` beim Empfänger ([ADR-009](adr/ADR-009-lokale-session-auth-und-token-aussteller.md)) | Gestohlene Cookies/Tokens sind bis zum Ablauf nutzbar; kein mTLS, kein `jti`-Replay-Schutz; ohne TLS fehlt das `Secure`-Attribut |
 | Spoofing | Erraten von Zugangsdaten | `frontend` (`POST /api/login`) | Argon2id, einheitliche `401`-Meldung, Login-Limit (5 Versuche/60 s, faktisch global pro Benutzername statt je Client-Adresse, `429` mit `Retry-After`, Reset nach Erfolg), allgemeines Gateway-Limit für `/api/` | Gezielte Sperre eines Kontos durch fremde Fehlversuche möglich; keine Kontosperre ([auth.md](auth.md#restrisiken-und-offene-punkte)); schwache Seed-Passwörter, wenn `config/local-secrets.conf` schwach ist |
-| Tampering | Manipulation von Auftrags- oder Ergebnisdaten | `backend`, calcops, `db` | Serverseitige Validierung (`parse_operand`, `Decimal`), `NUMERIC`- und CHECK-Constraints, `defusedxml`, Eigentümer aus Token/Session statt Client-Feld, Bearer-Prüfung in calcops (`aud=calcops`, `scope=invoke`) | Ein Akteur im `core_net` kann Telemetrie einspeisen |
+| Tampering | Manipulation von Auftrags- oder Ergebnisdaten | `backend`, calcops, `db` | Serverseitige Validierung (`parse_operand`, `Decimal`), `NUMERIC`- und CHECK-Constraints, gRPC/protobuf mit Pydantic-Validierung, Eigentümer aus Token/Session statt Client-Feld, Bearer-Prüfung in calcops (`aud=calcops`, `scope=invoke`) | Ein Akteur im `core_net` kann Telemetrie einspeisen |
 | Tampering | Gefälschte Telemetrie | Collector, `oteltui` | `4317`/`4318` mit TLS und OIDC-Authenticator; die Container-Ports `4319` und `4320` ohne Host-Port, `4319` für `pg_otel` im `core_net` und `4320` für die Nginx-Traces vorgesehen | `otlp/pg` auf `4319` und `otlp/nginx` auf `4320` sind unauthentifiziert und lauschen auf allen Interfaces des Collectors; da dieser auch im `edge_net` hängt, sind die Ports nicht wirksam auf das `core_net` beschränkt. Ressourcen-Attribute der Telemetrie sind nicht kryptografisch an den Sender gebunden |
 | Tampering | Gefälschte Ressourcen-Attribute in OTLP-Telemetrie | `otel-collector` (`4317`, `4318`), `frontend` | TLS und OIDC-Authenticator auf den Haupteingängen; das Frontend stellt das Workload-Token nur für eingeloggte Sitzungen aus (`aud=otlp-collector`, Scope `otlp.export`) | Der Collector prüft nur die Audience, weder Rolle noch Attribute: Jeder eingeloggte Nutzer kann frei wählbare Ressourcen-Attribute (etwa `service.name`) einspeisen und damit Dashboards und Alarme irreführen. Für Phase 1 akzeptiert; eine Attribut-Allow-List im Collector bleibt Härtungsmaßnahme |
 | Tampering | Kompromittierte Images oder Abhängigkeiten (Supply Chain) | alle Dienste | Feste Version-Tags statt `:latest`, `uv.lock`, `pg_otel` aus festgelegtem Commit, `pre-commit`-Secret-Scan, `read_only`-Dateisysteme, Non-Root-UIDs | Keine dokumentierte Signatur- oder SBOM-Prüfung; ein kompromittiertes Upstream-Image oder Paket läuft mit den Rechten des Dienstes |

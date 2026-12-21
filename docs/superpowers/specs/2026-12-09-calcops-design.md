@@ -3,6 +3,9 @@
 - **Datum:** 2026-12-09
 - **Geltungsbereich:** Ergänzung der bestehenden Spezifikation.
 - **Basis:** Commit `807db0c`
+- **Hinweis (2026-12-21):** Der hier beschriebene SOAP-Vertrag zwischen `frontend`
+  und `backend` ist durch [ADR-013](../../adr/ADR-013-grpc-statt-soap.md) abgelöst;
+  die calcops-Entscheidungen bleiben gültig.
 
 ---
 

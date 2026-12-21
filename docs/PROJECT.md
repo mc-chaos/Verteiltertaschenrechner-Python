@@ -23,7 +23,7 @@ Komponenten in getrennten Containern laufen.
    Zeitstempel unten. Die Historie ist rollenabhängig: `user` sieht die neuesten
    10 eigenen Einträge, `admin` die Union der neuesten 10 je Nutzer (max. 30)
    (siehe [`auth.md`](auth.md) und [`architecture.md`](architecture.md)).
-5. **Asynchroner Berechnungsfluss:** REST außen, SOAP 1.1 zwischen Frontend und
+5. **Asynchroner Berechnungsfluss:** REST außen, gRPC zwischen Frontend und
    Backend sowie interne HTTP/JSON-Weiterleitung an den passenden
    Berechnungsdienst; Persistenz vor Nachricht, Ergebnisabholung über Redis
    Streams.

@@ -5,8 +5,8 @@
 | Dienst | Rolle | Interner Port | Netz |
 |---|---|---|---|
 | `webui` | Nginx mit statischen Assets, einziger Host-Port | `8080`, `8081` (intern) | `edge_net` |
-| `frontend` | FastAPI REST-API, SOAP-Client, OTel-Gateway, gRPC-Relay | `8000`, `4317` (Relay) | `edge_net`, `core_net` |
-| `backend` | FastAPI SOAP-1.1-Server und Async-Worker | `8001` | `core_net` |
+| `frontend` | FastAPI REST-API, gRPC-Client zum Backend, OTel-Gateway, gRPC-Relay | `8000`, `4317` (Relay) | `edge_net`, `core_net` |
+| `backend` | FastAPI HTTP-Health und gRPC-Server (`CalculatorService`) mit Async-Worker | `50051` (gRPC), `8001` (HTTP-Health) | `core_net` |
 | `calc-add` | Addition per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
 | `calc-sub` | Subtraktion per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
 | `calc-mul` | Multiplikation per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
@@ -55,7 +55,7 @@ flowchart LR
     end
     subgraph core_net["core_net"]
         frontend["frontend<br/>8000 · 4317 Relay<br/>(auch edge_net)"]
-        backend["backend<br/>8001"]
+        backend["backend<br/>50051 gRPC · 8001 Health"]
         calcops["calc-add · calc-sub<br/>calc-mul · calc-div<br/>8002"]
         db["db (PostgreSQL)<br/>5432"]
         mq["mq (Redis)<br/>6379"]
@@ -67,7 +67,7 @@ flowchart LR
     webui -->|"OTLP/gRPC 4317"| frontend
     frontend -->|"TCP-Relay 4320"| collector
     collector -->|"Scrape 8081/stub_status"| webui
-    frontend -->|"SOAP 8001"| backend
+    frontend -->|"gRPC 50051"| backend
     frontend -->|"Session, Historie"| db
     frontend -->|"XREAD"| mq
     backend -->|"HTTP/JSON 8002"| calcops
@@ -84,10 +84,11 @@ flowchart LR
 
 1. Die WebUI sendet `POST /api/calculate` als JSON an das `frontend`.
 2. Das `frontend` validiert, vergibt eine `calculation_id` (UUIDv4) und übergibt
-   den Auftrag asynchron per SOAP 1.1 an das `backend`.
-3. Das `backend` nimmt den Auftrag an und antwortet mit `202 Accepted`; der
-   Worker führt ihn asynchron aus. Standardmäßig begrenzt ein Semaphore die
-   gleichzeitige Ausführung auf 16 Tasks. `WORKER_MAX_CONCURRENCY` kann diesen
+   den Auftrag per gRPC (`CalculatorService.SubmitCalculation`) an das
+   `backend`.
+3. Das `backend` nimmt den Auftrag an und antwortet mit
+   `status="accepted"`; der Worker führt ihn asynchron aus. Standardmäßig
+   begrenzt ein Semaphore die gleichzeitige Ausführung auf 16 Tasks. `WORKER_MAX_CONCURRENCY` kann diesen
    Wert konfigurieren. Die Zahl angenommener, noch laufender Tasks ist durch
    `WORKER_MAX_PENDING` begrenzt und beträgt standardmäßig 128.
 4. Der Worker leitet die Berechnung je nach Operator per HTTP/JSON an den
@@ -113,23 +114,24 @@ flowchart LR
 
 Schlägt die Berechnung oder der Dispatch fehl, wird kein Datensatz angelegt und
 kein Erfolgsereignis veröffentlicht; der Worker schreibt ein
-`status="error"`-Event in den Stream. Ein Fehler beim Datenbank-Write nach dem
-`202` führt ebenfalls zum Fehler-Event. Das `frontend` antwortet jeweils mit
-`502 Bad Gateway`. Die Reihenfolge für erfolgreiche Ergebnisse bleibt
-Berechnung, Datenbank-Insert und danach MQ-Publish.
+`status="error"`-Event in den Stream. Ein Fehler beim Datenbank-Write nach der
+gRPC-Bestätigung führt ebenfalls zum Fehler-Event. Das `frontend` antwortet
+jeweils mit `502 Bad Gateway`. Die Reihenfolge für erfolgreiche Ergebnisse
+bleibt Berechnung, Datenbank-Insert und danach MQ-Publish.
 
 Drei verschiedene `status`-Begriffe sind zu unterscheiden: Die DB-Spalte
 `calculations.status` (PostgreSQL) erlaubt `done`, `error` und `timeout`, wird
 aber derzeit nur mit `done` belegt ([Datenmodell](#datenmodell)). Das
 `status`-Feld im Redis-Stream ist `ok` oder `error`
 (`services/backend/mq_publisher.py`) und sagt dem Frontend, ob ein Ergebnis
-oder ein Fehler folgt. Die synchrone SOAP-Antwort bestätigt die Annahme
-schließlich mit `status="accepted"` (`services/shared/soap_protocol.py`).
+oder ein Fehler folgt. Die synchrone gRPC-Antwort bestätigt die Annahme
+schließlich mit `status="accepted"`
+(`services/backend/app.py`, `services/shared/proto/calculator.proto`).
 
-Ist die Warteschlange des Workers voll, nimmt das `backend` den SOAP-Auftrag
-nicht an und antwortet mit HTTP `503`, einem SOAP-`soapenv:Server`-Fault und
-dem Header `Retry-After: 5` (Sekunden). Das `frontend` bildet das auf `503` ab
-und übernimmt den `Retry-After`-Wert des Backends; fehlt der Header, gilt ein
+Ist die Warteschlange des Workers voll, nimmt das `backend` den gRPC-Auftrag
+nicht an und antwortet mit dem gRPC-Status `UNAVAILABLE` samt
+`RetryInfo`-Detail von 5 Sekunden. Das `frontend` bildet das auf HTTP `503` ab
+und setzt den `Retry-After`-Header aus der `RetryInfo`; fehlt sie, gilt ein
 Fallback von 5 s.
 
 ### Idempotenz und Teilfehler
@@ -161,7 +163,7 @@ Aufrufer höchstens einmal.
   antwortet sofort mit `502`.
 - **Ein Eintrag pro Schlüssel:** `XADD ... MAXLEN 1` und `XREAD COUNT 1` ab
   `0-0` liefern genau einen Eintrag. Meldet ein zweiter Auftrag mit derselben
-  UUID – nur über die SOAP-Schnittstelle direkt möglich – einen Fehler, kann
+  UUID – nur über die gRPC-Schnittstelle direkt möglich – einen Fehler, kann
   sein Eintrag einen bereits veröffentlichten Erfolg überschreiben; das
   `frontend` meldet dann `502`, obwohl die Berechnung gespeichert ist.
 - **`XADD` und `EXPIRE` atomar:** Beide laufen in einer transaktionalen
@@ -191,8 +193,8 @@ sequenceDiagram
     B->>N: POST /api/calculate (Session + CSRF)
     N->>F: POST /api/calculate
     F->>F: validieren, calculation_id (UUIDv4)
-    F->>K: SOAP SubmitCalculation (Bearer aud=backend)
-    K-->>F: 202 Accepted
+    F->>K: gRPC SubmitCalculation (Bearer aud=backend)
+    K-->>F: accepted
     K->>C: POST /compute (HTTP/JSON)
     C-->>K: formatierter Ergebnis-String
     K->>D: INSERT ... RETURNING created_at
@@ -209,25 +211,33 @@ sequenceDiagram
     N-->>B: Historie rendern
 ```
 
-## SOAP 1.1 (intern)
+<a id="soap-11-intern"></a>
 
-- Endpunkt: `POST http://backend:8001/ws/calculator`
-- WSDL: `GET http://backend:8001/ws/calculator.wsdl`
-- Namespace: `urn:verteilter-taschenrechner:soap:v1`
-- Service: `CalculatorSoapService`, Operation `SubmitCalculation`
-- Content-Type: `text/xml; charset=utf-8`
-- Parsing ausschließlich mit `defusedxml`.
+## gRPC (intern)
 
-Ungültige Eingaben liefern einen standardkonformen `<soapenv:Fault>`. Das
-`frontend` bildet die Antworten wie folgt ab:
+- Endpunkt: `backend:50051` (gRPC über HTTP/2, intern ohne TLS; der Port ist
+  nur im `core_net` exponiert); das `frontend` nutzt ihn über
+  `BACKEND_GRPC_TARGET` (Default `backend:50051`)
+- Service: `calculator.CalculatorService`, RPC `SubmitCalculation`
+- Vertrag: `services/shared/proto/calculator.proto`
+- Request: `calculation_id`, `operand_a`, `operator` und `operand_b` als
+  Strings
+- Response: `calculation_id` und `status` (`accepted`)
+- Auth: Bearer-Token in der gRPC-Metadata `authorization` (`aud=backend`,
+  Rollen `admin`/`user`)
+- Health: `GET http://backend:8001/healthz` (HTTP, getrennt vom gRPC-Port)
 
-- **Fachlicher Client-Fault:** `HTTP 422` mit dem Fault-Text in `detail`.
-- **Auth-Fault:** HTTP `401`/`403` oder ein Fault mit Token-/Scope-Bezug ergibt
-  `HTTP 502` mit sprechendem `detail`, denn ein abgelehntes Dienst-Token ist
-  kein Eingabefehler des Browsers.
-- **Server-Fault (auch `503` Überlast):** `HTTP 503` mit dem `Retry-After` des
-  Backends (Fallback 5 s, wenn der Header fehlt).
-- **Transport- oder Envelope-Fehler:** `HTTP 502`.
+Ungültige Eingaben liefern den gRPC-Status `INVALID_ARGUMENT`. Das `frontend`
+bildet die Statuscodes wie folgt ab:
+
+- **`INVALID_ARGUMENT`:** `HTTP 422` mit der Fehlermeldung in `detail`.
+- **`UNAUTHENTICATED`/`PERMISSION_DENIED`:** HTTP `502` mit sprechendem
+  `detail`, denn ein abgelehntes Dienst-Token ist kein Eingabefehler des
+  Browsers.
+- **`UNAVAILABLE`/`DEADLINE_EXCEEDED` (auch Überlast):** `HTTP 503` mit dem
+  `Retry-After` aus der `RetryInfo` des Backends (Fallback 5 s, wenn sie
+  fehlt).
+- **`INTERNAL` sowie Transport- oder Protokollfehler:** `HTTP 502`.
 
 ## API-Versionierung und Stabilität
 
@@ -240,9 +250,10 @@ Die HTTP-Verträge tragen derzeit kein gemeinsames Versions-Präfix:
   drei OTLP-Signalpfade, nicht `/auth/*` (`services/webui/nginx.conf`).
 - **OTLP-Proxy:** `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs`
   tragen die OTLP-Protokollversion `v1` im Pfad.
-- **SOAP (`frontend` → `backend`):** Der Pfad `/ws/calculator` ist
-  unversioniert; die Nachrichten sind über den Namespace
-  `urn:verteilter-taschenrechner:soap:v1` versioniert.
+- **gRPC (`frontend` → `backend`):** Der Service
+  `calculator.CalculatorService` mit dem RPC `SubmitCalculation` ist
+  unversioniert; der Vertrag liegt in
+  `services/shared/proto/calculator.proto`.
 - **CalcOps REST:** `/compute` ist unversioniert.
 
 **Stabilitätsversprechen:** Es gibt keinen separaten externen API-Konsumenten;
@@ -271,7 +282,7 @@ zusammen.
 | Frontend Web-API (Browser, `/api/*`) | `{"detail": "<Text>"}`; Request-Validierung `422 {"detail": [{"loc", "msg", "type"}, ...]}` | FastAPI-Standard; `401` mit `WWW-Authenticate: Session`, `429` und der `503` bei Backend-Überlast mit `Retry-After`. |
 | Token-Endpunkte (`/auth/workload-token`, `/auth/token-exchange`) | `{"error": "<code>", "error_description": "<deutsch>"}` (RFC 6749 §5.2); Erfolg ist die OAuth-Token-Antwort | `error_description` ist optional; auch Fehler tragen `Cache-Control: no-store` und `Pragma: no-cache`; `401 invalid_client` am Workload-Endpunkt trägt `WWW-Authenticate: Bearer`. |
 | CalcOps REST (intern) | `{"error": {"code": "<CODE>", "detail": "<deutsch>"}}` | Einheitliche Hülle für `400`, `401`, `403` und `422`; `401` trägt zusätzlich `WWW-Authenticate: Bearer`. |
-| Backend SOAP (intern) | `<soapenv:Fault>` mit `faultcode` `soapenv:Client` oder `soapenv:Server` | Das Frontend bildet Client-Faults auf `HTTP 422` mit `detail`-Text ab, Auth-Faults (HTTP `401`/`403` oder Token-/Scope-Bezug) auf `502` mit sprechendem `detail`, Server-Faults (auch `503` Überlast) auf `503` mit dem `Retry-After` des Backends (Fallback 5 s, wenn der Header fehlt); Transport- und Envelope-Fehler auf `502`. |
+| Backend gRPC (intern) | gRPC-Status (`INVALID_ARGUMENT`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `UNAVAILABLE`, `INTERNAL`, …) mit `details` | Das Frontend bildet `INVALID_ARGUMENT` auf `HTTP 422` mit `detail`-Text ab, `UNAUTHENTICATED`/`PERMISSION_DENIED` auf `502` mit sprechendem `detail`, `UNAVAILABLE`/`DEADLINE_EXCEEDED` (auch Überlast) auf `503` mit dem `Retry-After` aus der `RetryInfo` (Fallback 5 s, wenn sie fehlt) und `INTERNAL` sowie Transport-/Protokollfehler auf `502`. |
 | OTLP-Proxy (`/otel/v1/{traces,metrics,logs}`) | Collector-Antwort unverändert mit Status, Body und `Content-Encoding` | Eigene Fehler nutzen `detail`: `400` (ungültiger `Content-Length`), `413` (Größenlimit), `415` (Content-Type) und `502` (Collector nicht erreichbar). |
 
 ## Datenmodell
@@ -402,15 +413,17 @@ aktiver Trace-Kontext vorliegt. Weitere Signal- und Pipeline-Details stehen in
 ## Gemeinsamer Kern
 
 `services/shared/` enthält Modelle, Decimal-Arithmetik, die
-Operandenvalidierung `parse_operand`, SOAP-Protokoll und OTel-Helfer. `frontend`,
-`backend` und die calcops-Services teilen diese Logik, damit Validierung,
-Formatierung und Serialisierung identisch sind.
+Operandenvalidierung `parse_operand`, die gRPC-Protokolldefinition samt
+generierter Stubs sowie OTel-Helfer. `frontend`, `backend` und die
+calcops-Services teilen diese Logik, damit Validierung, Formatierung und
+Serialisierung identisch sind.
 
 ## Entscheidungen
 
 - [`ADR-001`](adr/ADR-001-stack-redis-streams.md) — Redis Streams statt AMQP/NATS.
 - [`ADR-002`](adr/ADR-002-soap-frontend-backend.md) — SOAP 1.1 zwischen
-  `frontend` und `backend`.
+  `frontend` und `backend` (abgelöst durch
+  [`ADR-013`](adr/ADR-013-grpc-statt-soap.md)).
 - [`ADR-003`](adr/ADR-003-single-port-otel-gateway.md) — Single-Port-Expose mit
   internem OTel-Gateway (teilweise abgelöst durch
   [`ADR-012`](adr/ADR-012-collector-edge-net-and-otlp-tls.md)).
@@ -433,6 +446,9 @@ Formatierung und Serialisierung identisch sind.
   `users`-Tabelle und Admin-Verwaltung.
 - [`ADR-012`](adr/ADR-012-collector-edge-net-and-otlp-tls.md) — Collector in
   `edge_net`, OTLP mit TLS und OIDC.
+- [`ADR-013`](adr/ADR-013-grpc-statt-soap.md) — gRPC statt SOAP zwischen
+  `frontend` und `backend` (löst
+  [`ADR-002`](adr/ADR-002-soap-frontend-backend.md) ab).
 
 Die vollständige Liste mit Status und Datum steht in
 [`adr/index.md`](adr/index.md).

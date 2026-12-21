@@ -1,7 +1,7 @@
 # ADR-002: SOAP 1.1 zwischen Frontend und Backend
 
 - **Datum:** 2026-12-06
-- **Status:** Akzeptiert
+- **Status:** Akzeptiert; abgelöst durch [ADR-013](ADR-013-grpc-statt-soap.md)
 
 > **Fortschreibung:** Das `frontend` unterscheidet inzwischen Auth-Faults des
 > Backends (HTTP `401`/`403` oder Fault mit Token-/Scope-Bezug) von fachlichen

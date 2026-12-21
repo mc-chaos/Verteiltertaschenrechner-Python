@@ -2,10 +2,13 @@
 
 ## Ziel
 
-Anwendungsanfragen sollen als **ein zusammenhängender Trace** vom Browser über
-Nginx, `frontend`, SOAP zum `backend`, dessen `calculator.dispatch`-Span und
+Anwendungsanfragen sollen als **zusammenhängende Trace-Kette** vom Browser über
+Nginx und `frontend` bis zum `backend`, dessen `calculator.dispatch`-Span und
 den `calculator.compute`-Span des zuständigen Rechenservice bis zu PostgreSQL
-und Redis Streams in `otel-tui` sichtbar sein. Der OTLP-Upload des
+und Redis Streams in `otel-tui` sichtbar sein. Der gRPC-Aufruf zwischen
+`frontend` und `backend` wird dabei nicht per OTel instrumentiert; die
+Korrelation der beiden Trace-Bäume läuft über den `traceparent` im
+Redis-Stream. Der OTLP-Upload des
 Browsers wird dabei nicht als zusätzlicher Nginx-Proxy-Span instrumentiert.
 Traces, Metriken und Logs werden über OTLP gesammelt. PostgreSQL liefert mit
 `pg_otel` zusätzlich native SQL-Traces und Logs; PostgreSQL- und Redis-
@@ -342,7 +345,9 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 ## Trace-Korrelation
 
 - HTTP-`traceparent` wird über `httpx` automatisch propagiert.
-- Der SOAP-Aufruf trägt denselben Trace-Kontext.
+- gRPC wird nicht per OTel instrumentiert; es gibt keinen gRPC-Client- oder
+  -Server-Span. Die Korrelation zwischen Frontend- und Backend-Trace läuft über
+  den `traceparent` im Redis-Stream.
 - Für den asynchronen Pfad wird über Redis Streams ein Span-Link aus dem
   gespeicherten `traceparent` erzeugt (`span_link_from_traceparent`).
 - Bei Anwendungsanfragen teilen Browser-Span (`calculator-webui-browser`) und
@@ -388,8 +393,8 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 
 - `calculator-webui-browser`
 - `calculator-webui-nginx`
-- `calculator-frontend` (inkl. SOAP-Client-Span)
-- `calculator-backend` (inkl. SOAP-Server-Span und `calculator.dispatch`)
+- `calculator-frontend` (REST- und MQ-Spans)
+- `calculator-backend` (gRPC-Servicer und `calculator.dispatch`)
 - `calculator-add` (mit `calculator.compute`)
 - `calculator-sub` (mit `calculator.compute`)
 - `calculator-mul` (mit `calculator.compute`)
@@ -448,13 +453,14 @@ podman attach calc-oteltui
 ```
 
 `otel-tui` zeigt die Services `calculator-webui-browser`,
-`calculator-webui-nginx`, `calculator-frontend` (inklusive SOAP-Client-Span),
-`calculator-backend` (inklusive SOAP-Server-Span und
+`calculator-webui-nginx`, `calculator-frontend` (REST- und MQ-Spans),
+`calculator-backend` (gRPC-Servicer und
 `calculator.dispatch`), `calculator-add`, `calculator-sub`, `calculator-mul`,
 `calculator-div` (jeweils mit `calculator.compute`) und
 `calculator-postgresql`. Ein einzelner Trace verbindet Browser, Nginx,
-Frontend, SOAP-Aufruf, Backend, den zuständigen Rechenservice, Datenbank und
-den MQ-Consume-Span. Metriken und Logs aus Anwendungen und Infrastruktur
+Frontend, Backend, den zuständigen Rechenservice, Datenbank und
+den MQ-Consume-Span; Frontend und Backend sind über den Span-Link des
+Redis-Streams verbunden. Metriken und Logs aus Anwendungen und Infrastruktur
 werden über dieselbe Collector-Pipeline an `oteltui` exportiert.
 
 ## E2E-Verifikation ohne offenen Collector-Port

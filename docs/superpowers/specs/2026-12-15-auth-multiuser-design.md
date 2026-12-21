@@ -2,6 +2,9 @@
 
 - **Datum:** 2026-12-15
 - **Status:** Umgesetzt (Phase 1, akzeptiert)
+- **Hinweis (2026-12-21):** Der SOAP-Aufruf zwischen `frontend` und `backend` ist
+  durch [ADR-013](../../adr/ADR-013-grpc-statt-soap.md) abgelöst (gRPC); die
+  Auth-Regeln gelten für den gRPC-Aufruf entsprechend.
 - **Geltungsbereich:** Ergänzung der bestehenden Spezifikation `2026-12-06-verteilter-taschenrechner-design.md` und `2026-12-09-calcops-design.md`.
 - **Referenzen (Schwesterprojekte, nur gelesen):** `Verteilter-Taschenrechner-rust/docs/` (`design-auth.md`, `fine-concept-auth.md`, `pdr-0002-auth-rollen-und-per-user-historie.md`, `adr-0002-auth-idp-tls.md`, `SPECS.md` §15, `security.md`, `threat-model.md`) sowie `Verteilter-Taschenrechner-Java/docs/` (SPECS.md, ADR-001..009, PDR-README, `nachweise/`). Die dort beschriebenen Auth-Muster (Rauthy/OIDC, BFF-Session, Rollen `admin`/`user`, `owner_sub`/`owner_name`/`status`, Token-Exchange, OTLP-Audience) sind die Vorlage; die bewussten Abweichungen stehen in Abschnitt 11.
 

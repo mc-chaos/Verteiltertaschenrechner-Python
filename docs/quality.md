@@ -21,8 +21,9 @@ Alle Caches liegen projektlokal unter `tmp/` (`TMPDIR`, `UV_CACHE_DIR`,
 
 1. **Unit-Tests** (`tests/unit/`): Decimal-Arithmetik, calcops-HTTP-Vertrag,
    Konfiguration, Berechnung und OTel, Backend-Dispatch und Retry,
-   Validierung, SOAP/XXE, Trace-Helfer, Hooks und `doctor.sh`.
-2. **Integrationstests** (`tests/integration/`): echter SOAP-Pfad zwischen
+   Validierung, gRPC-Vertrag und Fehlerabbildung, Trace-Helfer, Hooks und
+   `doctor.sh`.
+2. **Integrationstests** (`tests/integration/`): echter gRPC-Pfad zwischen
    `frontend` und `backend` mit vier in-process calcops-Apps und HTTP-Dispatch,
    DB-before-MQ-Reihenfolge, Top-10-Verlauf, durchgängiger Trace samt Span-Link,
    OTLP-Weiterleitung und Readiness-Zähler für alle drei Signale.

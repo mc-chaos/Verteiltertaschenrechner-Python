@@ -14,7 +14,7 @@ Port ist die WebUI auf `http://localhost:8080`.
 ## Architektur in einem Satz
 
 Die WebUI reicht JSON per HTTP an das `frontend` weiter; das `frontend` übergibt die
-Berechnung asynchron per SOAP 1.1 an das `backend`. Dieses leitet sie je nach
+Berechnung per gRPC an das `backend`. Dieses leitet sie je nach
 Operator an `calc-add`, `calc-sub`, `calc-mul` oder `calc-div` weiter, persistiert
 das Ergebnis zuerst in PostgreSQL und stellt es danach über Redis Streams bereit.
 Das `frontend` liest das Ergebnis ab und liefert es an die WebUI zurück;

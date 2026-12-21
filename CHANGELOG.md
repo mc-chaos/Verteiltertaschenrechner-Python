@@ -67,6 +67,12 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Changed
 
+- gRPC ersetzt SOAP: Die interne Schnittstelle zwischen `frontend` und
+  `backend` ist jetzt der gRPC-Service `calculator.CalculatorService` mit dem
+  RPC `SubmitCalculation` (protobuf, Port `50051`). WSDL-Endpunkt,
+  SOAP-Fault-Katalog und die XML-Verarbeitung entfallen; das Backend behält
+  seinen HTTP-Health-Endpunkt auf `8001`. Details:
+  [ADR-013](docs/adr/ADR-013-grpc-statt-soap.md).
 - Das Projekt wird als öffentliches GitHub-Repository veröffentlicht; die
   Integration bleibt lokal, nur `main` wird veröffentlicht. Details:
   [ADR-007](docs/adr/ADR-007-oeffentliches-github-repository.md).
