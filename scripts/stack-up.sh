@@ -274,8 +274,22 @@ ensure_webui_tls() {
       -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' >/dev/null 2>&1
   fi
 
-  chmod 600 "${server_key}"
+  # nginx laeuft im Container als UID 101 (rootless: Sub-UID). Das Verzeichnis
+  # muss fuer ihn durchquerbar sein, sonst scheitert schon das Oeffnen des
+  # Zertifikats. Den Schluessel uebergeben wir wie bei den OTLP-TLS-Dateien im
+  # User-Namespace an den Container-User; danach ist chmod als Host-User nicht
+  # mehr moeglich, daher nur beim frisch erzeugten (host-eigenen) Schluessel.
+  chmod 755 "${tls_dir}"
   chmod 644 "${server_crt}"
+  if [[ "$(stat -c '%u' "${server_key}")" == "$(id -u)" ]]; then
+    chmod 600 "${server_key}"
+    if command -v podman >/dev/null 2>&1; then
+      if ! podman unshare chown 101:101 "${server_key}"; then
+        printf 'WARNUNG: podman unshare chown fuer %s fehlgeschlagen; die WebUI kann den Schluessel evtl. nicht lesen.\n' \
+          "${server_key}" >&2
+      fi
+    fi
+  fi
 }
 
 # Best-effort: Besitz fuer den Collector-User und SELinux-Label setzen.
