@@ -14,7 +14,7 @@ Port ist die WebUI auf `http://localhost:8080`.
 ## Architektur in einem Satz
 
 Die WebUI reicht JSON per HTTP an das `frontend` weiter; das `frontend` übergibt die
-Berechnung asynchron per SOAP 1.1 an das `backend`. Dieses leitet sie je nach
+Berechnung per gRPC an das `backend`. Dieses leitet sie je nach
 Operator an `calc-add`, `calc-sub`, `calc-mul` oder `calc-div` weiter, persistiert
 das Ergebnis zuerst in PostgreSQL und stellt es danach über Redis Streams bereit.
 Das `frontend` liest das Ergebnis ab und liefert es an die WebUI zurück;
@@ -108,7 +108,8 @@ nicht im Browser-JavaScript. Es gibt die Rollen `admin` und `user`: Wer
 die Union der neuesten 10 Einträge je Nutzer (höchstens 30 Zeilen), und
 fremde Einzelabrufe antworten einheitlich mit `404`. Zwischen den Diensten
 stellt das Frontend kurzlebige RS256-Bearer-Tokens aus (JWKS unter
-`GET /auth/jwks`). Details, Bedrohungsmodell und Umsetzungsstand stehen in
+`GET /auth/jwks`, nur intern für Backend und calcops erreichbar). Details,
+Bedrohungsmodell und Umsetzungsstand stehen in
 [`docs/auth.md`](docs/auth.md).
 
 ## Projektstruktur (Auszug)
@@ -150,13 +151,13 @@ und in den verlinkten Dokumenten.
 - Milestone 1 (`v0.1.0`) ist abgeschlossen.
 - Die Berechnungs-Microservices (TASK-20) und die GitHub-Best-Practices
   (TASK-25: Dependabot, CodeQL, Dependency Review) sind umgesetzt.
-- Der Auth-Meilenstein (TASK-27) ist bis auf die Abnahme (TASK-27.12)
-  umgesetzt: Login/Session/Logout mit CSRF, Argon2id-Passwort-Hashing, Rollen
+- Der Auth-Meilenstein (TASK-27) ist am 2026-12-18 abgenommen (TASK-27.12):
+  Login/Session/Logout mit CSRF, Argon2id-Passwort-Hashing, Rollen
   `admin`/`user` mit per-User-Historie, Admin-Nutzerverwaltung, lokaler
   Token-Aussteller mit `GET /auth/jwks`, Token-Exchange, Bearer-Prüfung in
   `backend` (`aud=backend`) und `calcops` (`aud=calcops`, Scope `invoke`) sowie
   OTLP-Authentifizierung inklusive OIDC-Prüfung am Collector und TLS.
   Konzept und Bedrohungsmodell: [`docs/auth.md`](docs/auth.md).
-- Die Abnahme des Gesamtprojekts (TASK-26) ist vorbereitet
-  ([`docs/abnahme.md`](docs/abnahme.md)); die menschliche Entscheidung steht
-  aus.
+- Das Gesamtprojekt ist am 2026-12-18 durch Sascha abgenommen
+  ([`docs/abnahme.md`](docs/abnahme.md): „abgenommen … ohne Einschränkungen");
+  TASK-26 ist geschlossen.

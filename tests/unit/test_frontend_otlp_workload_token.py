@@ -24,11 +24,13 @@ from jwt.algorithms import RSAAlgorithm
 from services.frontend.app import create_frontend_app
 from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.config import FrontendSettings
+from tests.unit.support import json_body as _json_body
 
 _ENDPOINT = "/auth/workload-token"
 _ISSUER = "http://frontend:8000"
 _CLIENT_ID = "otlp-sender"
 _CLIENT_CREDENTIAL = "otlp-super-secret"
+_PREVIOUS_CREDENTIAL = "otlp-super-secret-alt"
 _COLLECTOR_AUDIENCE = "otlp-collector"
 _EXPORT_SCOPE = "otlp.export"
 _GRANT_TYPE = "client_credentials"
@@ -87,16 +89,30 @@ class RecordingTokenIssuer:
         """Liefert die JWKS des echten Ausstellers."""
         return self._delegate.jwks()
 
+    @property
+    def ttl_seconds(self) -> int:
+        """Reicht die Lebensdauer des echten Ausstellers durch."""
+        return self._delegate.ttl_seconds
+
 
 def _settings(
     monkeypatch: pytest.MonkeyPatch,
     *,
     configured: bool = True,
+    previous_secret: str | None = None,
 ) -> FrontendSettings:
-    """Baut Settings aus kontrollierter Umgebung ohne Relay, Export und Instrumentierung."""
+    """Baut Settings aus kontrollierter Umgebung ohne Relay, Export und Instrumentierung.
+
+    ``previous_secret`` wird nur gesetzt, wenn es übergeben wird; ``None``
+    entfernt die Variable, damit kein Wert aus der Laufumgebung durchsickert.
+    """
     monkeypatch.setenv("OTEL_GRPC_RELAY", "0")
     monkeypatch.setenv("OTEL_TRACE_EXPORT", "0")
     monkeypatch.setenv("OTEL_INSTRUMENTATION", "0")
+    if previous_secret is None:
+        monkeypatch.delenv("OTLP_CLIENT_SECRET_PREVIOUS", raising=False)
+    else:
+        monkeypatch.setenv("OTLP_CLIENT_SECRET_PREVIOUS", previous_secret)
     if configured:
         monkeypatch.setenv("OTLP_CLIENT_ID", _CLIENT_ID)
         monkeypatch.setenv("OTLP_CLIENT_SECRET", _CLIENT_CREDENTIAL)
@@ -110,11 +126,16 @@ def _make_app(
     monkeypatch: pytest.MonkeyPatch,
     *,
     configured: bool = True,
+    previous_secret: str | None = None,
 ) -> tuple[FastAPI, RecordingTokenIssuer]:
     """Baut eine App mit Umgebungs-Settings und einem protokollierenden Aussteller."""
     issuer = RecordingTokenIssuer(_token_issuer())
     app = create_frontend_app(
-        settings=_settings(monkeypatch, configured=configured),
+        settings=_settings(
+            monkeypatch,
+            configured=configured,
+            previous_secret=previous_secret,
+        ),
         token_issuer=issuer,
     )
     return app, issuer
@@ -137,17 +158,27 @@ def _form(**overrides: str | None) -> dict[str, str]:
     return {key: value for key, value in fields.items() if value is not None}
 
 
-def _json_body(response: httpx.Response) -> dict[str, Any]:
-    """Liefert den JSON-Body als Objekt."""
-    return cast(dict[str, Any], response.json())
+def _oauth_error(response: httpx.Response) -> tuple[str, str]:
+    """Liefert OAuth-Fehlercode und nicht-leere deutsche Beschreibung.
 
-
-def _error_detail(response: httpx.Response) -> str:
-    """Liefert die nicht-leere deutsche Fehlermeldung einer Fehlerantwort."""
+    Der OAuth-Fehlerbody laut RFC 6749 §5.2 enthält ``error`` und
+    ``error_description``; das FastAPI-Format mit ``detail`` ist unzulässig.
+    """
     body = _json_body(response)
-    detail = body.get("detail")
-    assert isinstance(detail, str) and detail.strip(), f"Erwartet deutsche Fehlermeldung: {body}"
-    return detail
+    assert "detail" not in body, f"FastAPI-detail statt OAuth-Fehlerformat: {body}"
+    error = body.get("error")
+    description = body.get("error_description")
+    assert isinstance(error, str) and error, f"Erwartet OAuth-Fehlercode: {body}"
+    assert isinstance(description, str) and description.strip(), (
+        f"Erwartet deutsche Fehlerbeschreibung: {body}"
+    )
+    return error, description
+
+
+def _assert_token_error_headers(response: httpx.Response) -> None:
+    """Token-Fehlerantworten dürfen laut RFC 6749 §5.1/§5.2 nicht zwischengespeichert werden."""
+    assert response.headers.get("cache-control") == "no-store", response.headers
+    assert response.headers.get("pragma") == "no-cache", response.headers
 
 
 def _public_key(jwks: dict[str, Any], kid: str) -> Any:
@@ -196,12 +227,27 @@ async def test_workload_token_returns_verifiable_collector_token(
     assert isinstance(subject, str) and _CLIENT_ID in subject
 
 
+async def test_workload_token_success_response_is_not_cacheable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Eine Token-Antwort darf laut RFC 6749 weder gespeichert noch zwischengespeichert werden."""
+    app, _ = _make_app(monkeypatch)
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form())
+
+    assert response.status_code == 200, response.text
+    assert _json_body(response)["access_token"]
+    assert response.headers.get("cache-control") == "no-store"
+    assert response.headers.get("pragma") == "no-cache"
+
+
 async def test_invalid_client_credentials_return_uniform_401_without_leak(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Falsche, leere oder fehlende Credentials ergeben 401 mit identischer Meldung."""
     app, issuer = _make_app(monkeypatch)
-    details: list[str] = []
+    errors: list[tuple[str, str]] = []
 
     async with _client(app) as client:
         for overrides in _INVALID_CREDENTIAL_CASES:
@@ -213,9 +259,13 @@ async def test_invalid_client_credentials_return_uniform_401_without_leak(
             for value in overrides.values():
                 if value:
                     assert value not in response.text
-            details.append(_error_detail(response))
+            errors.append(_oauth_error(response))
+            assert response.headers.get("www-authenticate") == "Bearer", response.headers
+            _assert_token_error_headers(response)
 
-    assert len(set(details)) == 1, f"Fehlermeldungen müssen einheitlich sein: {details}"
+    assert {error for error, _ in errors} == {"invalid_client"}, errors
+    descriptions = {description for _, description in errors}
+    assert len(descriptions) == 1, f"Fehlermeldungen müssen einheitlich sein: {errors}"
     assert issuer.issued == []
 
 
@@ -233,8 +283,29 @@ async def test_wrong_or_missing_grant_type_returns_400(
     assert response.status_code == 400
     assert "access_token" not in _json_body(response)
     assert _CLIENT_CREDENTIAL not in response.text
-    assert _error_detail(response)
+    error, _ = _oauth_error(response)
+    assert error == "invalid_request"
+    _assert_token_error_headers(response)
     assert issuer.issued == []
+
+
+@pytest.mark.parametrize(
+    ("padding", "expected_status"),
+    [(16, 200), (1024 * 1024, 413)],
+    ids=["normaler-body", "uebergrosser-body"],
+)
+async def test_workload_token_enforces_body_size_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    padding: int,
+    expected_status: int,
+) -> None:
+    """Ein übergroßer Body wird mit 413 abgewiesen, ein normaler bleibt beim alten Status."""
+    app, _ = _make_app(monkeypatch)
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form(padding="x" * padding))
+
+    assert response.status_code == expected_status, response.text
 
 
 async def test_unconfigured_client_credentials_fail_closed_with_503(
@@ -249,5 +320,85 @@ async def test_unconfigured_client_credentials_fail_closed_with_503(
     assert response.status_code == 503
     assert "access_token" not in _json_body(response)
     assert _CLIENT_CREDENTIAL not in response.text
-    assert _error_detail(response)
+    error, _ = _oauth_error(response)
+    assert error in {"temporarily_unavailable", "server_error"}, error
+    _assert_token_error_headers(response)
+    assert issuer.issued == []
+
+
+async def test_previous_client_secret_is_accepted_during_rotation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Während einer Rotation wird neben dem neuen auch das alte Secret akzeptiert."""
+    app, issuer = _make_app(monkeypatch, previous_secret=_PREVIOUS_CREDENTIAL)
+
+    async with _client(app) as client:
+        response = await client.post(
+            _ENDPOINT,
+            data=_form(client_secret=_PREVIOUS_CREDENTIAL),
+        )
+
+    assert response.status_code == 200, response.text
+    assert _json_body(response)["access_token"]
+    assert _PREVIOUS_CREDENTIAL not in response.text
+    assert len(issuer.issued) == 1
+
+
+async def test_previous_client_secret_is_rejected_without_rotation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ohne ``OTLP_CLIENT_SECRET_PREVIOUS`` gilt ausschließlich das aktuelle Secret."""
+    app, issuer = _make_app(monkeypatch)
+
+    async with _client(app) as client:
+        response = await client.post(
+            _ENDPOINT,
+            data=_form(client_secret=_PREVIOUS_CREDENTIAL),
+        )
+
+    assert response.status_code == 401, response.text
+    assert "access_token" not in _json_body(response)
+    assert _PREVIOUS_CREDENTIAL not in response.text
+    assert _CLIENT_CREDENTIAL not in response.text
+    error, _ = _oauth_error(response)
+    assert error == "invalid_client"
+    assert response.headers.get("www-authenticate") == "Bearer", response.headers
+    _assert_token_error_headers(response)
+    assert issuer.issued == []
+
+
+@pytest.mark.parametrize(
+    "previous_secret",
+    [None, _PREVIOUS_CREDENTIAL],
+    ids=["ohne-rotation", "mit-rotation"],
+)
+async def test_current_client_secret_is_accepted_regardless_of_rotation(
+    monkeypatch: pytest.MonkeyPatch,
+    previous_secret: str | None,
+) -> None:
+    """Das aktuelle Secret funktioniert immer, unabhängig von einer Rotation."""
+    app, issuer = _make_app(monkeypatch, previous_secret=previous_secret)
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form())
+
+    assert response.status_code == 200, response.text
+    assert _json_body(response)["access_token"]
+    assert len(issuer.issued) == 1
+
+
+async def test_empty_previous_client_secret_does_not_authenticate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ein leerer Previous-Wert darf kein leeres Secret akzeptieren."""
+    app, issuer = _make_app(monkeypatch, previous_secret="")
+
+    async with _client(app) as client:
+        response = await client.post(_ENDPOINT, data=_form(client_secret=""))
+
+    assert response.status_code == 401, response.text
+    assert "access_token" not in _json_body(response)
+    error, _ = _oauth_error(response)
+    assert error == "invalid_client"
+    _assert_token_error_headers(response)
     assert issuer.issued == []

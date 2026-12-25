@@ -19,9 +19,11 @@ Komponenten in getrennten Containern laufen.
    Container.
 3. **Minimale Angriffsfläche:** Nur die WebUI exponiert einen Loopback-Port
    (`http://localhost:8080`). Interne Netze sind strikt getrennt.
-4. **Zweigeteilte WebUI:** Eingabe und aktuelles Ergebnis oben, die letzten zehn
-   Berechnungen mit Zeitstempel unten.
-5. **Asynchroner Berechnungsfluss:** REST außen, SOAP 1.1 zwischen Frontend und
+4. **Zweigeteilte WebUI:** Eingabe und aktuelles Ergebnis oben, die Historie mit
+   Zeitstempel unten. Die Historie ist rollenabhängig: `user` sieht die neuesten
+   10 eigenen Einträge, `admin` die Union der neuesten 10 je Nutzer (max. 30)
+   (siehe [`auth.md`](auth.md) und [`architecture.md`](architecture.md)).
+5. **Asynchroner Berechnungsfluss:** REST außen, gRPC zwischen Frontend und
    Backend sowie interne HTTP/JSON-Weiterleitung an den passenden
    Berechnungsdienst; Persistenz vor Nachricht, Ergebnisabholung über Redis
    Streams.
@@ -36,7 +38,11 @@ Komponenten in getrennten Containern laufen.
   Passwort-Reset per E-Mail oder Mehr-Faktor-Authentifizierung (Phase 1,
   siehe [`auth.md`](auth.md)).
 - Freitext-Formelparser mit Klammern oder Operator-Präzedenz.
-- Externe CI-Runner, Cloud- oder Kubernetes-Deployment.
+- Externe CI-Runner für Deployment und Release, Cloud- oder
+  Kubernetes-Deployment. Die GitHub-Security-Automatisierung (CodeQL,
+  Dependabot, Dependency Review) ist davon nicht betroffen und in
+  [`ADR-008`](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)
+  geregelt.
 
 Die Veröffentlichung als öffentliches GitHub-Repository ist reine
 Veröffentlichung, kein Integrationspfad (siehe

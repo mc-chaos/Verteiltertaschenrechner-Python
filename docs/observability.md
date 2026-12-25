@@ -2,10 +2,13 @@
 
 ## Ziel
 
-Anwendungsanfragen sollen als **ein zusammenhängender Trace** vom Browser über
-Nginx, `frontend`, SOAP zum `backend`, dessen `calculator.dispatch`-Span und
+Anwendungsanfragen sollen als **zusammenhängende Trace-Kette** vom Browser über
+Nginx und `frontend` bis zum `backend`, dessen `calculator.dispatch`-Span und
 den `calculator.compute`-Span des zuständigen Rechenservice bis zu PostgreSQL
-und Redis Streams in `otel-tui` sichtbar sein. Der OTLP-Upload des
+und Redis Streams in `otel-tui` sichtbar sein. Der gRPC-Aufruf zwischen
+`frontend` und `backend` wird dabei nicht per OTel instrumentiert; die
+Korrelation der beiden Trace-Bäume läuft über den `traceparent` im
+Redis-Stream. Der OTLP-Upload des
 Browsers wird dabei nicht als zusätzlicher Nginx-Proxy-Span instrumentiert.
 Traces, Metriken und Logs werden über OTLP gesammelt. PostgreSQL liefert mit
 `pg_otel` zusätzlich native SQL-Traces und Logs; PostgreSQL- und Redis-
@@ -29,10 +32,14 @@ Servermetriken werden ebenfalls erfasst.
 - Export-Ziel für Traces, Metriken und Logs: `oteltui:4317`
 
 Die Eingänge `4317` und `4318` terminieren TLS mit `server.crt`/`server.key`
-unter `/certs`. Compose bindet dafür `./tmp/otlp-tls` schreibgeschützt als
-`/certs` in die OTLP-Sender und den Collector ein; `scripts/stack-up.sh`
-erzeugt fehlende CA- und Server-Zertifikate in diesem Verzeichnis (30 Tage
-Gültigkeit) und erneuert sie, sobald weniger als 48 h Restlaufzeit bleiben.
+unter `/certs`. Compose bindet dafür getrennte Verzeichnisse schreibgeschützt
+als `/certs` ein: Die OTLP-Sender (`frontend`, `backend`, `calc-add`,
+`calc-sub`, `calc-mul`, `calc-div`) sehen nur `./tmp/otlp-tls/ca` (enthält
+`ca.crt`), der `otel-collector` nur `./tmp/otlp-tls/server` (enthält
+`server.crt` und `server.key`). `scripts/stack-up.sh` erzeugt fehlende CA- und
+Server-Zertifikate (30 Tage Gültigkeit) und erneuert sie, sobald weniger als
+48 h Restlaufzeit bleiben; der CA-Privatschlüssel bleibt host-only unter
+`tmp/otlp-tls-private/` (chmod 700, nicht gemountet).
 Die gRPC-Sender vertrauen der CA über `OTLP_CA_CERT_FILE`; der Wert wird vom
 Stack (`podman-compose.yml`) gesetzt und ist in `config/env-template` deshalb
 nur kommentiert erwähnt. gRPC-CallCredentials erfordern einen sicheren
@@ -72,21 +79,87 @@ Telemetrie somit keine zusätzlichen Ingest- oder Weiterleitungs-Spans.
 - **Receiver:** OTLP (gRPC und HTTP), OTLP für `pg_otel` (`otlp/pg`, Port
   `4319`, ohne Authentifizierung), OTLP für Nginx (`otlp/nginx`, Port `4320`,
   ohne Authentifizierung, nur Traces), PostgreSQL, Redis, Nginx.
-- **Prozessoren:** `memory_limiter`, `filter/drop_healthz`, `batch`.
+- **Prozessoren:** `memory_limiter`, `attributes/redact`, `transform/redact`,
+  `filter/drop_healthz` (nur Traces), `batch`.
 - **Standard-Exporter:** OTLP nach `oteltui` für Traces, Metriken und Logs.
 - **Optionaler Debug-Exporter:** `otlphttp/otel_mcp` für Traces; standardmäßig
   deaktiviert. Details zur Umschaltung stehen unter
   [Debugging mit `otel-mcp`](#debugging-mit-otel-mcp).
 
-Der Trace-Filter verwirft Spans für `/healthz`, sowohl anhand der URL-Attribute
-(`url.path`, `http.target`, `http.route`) als auch anhand des Span-Namens. Damit
-werden auch ASGI-Unterspans wie `GET /healthz http send` herausgefiltert. Der
-Filter ist ausschließlich in der `traces`-Pipeline eingebunden; Metriken und
-Logs durchlaufen ihn nicht.
+Der Trace-Filter `filter/drop_healthz` ist ausschließlich in der
+`traces`-Pipeline eingebunden; Metriken und Logs durchlaufen ihn nicht. Trotz
+seines Namens verwirft er neben Health- auch SQL-Probe-Spans. Konfiguriert ist
+`error_mode: ignore`; die Regeln in
+`services/otel/otel-collector-config.yaml` sind:
+
+- **`/healthz`:** Spans, deren `url.path`, `http.target` oder `http.route`
+  gleich `/healthz` ist, sowie Span-Namen, die auf ` /healthz` oder
+  ` /healthz http send` enden. Damit werden auch ASGI-Unterspans wie
+  `GET /healthz http send` herausgefiltert.
+- **PostgreSQL-Probe-Spans:** Spans mit
+  `service.name=calculator-postgresql`, `db.operation.name=SELECT` und der
+  Null-`parent_span_id` (Wurzel-Spans ohne eingehendes `traceparent`) sowie
+  Spans desselben Service mit `db.user=otel_monitor`. Das erfasst die
+  Health-Probes und die Receiver-Scrapes der Monitoring-Rolle; echte
+  `INSERT`/`SELECT`-Spans aus dem Rechenpfad erben einen Parent aus der
+  Anwendung und bleiben erhalten.
+- **`SELECT 1`:** Spans mit `db.statement` oder `db.query.text` gleich
+  `SELECT 1`.
 
 Die PostgreSQL-Monitoring-Rolle `otel_monitor` hat ausschließlich `pg_monitor`.
 Das Redis-Passwort wird über die Umgebung bereitgestellt und nicht im
 Collector-Konfigurationsfile hinterlegt.
+
+### Zentrale Redaction und Datenklassifikation
+
+Der Collector entfernt sensible Attribute zentral, bevor Telemetrie exportiert
+wird. Beide Prozessoren sind in allen drei Pipelines (`traces`, `metrics`,
+`logs`) eingebunden (`services/otel/otel-collector-config.yaml`):
+
+- **`attributes/redact`** löscht exakt benannte, bekannte sensible Schlüssel:
+  `authorization`, `cookie`, `set-cookie`,
+  `http.request.header.authorization` und
+  `http.response.header.set-cookie`.
+- **`transform/redact`** ist der namensbasierte Catch-all: Er löscht per
+  `delete_matching_keys` alle Attribute, deren Name auf
+  `(?i)(token|secret|password)` passt – für Span-Attribute (Traces),
+  Log-Attribute (Logs) und Metrik-Datenpunkte (Metriken).
+
+Welche Datenklassen die Telemetrie enthalten kann und wie sie behandelt werden:
+
+| Datenklasse | Beispiele in der Telemetrie | Behandlung im Collector |
+|---|---|---|
+| Credentials und Secrets | `Authorization`-Header, Bearer-Workload-Tokens, Passwörter, Client-Secrets | entfernt (`attributes/redact` für die Header; `transform/redact` für Attributnamen mit `token`/`secret`/`password`) |
+| Session- und Cookie-Daten | Session-Cookie, CSRF-Cookie, `Set-Cookie`-Antwortheader | entfernt (`cookie`, `set-cookie`, `http.response.header.set-cookie`) |
+| Personenbezogene Daten | Benutzername, Rolle, `user_id`/`owner_sub`/`owner_name` | bleibt erhalten; die Redaction entfernt diese Attribute nicht |
+| Berechnungs- und Betriebsdaten | SQL-Text (`db.statement`, `db.query.text`), Span-Namen, HTTP-Pfade und -Statuscodes, Metrikwerte, Infrastruktur-Attribute | bleibt erhalten |
+
+`db.statement` wird bewusst nicht angetastet: `filter/drop_healthz` wertet es
+aus, um SQL-Probe-Spans zu verwerfen. Die Redaction ist namensbasiert (Catch-all)
+bzw. auf bekannte Schlüssel begrenzt; sensible Werte unter unauffälligen
+Attributnamen, in freiem Log-Text oder in Resource-Attributen entfernt sie
+nicht. Die verbleibenden Restrisiken (fehlende Retention, unauthentifizierte
+Senken) stehen in [Sicherheit](security.md#bedrohungen-stride).
+
+### Startreihenfolge und Healthcheck
+
+- **Kein In-Container-Healthcheck:** Das Collector-Image
+  `docker.io/otel/opentelemetry-collector-contrib:0.114.0` ist
+  upstream-distroless und enthält weder eine Shell noch `curl`/`wget`. Ein
+  Healthcheck-Kommando im Container ist daher nicht möglich. Die
+  `health_check`-Extension lauscht zwar auf `13133`, ist aber nur im internen
+  Netz erreichbar; der Collector veröffentlicht keinen Port am Host.
+- **Startreihenfolge:** In `podman-compose.yml` startet `otel-collector` nach
+  `frontend` (`depends_on: service_healthy`), weil der OIDC-Authenticator die
+  Discovery am Issuer `http://frontend:8000` benötigt. Die Sender `frontend`,
+  `backend` und `calcops` hängen bewusst nicht vom Collector ab: Andernfalls
+  entstünde ein Zyklus (der Collector wartet auf `frontend`, die Sender würden
+  auf den Collector warten), den `podman-compose` mit einem `RecursionError`
+  abbricht. OTLP-Exporte puffern und wiederholen fehlgeschlagene Sendungen; ein
+  später startender Collector ist deshalb unkritisch.
+- **Bereitschaftsprüfung:** `scripts/stack-up.sh` wartet nach dem Start auf
+  `/api/health` des Frontends (über die WebUI, standardmäßig 90 s) und nicht
+  auf den Collector.
 
 ## OTLP-Authentifizierung
 
@@ -128,6 +201,31 @@ Collector-Konfigurationsfile hinterlegt.
   Automatisierte Unit-, Integrations-, Playwright-E2E- und Negativtests der
   Auth-Pfade sind vorhanden (siehe [Auth](auth.md#umsetzungsstand)).
 
+### OTLP-Client-Secret rotieren
+
+Die OTLP-Sender (`frontend`, `backend`, `calcops`) melden sich am Frontend mit
+den Client-Credentials `OTLP_CLIENT_ID` und `OTLP_CLIENT_SECRET` an; geprüft
+werden sie an `POST /auth/workload-token`. Damit eine Rotation ohne Ausfall
+verläuft, akzeptiert das Frontend während des Übergangs zusätzlich den
+vorherigen Secret-Wert:
+
+1. Den neuen Wert als `OTLP_CLIENT_SECRET` und den bisherigen als
+   `OTLP_CLIENT_SECRET_PREVIOUS` setzen.
+2. Den `frontend`-Container neu starten. Das Frontend akzeptiert jetzt den
+   aktuellen und den vorherigen Wert.
+3. Die übrigen Sender (`backend`, `calcops`) neu starten, damit auch sie das
+   neue Secret verwenden.
+4. `OTLP_CLIENT_SECRET_PREVIOUS` leeren und das Frontend erneut neu starten,
+   damit der alte Wert nicht mehr akzeptiert wird.
+
+Der aktuelle `OTLP_CLIENT_SECRET` gilt immer; `OTLP_CLIENT_SECRET_PREVIOUS` ist
+optional und nur für die Dauer einer Rotation gedacht. Leere Werte werden
+ignoriert (`services/frontend/config.py`, `services/frontend/app.py`). Nur der
+`frontend`-Container erhält `OTLP_CLIENT_SECRET_PREVIOUS` (`podman-compose.yml`);
+in `config/env-template` steht dafür ein leerer Platzhalter, echte Werte gehören
+ausschließlich in `config/local-secrets.conf`. Ein nicht akzeptiertes Secret
+beantwortet `POST /auth/workload-token` mit `401 invalid_client`.
+
 ## Signale und Instrumentierung
 
 - **Traces:** Browser-, Nginx-, Frontend-, Backend- und calcops-Spans sowie
@@ -153,7 +251,9 @@ Collector-Konfigurationsfile hinterlegt.
   Infrastrukturmetriken. Nginx-Performance-Metriken (`nginx_*`) erfasst der
   Collector über den `nginx`-Receiver vom internen `stub_status`-Endpunkt
   `webui:8081/stub_status` (Intervall 30 s); Port `8081` ist nicht am Host
-  veröffentlicht.
+  veröffentlicht. Die Dauer-Metriken sind SDK-Histogramme; Perzentile wertet
+  das Observability-Backend (Collector bzw. `oteltui`) aus den exportierten
+  Histogrammen aus, nicht die Anwendung selbst.
 - **Logs:** Python-Logs aus `frontend`, `backend` und `calcops` werden bei
   aktivem Trace-Kontext mit Trace- und Span-ID als OTLP-Logs ausgegeben.
   Browser-Logs enthalten bei übergebenem Trace-Kontext die IDs der zugehörigen
@@ -167,6 +267,31 @@ Die PostgreSQL-Image-Stufe baut `cbandy/pg_otel` für PostgreSQL `16.6-bookworm`
 aus einem festgelegten Upstream-Commit. Im Laufzeitdienst sind
 `shared_preload_libraries=pg_otel`, der Dienstname `calculator-postgresql`
 sowie Trace-, Log- und SQLCommenter-Export aktiviert.
+
+### Signalumfang je Komponente
+
+Die Anforderung „jede Komponente sendet Traces, Metriken und Logs per OTLP“ ist
+nicht für jeden Container wörtlich erfüllt. Belegt durch Code und Konfiguration
+gilt tatsächlich:
+
+| Komponente | Traces | Metriken | Logs | Beleg und Begründung |
+|---|---|---|---|---|
+| `webui` (Nginx) | ja | nein | nein | Das Nginx-OTel-Modul ist nur für Traces konfiguriert (`otel_trace on` in `services/webui/nginx.conf`, Ziel `otlp/nginx`). Nginx-Performance-Metriken holt der Collector per Scrape vom internen `stub_status`. |
+| Browser-JavaScript | ja | ja | ja | `services/webui/static/otel-browser.js` sendet an `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs`; Nginx reicht diese Pfade an das Frontend-Gateway weiter. |
+| `frontend`, `backend`, `calc-add`, `calc-sub`, `calc-mul`, `calc-div` | ja | ja | ja | Alle drei SDK-Provider werden mit OTLP/gRPC-Exportern an `otel-collector:4317` konfiguriert (`configure_otel`, `configure_otel_metrics`, `configure_otel_logs` in `services/shared/otel.py`). |
+| `db` (PostgreSQL mit `pg_otel`) | ja | nein (kein OTLP) | ja | `pg_otel` exportiert Traces und Logs (`otel.export_traces=on`, `otel.export_logs=on` in `podman-compose.yml`); einen Metrik-Export gibt es dort nicht. PostgreSQL-Metriken erfasst der Collector über den `postgresql`-Receiver per Scrape. |
+| `mq` (Redis) | nein | nein (kein OTLP) | nein | Redis exportiert selbst keine Signale. Der Collector holt Redis-Metriken über den `redis`-Receiver per Scrape. |
+| `oteltui` | – | – | – | Reine Senke: empfängt OTLP auf `4317` und sendet selbst nichts. |
+| `otel-collector` | – | – | – | Kein Anwendungssender: nimmt OTLP und Scrape-Daten an und exportiert Traces, Metriken und Logs an `oteltui`; seine Selbstmetriken veröffentlicht er auf `8888` (Prometheus-Reader). |
+
+Damit gilt: Alle drei Anwendungssignale erreichen den Collector über OTLP – aus
+den instrumentierten Diensten (`4317`), aus dem Browser (über das
+Frontend-Gateway) und aus der Datenbank (nur Traces und Logs über `otlp/pg`).
+Die Infrastruktur-Metriken von PostgreSQL, Redis und Nginx werden nicht per OTLP
+gepusht, sondern vom Collector per Scrape abgeholt. Die Metriken-Pipeline des
+Collectors umfasst deshalb neben `otlp` auch die Receiver `postgresql`, `redis`
+und `nginx`; die Traces-Pipeline bindet `otlp`, `otlp/pg` und `otlp/nginx`, die
+Logs-Pipeline `otlp` und `otlp/pg` ein (`services/otel/otel-collector-config.yaml`).
 
 ## Collector-Konfiguration neu laden
 
@@ -186,9 +311,22 @@ gestartet.
 ## Debugging mit `otel-mcp`
 
 Der Collector enthält den optionalen OTLP/HTTP-JSON-Exporter `otlphttp/otel_mcp`
-mit dem Endpoint `http://host.containers.internal:4319`. Er sendet JSON ohne
-Kompression und wiederholt fehlgeschlagene Exporte nicht. Der Exporter ist
-standardmäßig deaktiviert; `oteltui` bleibt der normale Exportpfad.
+mit dem Endpoint `http://host.containers.internal:4319` (Host-Port des
+Debug-Werkzeugs `otel-mcp`). Er sendet JSON ohne Kompression und wiederholt
+fehlgeschlagene Exporte nicht. Der Exporter ist standardmäßig deaktiviert;
+`oteltui` bleibt der normale Exportpfad.
+
+Die Portnummer `4319` hat dabei zwei getrennte Bedeutungen: Der **Host-Port
+`4319`** gehört dem Debug-Werkzeug `otel-mcp`, das auf dem Host-Loopback lauscht
+und nicht Teil des Compose-Stacks ist
+([ADR-004](adr/ADR-004-otel-mcp-debug-exporter.md)). Der **Container-Port
+`4319`** ist der OTLP/HTTP-Receiver `otlp/pg` des `otel-collector` für
+`pg_otel`. Ein Konflikt ist ausgeschlossen, solange der Collector-Port nie am
+Host veröffentlicht wird: Der Collector hat keinen Host-Port
+([ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md)), und der Container
+erreicht `otel-mcp` über `host.containers.internal`. Würde `4319` künftig am
+Host veröffentlicht, müsste der Konflikt mit dem Debug-Port neu bewertet
+werden.
 
 Mit dem Toggle lässt sich die markierte Zeile in der Traces-Pipeline aktivieren,
 deaktivieren oder der Zustand abfragen:
@@ -207,7 +345,9 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 ## Trace-Korrelation
 
 - HTTP-`traceparent` wird über `httpx` automatisch propagiert.
-- Der SOAP-Aufruf trägt denselben Trace-Kontext.
+- gRPC wird nicht per OTel instrumentiert; es gibt keinen gRPC-Client- oder
+  -Server-Span. Die Korrelation zwischen Frontend- und Backend-Trace läuft über
+  den `traceparent` im Redis-Stream.
 - Für den asynchronen Pfad wird über Redis Streams ein Span-Link aus dem
   gespeicherten `traceparent` erzeugt (`span_link_from_traceparent`).
 - Bei Anwendungsanfragen teilen Browser-Span (`calculator-webui-browser`) und
@@ -243,8 +383,8 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
   tatsächlich eine Transaktion offen ist. Projektabfragen sind zustandslos;
   beim normalen Zurücklegen entfällt dadurch der zusätzliche Reset-Round-Trip.
 - Redis veröffentlicht den Stream-Eintrag (`XADD`) und setzt dessen Ablaufzeit
-  (`EXPIRE`) in einer nicht-transaktionalen Pipeline und damit in einem
-  Round-Trip.
+  (`EXPIRE`) in einer transaktionalen Pipeline (`MULTI`/`EXEC`) und damit
+  atomar in einem Round-Trip.
 - `GET /api/health` startet Datenbank-, Redis- und Collector-Prüfungen parallel.
   Die Collector-Statusabfrage holt Health- und Metrikdaten ebenfalls parallel.
 - FastAPI-Instrumentierung lässt die ASGI-Span-Arten `receive` und `send` aus.
@@ -253,8 +393,8 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 
 - `calculator-webui-browser`
 - `calculator-webui-nginx`
-- `calculator-frontend` (inkl. SOAP-Client-Span)
-- `calculator-backend` (inkl. SOAP-Server-Span und `calculator.dispatch`)
+- `calculator-frontend` (REST- und MQ-Spans)
+- `calculator-backend` (gRPC-Servicer und `calculator.dispatch`)
 - `calculator-add` (mit `calculator.compute`)
 - `calculator-sub` (mit `calculator.compute`)
 - `calculator-mul` (mit `calculator.compute`)
@@ -265,12 +405,40 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 
 ## Verifikation
 
-`GET /api/health` meldet `collector_healthy`, `accepted_spans`, `failed_spans`,
+`GET /api/health` meldet `collector_healthy`, `accepted_spans`,
+`accepted_spans_by_receiver`, `failed_spans`, `refused_spans`,
 `accepted_metric_points` und `accepted_log_records`. Die E2E-Suite verlangt,
 dass Traces, Metrikpunkte und LogRecords angenommen wurden und
 `failed_spans == 0`, ohne dass ein Collector-Port zum Host offen ist. Der
 Readiness-Status `status` richtet sich nach Datenbank und Redis; der
 Collector-Zustand und seine Signalzähler werden separat ausgewiesen.
+
+`collector_healthy` meldet, ob der Health-Endpunkt des Collectors (`13133`) mit
+`200` antwortet. Die Zähler liest das Frontend aus den Prometheus-Metriken unter
+`8888/metrics` und summiert je Metrikname alle Label-Kombinationen, also alle
+Receiver und Transportwege zusammen (`services/frontend/otel_gateway.py`,
+`services/frontend/app.py`):
+
+- **`accepted_spans`** – Summe von `otelcol_receiver_accepted_spans`: Spans, die
+  ein Receiver angenommen hat.
+- **`accepted_spans_by_receiver`** – Aufschlüsselung derselben Metrik aus
+  `8888/metrics` je `receiver`-Label; das Aggregat `accepted_spans` bleibt die
+  Gesamtsumme. Zeilen ohne `receiver`-Label zählen nur ins Aggregat.
+- **`refused_spans`** – Summe von `otelcol_receiver_refused_spans`: Spans, die
+  ein Receiver abgelehnt hat, statt sie anzunehmen. Die Ablehnung tritt bereits
+  am Eingang auf und ist damit unabhängig von den Export-Fehlern.
+- **`failed_spans`** – Summe von `otelcol_exporter_send_failed_spans`: Spans, die
+  ein Exporter nicht an das Ziel `oteltui` zustellen konnte.
+- **`accepted_metric_points`**, **`accepted_log_records`** – Summen von
+  `otelcol_receiver_accepted_metric_points` und
+  `otelcol_receiver_accepted_log_records`.
+
+`accepted_spans` und `refused_spans` beschreiben damit die Receiver-Ebene,
+`accepted_spans_by_receiver` schlüsselt `accepted_spans` zusätzlich nach
+Receiver auf, `failed_spans` die Exporter-Ebene. Ein hoher `failed_spans`-Wert
+deutet auf eine gestörte Export-Strecke bis `oteltui`, ein hoher
+`refused_spans`-Wert auf ein Problem am Collector-Eingang. Werte ungleich `0`
+bei `refused_spans` oder `failed_spans` bedeuten Telemetrieverlust.
 
 ## Bedienung von `otel-tui`
 
@@ -285,13 +453,14 @@ podman attach calc-oteltui
 ```
 
 `otel-tui` zeigt die Services `calculator-webui-browser`,
-`calculator-webui-nginx`, `calculator-frontend` (inklusive SOAP-Client-Span),
-`calculator-backend` (inklusive SOAP-Server-Span und
+`calculator-webui-nginx`, `calculator-frontend` (REST- und MQ-Spans),
+`calculator-backend` (gRPC-Servicer und
 `calculator.dispatch`), `calculator-add`, `calculator-sub`, `calculator-mul`,
 `calculator-div` (jeweils mit `calculator.compute`) und
 `calculator-postgresql`. Ein einzelner Trace verbindet Browser, Nginx,
-Frontend, SOAP-Aufruf, Backend, den zuständigen Rechenservice, Datenbank und
-den MQ-Consume-Span. Metriken und Logs aus Anwendungen und Infrastruktur
+Frontend, Backend, den zuständigen Rechenservice, Datenbank und
+den MQ-Consume-Span; Frontend und Backend sind über den Span-Link des
+Redis-Streams verbunden. Metriken und Logs aus Anwendungen und Infrastruktur
 werden über dieselbe Collector-Pipeline an `oteltui` exportiert.
 
 ## E2E-Verifikation ohne offenen Collector-Port

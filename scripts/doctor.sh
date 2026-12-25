@@ -13,16 +13,10 @@ if [ -z "${GIT_ROOT}" ]; then
   exit 1
 fi
 
-export TMPDIR="${GIT_ROOT}/tmp"
-export UV_CACHE_DIR="${GIT_ROOT}/tmp/uv-cache"
-mkdir -p "${TMPDIR}" "${UV_CACHE_DIR}"
-
-COMMON_DIR="$(git -C "${GIT_ROOT}" rev-parse --git-common-dir)"
-case "${COMMON_DIR}" in
-  /*) ;;
-  *) COMMON_DIR="${GIT_ROOT}/${COMMON_DIR}" ;;
-esac
-MAIN_ROOT="$(cd "${COMMON_DIR}/.." && pwd -P)"
+# shellcheck source=lib/common.sh
+# shellcheck disable=SC1091
+source "${GIT_ROOT}/scripts/lib/common.sh"
+resolve_project_paths
 
 failures=0
 

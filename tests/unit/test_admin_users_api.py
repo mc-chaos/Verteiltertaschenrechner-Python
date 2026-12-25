@@ -12,7 +12,8 @@ Session-Invalidierung des Zielnutzers.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import contextlib
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -22,8 +23,8 @@ from fastapi import FastAPI
 from services.frontend.app import create_frontend_app
 from services.frontend.auth.passwords import verify_password
 from services.frontend.auth.sessions import SessionIdentity
-from services.frontend.auth.users import UserRecord
-from services.frontend.config import FrontendSettings
+from services.frontend.auth.users import UserRecord, UserRepository
+from tests.unit.support import settings as _settings
 
 _SESSION_COOKIE = "calc_session"
 _CSRF_SECRET = "csrf-secret"
@@ -32,26 +33,22 @@ _TARGET_ID = 8
 _CLIENT_HOST = "client-a"
 
 
-def _settings() -> FrontendSettings:
-    """Erzeugt Testeinstellungen ohne Relay, Export und Instrumentierung."""
-    return FrontendSettings(
-        enable_grpc_relay=False,
-        enable_trace_export=False,
-        enable_instrumentation=False,
-    )
-
-
 def _make_app(
     user_repository: FakeUserRepository,
     session_store: FakeSessionStore,
+    *,
+    pool: FakeTransactionPool | None = None,
 ) -> FastAPI:
-    """Baut eine App mit injizierten Auth-Fakes."""
-    return create_frontend_app(
+    """Baut eine App mit injizierten Auth-Fakes und optionalem DB-Pool."""
+    app = create_frontend_app(
         settings=_settings(),
         user_repository=user_repository,
         session_store=session_store,
         token_issuer=FakeTokenIssuer(),
     )
+    if pool is not None:
+        app.state.services.db_pool = pool
+    return app
 
 
 def _client(app: FastAPI, *, host: str = _CLIENT_HOST) -> httpx.AsyncClient:
@@ -85,7 +82,7 @@ def _identity(
     csrf_secret: str = _CSRF_SECRET,
 ) -> SessionIdentity:
     """Erzeugt eine geprüfte Session-Identität."""
-    return SessionIdentity(user_id=user_id, role=role, csrf_secret=csrf_secret)
+    return SessionIdentity(user_id=user_id, username="admin", role=role, csrf_secret=csrf_secret)
 
 
 def _admin_only(*, user_id: int = _ADMIN_ID) -> FakeUserRepository:
@@ -96,6 +93,61 @@ def _admin_only(*, user_id: int = _ADMIN_ID) -> FakeUserRepository:
             _user_record(user_id=_TARGET_ID, username="bob", role="user"),
         ]
     )
+
+
+class FakeTransactionConnection:
+    """asyncpg-ähnliche Verbindung, die Transaktionen protokolliert.
+
+    Schreibende Schritte werden erst beim ``commit`` wirksam; ein
+    ``rollback`` verwirft sie. Der Fake verhält sich damit wie die Datenbank
+    und macht sichtbar, ob beide Schritte wirklich in einer Transaktion
+    liefen.
+    """
+
+    def __init__(self) -> None:
+        """Initialisiert Ereignisprotokoll und noch nicht angewendete Schritte."""
+        self.events: list[str] = []
+        self._pending: list[Callable[[], None]] = []
+
+    def record(self, event: str) -> None:
+        """Protokolliert einen Ereignisnamen ohne Datenbankwirkung."""
+        self.events.append(event)
+
+    def stage(self, event: str, apply: Callable[[], None]) -> None:
+        """Protokolliert eine Änderung und führt sie erst beim Commit aus."""
+        self.events.append(event)
+        self._pending.append(apply)
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncGenerator[FakeTransactionConnection]:
+        """Protokolliert ``begin``, ``commit`` oder ``rollback`` wie asyncpg."""
+        self.events.append("begin")
+        try:
+            yield self
+        except BaseException:
+            self.events.append("rollback")
+            self._pending.clear()
+            raise
+        else:
+            self.events.append("commit")
+            pending, self._pending = self._pending, []
+            for apply in pending:
+                apply()
+
+
+class FakeTransactionPool:
+    """asyncpg-ähnlicher Pool, der genau eine protokollierte Verbindung vergibt."""
+
+    def __init__(self, connection: FakeTransactionConnection) -> None:
+        """Speichert die Verbindung, die ``acquire`` liefern soll."""
+        self.connection = connection
+        self.acquire_calls = 0
+
+    @contextlib.asynccontextmanager
+    async def acquire(self) -> AsyncGenerator[FakeTransactionConnection]:
+        """Zeichnet den Pool-Zugriff auf und liefert die Verbindung."""
+        self.acquire_calls += 1
+        yield self.connection
 
 
 class FakeUserRepository:
@@ -163,6 +215,7 @@ class FakeUserRepository:
         role: str | None = None,
         disabled: bool | None = None,
         password_hash: str | None = None,
+        conn: FakeTransactionConnection | None = None,
     ) -> UserRecord | None:
         """Aktualisiert gesetzte Felder oder liefert ``None`` bei unbekannter ID."""
         self.update_calls.append(
@@ -183,21 +236,102 @@ class FakeUserRepository:
             password_hash=current.password_hash if password_hash is None else password_hash,
             disabled=current.disabled if disabled is None else disabled,
         )
-        self._by_id[user_id] = updated
+
+        def apply_update() -> None:
+            self._by_id[user_id] = updated
+
+        if conn is None:
+            apply_update()
+        else:
+            conn.stage(f"update:{user_id}", apply_update)
         return updated
 
-    async def delete(self, user_id: int) -> bool:
+    async def delete(
+        self,
+        user_id: int,
+        *,
+        conn: FakeTransactionConnection | None = None,
+    ) -> bool:
         """Löscht einen Nutzer und meldet, ob er existierte."""
         self.delete_calls.append(user_id)
-        return self._by_id.pop(user_id, None) is not None
+        existed = user_id in self._by_id
+
+        def apply_delete() -> None:
+            self._by_id.pop(user_id, None)
+
+        if conn is None:
+            apply_delete()
+        else:
+            conn.stage(f"delete:{user_id}", apply_delete)
+        return existed
+
+
+class CaseSensitiveUserPool:
+    """asyncpg-ähnlicher Pool mit exaktem UNIQUE wie das bisherige Schema.
+
+    Modelliert die Datenbank, nicht das Repository: Ein Insert mit anderer
+    Schreibweise kollidiert nur, wenn die Abfrage selbst ``lower(username)``
+    als Konfliktziel nennt.
+    """
+
+    def __init__(self, rows: Sequence[Mapping[str, object]] | None = None) -> None:
+        """Kopiert die Zeilen und initialisiert das Abfrageprotokoll."""
+        self.rows: list[dict[str, object]] = [dict(row) for row in (rows or [])]
+        self.queries: list[tuple[str, tuple[object, ...]]] = []
+
+    async def fetchrow(self, query: str, *args: object) -> dict[str, object] | None:
+        """Emuliert INSERT mit Konfliktziel sowie SELECT nach Name oder ID."""
+        self.queries.append((query, args))
+        compact = "".join(query.upper().split())
+        if "INSERT" in compact:
+            username = str(args[0])
+            case_insensitive = "LOWER(USERNAME)" in compact
+            conflict = any(
+                row["username"] == username
+                or (case_insensitive and str(row["username"]).casefold() == username.casefold())
+                for row in self.rows
+            )
+            if conflict:
+                return None
+            user_id = 100 + len(self.rows)
+            row: dict[str, object] = {
+                "id": user_id,
+                "user_id": user_id,
+                "username": username,
+                "role": str(args[2]),
+                "password_hash": str(args[1]),
+                "disabled": False,
+            }
+            self.rows.append(row)
+            return row
+        if "LOWER(USERNAME)" in compact:
+            wanted = str(args[0]).casefold()
+            return next(
+                (row for row in self.rows if str(row["username"]).casefold() == wanted),
+                None,
+            )
+        if "WHEREID=" in compact:
+            return next((row for row in self.rows if row["id"] == args[-1]), None)
+        return None
+
+    async def fetch(self, query: str, *args: object) -> Sequence[Mapping[str, object]]:
+        """Liefert alle Zeilen; die Admin-Liste braucht keine Filterung."""
+        self.queries.append((query, args))
+        return [dict(row) for row in self.rows]
 
 
 class FakeSessionStore:
     """Ersatz für ``SessionStore`` mit aufgezeichneten Aufrufen."""
 
-    def __init__(self, identity: SessionIdentity | None = None) -> None:
-        """Speichert die Session-Antwort für ``get``."""
+    def __init__(
+        self,
+        identity: SessionIdentity | None = None,
+        *,
+        fail_delete_for_user: bool = False,
+    ) -> None:
+        """Speichert die Session-Antwort für ``get`` und das Fehlerverhalten."""
         self.identity = identity
+        self.fail_delete_for_user = fail_delete_for_user
         self.get_calls: list[str] = []
         self.deleted: list[str] = []
         self.deleted_users: list[int] = []
@@ -217,9 +351,21 @@ class FakeSessionStore:
         """Zeichnet das Löschen einer Session auf."""
         self.deleted.append(raw_id)
 
-    async def delete_for_user(self, user_id: int) -> None:
+    async def delete_for_user(
+        self,
+        user_id: int,
+        *,
+        conn: FakeTransactionConnection | None = None,
+    ) -> None:
         """Zeichnet das Löschen aller Sessions eines Nutzers auf."""
         self.deleted_users.append(user_id)
+        if conn is not None:
+            conn.record(f"delete_for_user:{user_id}")
+        if self.fail_delete_for_user:
+            raise RuntimeError("Sessions konnten nicht gelöscht werden.")
+
+    async def purge_expired(self) -> None:
+        """Bereinigt nichts; in diesen Tests nicht benötigt."""
 
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Prüft den Header gegen das CSRF-Secret der Session."""
@@ -247,6 +393,11 @@ class FakeTokenIssuer:
         """Liefert eine leere JWKS."""
         return {"keys": []}
 
+    @property
+    def ttl_seconds(self) -> int:
+        """Liefert die Lebensdauer ausgestellter Tokens in Sekunden."""
+        return 60
+
 
 def _request_options(
     payload: dict[str, object] | None,
@@ -268,6 +419,17 @@ _ENDPOINTS: list[tuple[str, str, dict[str, object] | None]] = [
         "POST",
         "/api/admin/users",
         {"username": "bob", "password": "geheim123", "role": "user"},
+    ),
+    ("PATCH", f"/api/admin/users/{_TARGET_ID}", {"role": "admin"}),
+    ("DELETE", f"/api/admin/users/{_TARGET_ID}", None),
+]
+
+# Nur die schreibenden Endpunkte: sie verlangen zusätzlich ein gültiges CSRF-Token.
+_WRITE_ENDPOINTS: list[tuple[str, str, dict[str, object] | None]] = [
+    (
+        "POST",
+        "/api/admin/users",
+        {"username": "carol", "password": "geheim123", "role": "user"},
     ),
     ("PATCH", f"/api/admin/users/{_TARGET_ID}", {"role": "admin"}),
     ("DELETE", f"/api/admin/users/{_TARGET_ID}", None),
@@ -326,6 +488,39 @@ async def test_admin_endpoints_forbid_non_admin(
     assert repository.create_calls == []
     assert repository.update_calls == []
     assert repository.delete_calls == []
+    assert store.deleted_users == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "payload"),
+    _WRITE_ENDPOINTS,
+    ids=["create", "update", "delete"],
+)
+@pytest.mark.parametrize("csrf", [None, "", "falsch"], ids=["kein-header", "leer", "falsch"])
+async def test_admin_write_endpoints_require_csrf(
+    method: str,
+    path: str,
+    payload: dict[str, object] | None,
+    csrf: str | None,
+) -> None:
+    """Ohne gültiges CSRF-Token ändern alle schreibenden Endpunkte nichts (403)."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity())
+    app = _make_app(repository, store)
+
+    async with _client(app) as client:
+        response = await client.request(
+            method,
+            path,
+            cookies={_SESSION_COOKIE: "raw-session"},
+            **_request_options(payload, csrf=csrf),
+        )
+
+    assert response.status_code == 403
+    assert repository.create_calls == []
+    assert repository.update_calls == []
+    assert repository.delete_calls == []
+    assert repository.record(_TARGET_ID) is not None
     assert store.deleted_users == []
 
 
@@ -437,6 +632,37 @@ async def test_create_user_with_existing_username_is_conflict() -> None:
     assert store.deleted_users == []
 
 
+async def test_create_user_with_case_variant_username_is_conflict() -> None:
+    """Ein Name, der sich nur in Groß-/Kleinschreibung unterscheidet, ergibt 409."""
+    pool = CaseSensitiveUserPool(
+        [
+            {
+                "id": 7,
+                "user_id": 7,
+                "username": "admin",
+                "role": "admin",
+                "password_hash": "admin-hash",
+                "disabled": False,
+            }
+        ]
+    )
+    repository = UserRepository(pool)
+    store = FakeSessionStore(identity=_identity())
+    app = _make_app(repository, store)  # type: ignore[arg-type]
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/admin/users",
+            json={"username": "Admin", "password": "geheim123", "role": "user"},
+            headers={"X-CSRF-Token": _CSRF_SECRET},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+
+    assert response.status_code == 409
+    assert [row["username"] for row in pool.rows] == ["admin"]
+    assert store.deleted_users == []
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -469,9 +695,9 @@ async def test_create_user_rejects_invalid_body(payload: dict[str, object]) -> N
     assert store.deleted_users == []
 
 
-@pytest.mark.parametrize("csrf", [None, "", "falsch"])
-async def test_create_user_requires_csrf(csrf: str | None) -> None:
-    """Ohne gültiges CSRF-Token wird nicht angelegt (403)."""
+@pytest.mark.parametrize("username", ["   ", "\t", " \n "])
+async def test_create_user_rejects_whitespace_only_username(username: str) -> None:
+    """Ein Name aus reinen Leerzeichen wird nach dem Trimmen als leer abgewiesen (422)."""
     repository = _admin_only()
     store = FakeSessionStore(identity=_identity())
     app = _make_app(repository, store)
@@ -479,14 +705,36 @@ async def test_create_user_requires_csrf(csrf: str | None) -> None:
     async with _client(app) as client:
         response = await client.post(
             "/api/admin/users",
-            json={"username": "carol", "password": "geheim123", "role": "user"},
+            json={"username": username, "password": "geheim123", "role": "user"},
+            headers={"X-CSRF-Token": _CSRF_SECRET},
             cookies={_SESSION_COOKIE: "raw-session"},
-            **_request_options(None, csrf=csrf),
         )
 
-    assert response.status_code == 403
+    assert response.status_code == 422
     assert repository.create_calls == []
     assert store.deleted_users == []
+
+
+async def test_create_user_strips_username_before_persisting() -> None:
+    """Ein Name mit umgebenden Leerzeichen wird getrimmt gespeichert und zurückgegeben."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity())
+    app = _make_app(repository, store)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/admin/users",
+            json={"username": "  admin  ", "password": "geheim123", "role": "user"},
+            headers={"X-CSRF-Token": _CSRF_SECRET},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+
+    assert response.status_code == 201
+    assert response.json()["username"] == "admin"
+    assert repository.create_calls[0][0] == "admin"
+    created = repository.record(response.json()["id"])
+    assert created is not None
+    assert created.username == "admin"
 
 
 # ---------------------------------------------------------------------------
@@ -656,26 +904,6 @@ async def test_update_prevents_self_lockout(payload: dict[str, object]) -> None:
     assert store.deleted_users == []
 
 
-@pytest.mark.parametrize("csrf", [None, "", "falsch"])
-async def test_update_requires_csrf(csrf: str | None) -> None:
-    """Ohne gültiges CSRF-Token wird nicht geändert (403)."""
-    repository = _admin_only()
-    store = FakeSessionStore(identity=_identity())
-    app = _make_app(repository, store)
-
-    async with _client(app) as client:
-        response = await client.patch(
-            f"/api/admin/users/{_TARGET_ID}",
-            json={"role": "admin"},
-            cookies={_SESSION_COOKIE: "raw-session"},
-            **_request_options(None, csrf=csrf),
-        )
-
-    assert response.status_code == 403
-    assert repository.update_calls == []
-    assert store.deleted_users == []
-
-
 # ---------------------------------------------------------------------------
 # DELETE /api/admin/users/{user_id}
 # ---------------------------------------------------------------------------
@@ -737,20 +965,106 @@ async def test_delete_own_account_is_rejected() -> None:
     assert store.deleted_users == []
 
 
-@pytest.mark.parametrize("csrf", [None, "", "falsch"])
-async def test_delete_requires_csrf(csrf: str | None) -> None:
-    """Ohne gültiges CSRF-Token wird nicht gelöscht (403)."""
+# ---------------------------------------------------------------------------
+# Atomare Nutzeränderung und Session-Invalidierung
+# ---------------------------------------------------------------------------
+
+
+async def test_update_user_and_session_invalidation_share_one_transaction() -> None:
+    """Rollenwechsel und Session-Löschung laufen in genau einer Transaktion."""
     repository = _admin_only()
     store = FakeSessionStore(identity=_identity())
-    app = _make_app(repository, store)
+    connection = FakeTransactionConnection()
+    pool = FakeTransactionPool(connection)
+    app = _make_app(repository, store, pool=pool)
+
+    async with _client(app) as client:
+        response = await client.patch(
+            f"/api/admin/users/{_TARGET_ID}",
+            json={"role": "admin"},
+            headers={"X-CSRF-Token": _CSRF_SECRET},
+            cookies={_SESSION_COOKIE: "raw-session"},
+        )
+
+    assert response.status_code == 200
+    assert pool.acquire_calls == 1
+    assert connection.events == [
+        "begin",
+        f"update:{_TARGET_ID}",
+        f"delete_for_user:{_TARGET_ID}",
+        "commit",
+    ]
+    target = repository.record(_TARGET_ID)
+    assert target is not None
+    assert target.role == "admin"
+
+
+async def test_update_rolls_back_when_session_invalidation_fails() -> None:
+    """Scheitert das Session-Löschen, bleibt die Nutzeränderung ungeschehen."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity(), fail_delete_for_user=True)
+    connection = FakeTransactionConnection()
+    pool = FakeTransactionPool(connection)
+    app = _make_app(repository, store, pool=pool)
+
+    async with _client(app) as client:
+        with pytest.raises(RuntimeError):
+            await client.patch(
+                f"/api/admin/users/{_TARGET_ID}",
+                json={"role": "admin"},
+                headers={"X-CSRF-Token": _CSRF_SECRET},
+                cookies={_SESSION_COOKIE: "raw-session"},
+            )
+
+    assert "commit" not in connection.events
+    assert connection.events[-1] == "rollback"
+    target = repository.record(_TARGET_ID)
+    assert target is not None
+    assert target.role == "user"
+
+
+async def test_delete_user_and_session_invalidation_share_one_transaction() -> None:
+    """Kontolöschung und Session-Löschung laufen in genau einer Transaktion."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity())
+    connection = FakeTransactionConnection()
+    pool = FakeTransactionPool(connection)
+    app = _make_app(repository, store, pool=pool)
 
     async with _client(app) as client:
         response = await client.delete(
             f"/api/admin/users/{_TARGET_ID}",
+            headers={"X-CSRF-Token": _CSRF_SECRET},
             cookies={_SESSION_COOKIE: "raw-session"},
-            **_request_options(None, csrf=csrf),
         )
 
-    assert response.status_code == 403
+    assert response.status_code == 204
+    assert pool.acquire_calls == 1
+    assert connection.events == [
+        "begin",
+        f"delete:{_TARGET_ID}",
+        f"delete_for_user:{_TARGET_ID}",
+        "commit",
+    ]
+    assert repository.record(_TARGET_ID) is None
+
+
+async def test_delete_rolls_back_when_session_invalidation_fails() -> None:
+    """Scheitert das Session-Löschen, bleibt das Konto bestehen."""
+    repository = _admin_only()
+    store = FakeSessionStore(identity=_identity(), fail_delete_for_user=True)
+    connection = FakeTransactionConnection()
+    pool = FakeTransactionPool(connection)
+    app = _make_app(repository, store, pool=pool)
+
+    async with _client(app) as client:
+        with pytest.raises(RuntimeError):
+            await client.delete(
+                f"/api/admin/users/{_TARGET_ID}",
+                headers={"X-CSRF-Token": _CSRF_SECRET},
+                cookies={_SESSION_COOKIE: "raw-session"},
+            )
+
+    assert "commit" not in connection.events
+    assert connection.events[-1] == "rollback"
     assert repository.record(_TARGET_ID) is not None
-    assert store.deleted_users == []

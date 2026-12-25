@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
+from functools import cache
 from types import TracebackType
 from typing import Any
 
@@ -30,6 +31,18 @@ def _seed() -> Any:
     from services.frontend.auth import seed
 
     return seed
+
+
+@cache
+def _hash_once(password: str) -> str:
+    """Hasht ein Testpasswort nur einmal; Argon2 ist absichtlich teuer."""
+    return hash_password(password)
+
+
+@pytest.fixture(autouse=True)
+def _cached_seed_hashes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lässt den Seed pro Passwort einmal hashen; die Hashes bleiben echt und prüfbar."""
+    monkeypatch.setattr(_seed(), "hash_password", _hash_once)
 
 
 class FakeUserRepository:

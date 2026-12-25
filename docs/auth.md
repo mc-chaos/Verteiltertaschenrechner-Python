@@ -25,7 +25,7 @@ Historie war eine gemeinsame Liste aller Einträge. Mit Multi-User-Auth gilt:
 - **Historie je Nutzer:** Der Eigentümer eines Eintrags wird serverseitig aus
   der geprüften Identität abgeleitet, nie aus einem Client-Feld. Die
   Leseregeln hängen von der Rolle ab (Abschnitt [Konzept](#konzept)).
-- **Dienst-interne Absicherung:** Browser-Endpunkte, der SOAP-Aufruf
+- **Dienst-interne Absicherung:** Browser-Endpunkte, der gRPC-Aufruf
   Frontend → Backend, die Aufrufe Backend → calcops und der OTLP-Eingang
   werden geschützt. Dafür stellt das Frontend als lokaler Token-Aussteller
   kurzlebige RS256-JWTs mit je einer Audience pro Empfänger aus.
@@ -79,9 +79,9 @@ Client-Angabe.
   (Entscheidung mit TASK-27.3): Einträge bleiben erhalten, auch jenseits der
   neuesten 10; eine Löschung über die Anwendung ist nicht vorgesehen.
 
-Herrenlose Alt-Einträge ohne Eigentümer werden per Migration dem Platzhalter
-`admin` zugeordnet (Migrationen 001 und 003); nichts wird dabei gelöscht
-oder verborgen.
+Herrenlose Alt-Einträge ohne Eigentümer werden per Migration dem historischen
+Platzhalter `admin` zugeordnet (Migrationen 001 und 003, siehe
+[Datenmodell](#datenmodell)); nichts wird dabei gelöscht oder verborgen.
 
 ### Session statt Access-Token im Browser
 
@@ -120,6 +120,27 @@ Fehlt die Session, antwortet der Schutz mit `401`; bei gültiger Session und
 fehlendem oder falschem CSRF-Token mit `403`. `POST /api/login` ist von
 diesem Session-CSRF ausgenommen, weil noch keine Session existiert.
 
+Die OTLP-Pfade `POST /otel/v1/traces`, `/metrics` und `/logs` prüfen
+ebenfalls nur die Session, nicht das CSRF-Token (`require_session` ohne
+`require_csrf`). Diese Ausnahme ist bewusst: Die Pfade ändern keine
+Nutzerdaten und keinen Auth-Zustand, sondern reichen Telemetrie an den
+Collector weiter. Mildernd wirken:
+
+- Beide Cookies tragen `SameSite=Lax`; ein Cross-Site-`POST` sendet das
+  Session-Cookie daher nicht mit, und ohne Session antwortet der Pfad mit
+  `401`.
+- Das Frontend akzeptiert nur `application/json` und
+  `application/x-protobuf` (`415` sonst) und begrenzt die Body-Größe
+  (Standard 256 KiB, `OTEL_MAX_PAYLOAD_BYTES`; `413` bei Überschreitung).
+- Das Gateway `webui` erlaubt auf den drei Pfaden nur `POST`, maximal
+  256 KiB sowie `30r/s` mit `burst=60 nodelay`; das Token-Minting ist pro
+  Nutzer zusätzlich auf 30 Anfragen je 60 s begrenzt (`429` mit
+  `Retry-After`).
+- Weitergeleitet wird nur mit einem kurzlebigen `aud=otlp-collector`-Token,
+  das der Collector per TLS/OIDC prüft.
+
+Details zum OTLP-Pfad stehen in [`security.md`](security.md).
+
 ### Token-Aussteller im BFF (RS256/JWKS)
 
 Zwischen den Diensten authentifiziert sich das Frontend nicht über die
@@ -130,7 +151,12 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
   PEM. Öffentlich wird nur der öffentliche Schlüssel über `GET /auth/jwks`
   veröffentlicht (Schlüssel-ID `kid` als gekürzter Fingerprint des
   öffentlichen Schlüssels; eine Instanz veröffentlicht genau einen
-  Schlüssel).
+  Schlüssel). Der Endpunkt ist **intern**: Er ist im Compose-Netz unter
+  `http://frontend:8000/auth/jwks` erreichbar; `webui` (nginx) proxyt nur
+  `/api/*` und die OTLP-Pfade und reicht `/auth/*` nicht durch
+  (`services/webui/nginx.conf`). Nutzer sind ausschließlich die Empfänger
+  `backend` und `calcops`, die ihre JWKS-URL über `AUTH_JWKS_URL`
+  konfigurieren (Standard `http://frontend:8000/auth/jwks`).
 - **Claims:** `iss` (stabiler lokaler Issuer), `sub` (stabile
   Nutzer-Identität, im Code die `users.id` als String), `aud` (genau ein
   Ziel), `typ=at+jwt`, `iat`, `exp` (Lebensdauer standardmäßig 60 s),
@@ -155,13 +181,13 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
 
 | Komponente | Rolle im Auth-Modell |
 |---|---|
-| `webui` (nginx) | Statische SPA und Reverse-Proxy; keine Token-Prüfung, keine Session-Kenntnis. Reicht `/api/*` und die OTLP-Pfade `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs` an `frontend` weiter; alle anderen `/otel/`-Pfade antworten `404` (`services/webui/nginx.conf`). |
+| `webui` (nginx) | Statische SPA und Reverse-Proxy; keine Token-Prüfung, keine Session-Kenntnis. Reicht `/api/*` und die OTLP-Pfade `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs` an `frontend` weiter; alle anderen `/otel/`-Pfade antworten `404`, und die Token-Endpunkte unter `/auth/*` (samt OIDC-Discovery) werden nicht durchgereicht (`services/webui/nginx.conf`). |
 | `frontend` (BFF) | Session-Inhaber und lokaler Token-Aussteller. Prüft Browser-Sessions und CSRF, setzt den Eigentümer aus der Session, stellt JWKS bereit und ruft Backend und OTLP-Eingang mit dienst-internen Tokens auf. |
 | `backend` | Prüft Bearer-Tokens mit `aud=backend` selbst, leitet `owner_sub`/`owner_name` aus dem verifizierten Token ab, validiert Eingaben, persistiert und publiziert. |
 | `calcops` (`calc-add` usw.) | Reine Rechenfunktion ohne Benutzerkontext. `/compute` verlangt ein Bearer-Token mit `aud=calcops` und Scope `invoke` und prüft es selbst (fail closed). |
 | OTLP-Eingang | Das Frontend proxyt den Browser-OTLP-Pfad nur nach gültiger Session und leitet ihn mit einem `aud=otlp-collector`-Token an den Collector weiter. Die Sender (`frontend`/`backend`/`calcops`) holen sich Workload-Tokens per Client-Credentials vom Frontend. Der Collector prüft die Eingänge (gRPC 4317, HTTP 4318) über TLS per OIDC-Authenticator (Issuer Frontend, `aud=otlp-collector`); die Stack-Verifikation ist erfolgt (ohne Bearer `401`, mit gültigem Token `200`). `pg_otel` nutzt die Ausnahme `otlp/pg` (Port 4319, unauthentifiziert, nie am Host veröffentlicht, erreichbar aus `core_net` und – wegen des Scraping-Zugangs – technisch auch aus `edge_net`) und bleibt offen; für die Nginx-Telemetrie gilt analog die Ausnahme `otlp/nginx` (gRPC-Port 4320, unauthentifiziert, nur Traces, nie am Host veröffentlicht), wobei die Nginx-Seite an das Klartext-Relay des Frontends auf 4317 sendet. Das Restrisiko ist in [`security.md`](security.md) und [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md) dokumentiert (siehe [Restrisiken und offene Punkte](#restrisiken-und-offene-punkte)). |
 | `db` (PostgreSQL) | Speichert `users`, `sessions` und `calculations`; die native DB-Auth mit getrennten DB-Rollen bleibt bestehen. |
-| `mq` (Redis) | Unverändert; kein Benutzerkontext im Stream-Payload außer dem bereits serverseitig gesetzten Eigentümer im Berechnungsdatensatz. |
+| `mq` (Redis) | Unverändert; der Stream-Payload enthält keinen Benutzerkontext. Der Eigentümer steht nur im persistierten PostgreSQL-Datensatz. |
 
 Vertrauensgrenzen: Der Browser ist nicht vertrauenswürdig und erhält nie ein
 Access-Token. `webui`/nginx ist nur Transport-Proxy, keine
@@ -177,7 +203,7 @@ proxied) und antworten JSON. Zustandsändernde Requests erfordern
 
 | Methode/Pfad | Auth | Zweck |
 |---|---|---|
-| `POST /api/login` | keine (rate-limitiert: 5 Versuche je 60 s pro Client-Adresse und Benutzername, `429` mit `Retry-After`) | Anmeldung; setzt Session- und CSRF-Cookie, liefert `{"user":{"name":"…","role":"…"}}` |
+| `POST /api/login` | keine (rate-limitiert: 5 Versuche je 60 s, faktisch global pro normalisiertem Benutzernamen, `429` mit `Retry-After`) | Anmeldung; setzt Session- und CSRF-Cookie, liefert `{"user":{"name":"…","role":"…"}}` |
 | `POST /api/logout` | Session + CSRF | Beendet die aktuelle Session, löscht beide Cookies (`204`) |
 | `GET /api/session` | Session | Aktuelle Identität/Rolle für die UI-Initialisierung |
 | `POST /api/calculate` | Session + CSRF | Berechnung wie bisher; Eigentümer aus der Session |
@@ -189,7 +215,6 @@ proxied) und antworten JSON. Zustandsändernde Requests erfordern
 | `DELETE /api/admin/users/{id}` | Session + Admin + CSRF | Nutzer löschen (`204`); `400` für das eigene Konto, `404` bei unbekannter ID |
 | `GET /api/otlp/token` | Session | *Spezifikation:* kurzlebigen OTLP-Token für direkt sendendes Browser-OTLP — im Code nicht vorhanden, stattdessen proxyt das Frontend (siehe Umsetzungsstand) |
 | `GET /api/health` | keine | Readiness/Liveness wie bisher |
-| `GET /auth/jwks` | keine (nur öffentliche Schlüssel) | JWKS des lokalen Ausstellers |
 
 ### Admin-Endpunkte und Startnutzer-Seed
 
@@ -218,8 +243,9 @@ Namen bleiben unverändert (`ON CONFLICT DO NOTHING`).
 
 | Aufruf | Auth-Vertrag |
 |---|---|
-| `frontend` → `backend`, SOAP `POST /ws/calculator` | `Authorization: Bearer <jwt>` mit `aud=backend`, `typ=at+jwt`; Identität (`sub`, `name`) reist im Token, der SOAP-Body erhält kein Client-`owner`-Feld |
+| `frontend` → `backend`, gRPC `SubmitCalculation` (`backend:50051`) | `authorization: Bearer <jwt>` in der gRPC-Metadata, `aud=backend`, `typ=at+jwt`; Identität (`sub`, `name`) reist im Token, der Request erhält kein Client-`owner`-Feld |
 | `backend` → `calcops`, `POST /compute` | `Authorization: Bearer <jwt>` mit `aud=calcops`, `scope=invoke`, `typ=at+jwt`; das Token stammt aus dem RFC-8693-Token-Exchange am BFF. Der bestehende JSON-Vertrag (`operand_a`, `operand_b`) bleibt unverändert |
+| `backend`/`calcops` → `frontend`, `GET /auth/jwks` | Keine Authentifizierung; nur öffentliche Signaturschlüssel. Konfiguration über `AUTH_JWKS_URL` (Standard `http://frontend:8000/auth/jwks`); nur intern erreichbar, `webui` proxyt den Pfad nicht |
 | `frontend` → OTLP-Collector | `Authorization: Bearer <jwt>` mit `aud=otlp-collector`, `typ=at+jwt` |
 | Sender (`frontend`/`backend`/`calcops`) → OTLP-Collector | Kurzlebige Workload-Tokens (`aud=otlp-collector`) per Client-Credentials über `POST /auth/workload-token` am Frontend; Konfiguration über `credentials_from_env` (`OTLP_TOKEN_URL`, `OTLP_CLIENT_ID`, `OTLP_CLIENT_SECRET`, CA über `OTLP_CA_CERT_FILE`). Ohne diese Konfiguration baut der Sender einen ungesicherten Kanal ohne Token auf; gegen die TLS+OIDC-Eingänge schlägt der Export fehl |
 
@@ -228,6 +254,11 @@ Token-Fluss für eine Berechnung: Browser (Session-Cookie) → Frontend
 `POST /auth/token-exchange`) → calcops-Token (`aud=calcops`,
 `scope=invoke`) → calcops. Sender → Collector: Workload-Token
 (`aud=otlp-collector`).
+
+Das OTLP-Client-Secret lässt sich ohne Ausfall rotieren: Während des Übergangs
+akzeptiert das Frontend neben `OTLP_CLIENT_SECRET` zusätzlich den vorherigen
+Wert aus `OTLP_CLIENT_SECRET_PREVIOUS`. Der Ablauf steht unter
+[Observability](observability.md#otlp-client-secret-rotieren).
 
 ### Datenmodell
 
@@ -248,18 +279,31 @@ Die Tabellen entstehen über die Migrationen in
   beim Zugriff.
 - **`calculations`-Erweiterung** (Migrationen 001 und 003): `owner_sub`
   (autoritativer Eigentümer, maßgeblich für Berechtigungen), `owner_name`
-  (reine Anzeige) und `status` (`done`, `error`, `timeout`, per CHECK),
-  danach als `NOT NULL` erzwungen. Index auf
+  (reine Anzeige) und `status` (per CHECK erlaubt: `done`, `error`,
+  `timeout`; geschrieben wird derzeit nur `done`, `error` und `timeout` sind
+  reserviert), danach als `NOT NULL` erzwungen. Index auf
   `(owner_sub, created_at DESC, id DESC)` für die Historien-Abfragen.
+  Altzeilen ohne Eigentümer tragen aus den Migrationen den historischen
+  Platzhalter `owner_sub='admin'`; er bezeichnet keinen realen Nutzer,
+  sondern nur die vor der Multi-User-Umstellung herrenlosen Einträge.
+  `owner_sub` hat bewusst **keinen** Fremdschlüssel auf `users.id`: Die
+  Spalte ist TEXT (die Nutzer-ID als String) und enthält die genannten
+  `admin`-Altzeilen, ein FK wäre also nicht ohne Datenänderung setzbar.
+  Außerdem soll die Historie eine Kontolöschung überleben
+  (Nachvollziehbarkeit): `DELETE /api/admin/users/{id}` entfernt Konto und
+  Sessions, nicht die `calculations`-Zeilen; die Admin-Ansicht zeigt sie
+  weiterhin. `users.id` ist BIGSERIAL, dessen Sequenz beim Löschen nicht
+  zurückgesetzt wird; eine Wiederverwendung alter IDs wäre nur nach
+  manuellem Sequenz-Reset möglich.
 
 ### Fehlersemantik 401/403/404
 
 - **401 Unauthorized:** fehlende, abgelaufene oder ungültige Session bzw.
   fehlendes/ungültiges Token. Browser-Antworten tragen
-  `WWW-Authenticate: Session`; Token-Antworten des Backends
-  `WWW-Authenticate: Bearer realm="verteilter-taschenrechner", error="invalid_token"`
-  (im SOAP-Fault des Backends). Der Körper ist ein einheitliches
-  deutschsprachiges Fehlerobjekt ohne interne Details.
+  `WWW-Authenticate: Session`; das Backend meldet Token-Fehler über den
+  gRPC-Status `UNAUTHENTICATED` mit deutschsprachiger Detailmeldung. Der
+  Körper ist ein einheitliches deutschsprachiges Fehlerobjekt ohne interne
+  Details.
 - **403 Forbidden:** nur bei **gültiger** Identität ohne Berechtigung, etwa
   falsches CSRF-Token bei gültiger Session, eine Rolle, die der Dienst
   nicht zulässt, oder ein Nicht-Admin auf `/api/admin/users`. Für
@@ -274,6 +318,16 @@ Die Tabellen entstehen über die Migrationen in
   (beispielsweise beim OTLP-Minting). **5xx**-Antworten leaken keine
   Auth-Details; fehlt die Auth-Konfiguration, schlagen geschützte Endpunkte
   fehl statt offen zu werden.
+
+### Fehlerhüllen der Auth-Schnittstellen
+
+| Schnittstelle | Fehlerhülle | Konvention |
+|---|---|---|
+| Browser-Web-API (`/api/*`) | `{"detail": "<Text>"}`; Request-Validierung `422 {"detail": [{"loc", "msg", "type"}, ...]}` | FastAPI-Standard; `401` mit `WWW-Authenticate: Session`, `429` und der `503` bei Backend-Überlast mit `Retry-After`. |
+| Token-Endpunkte (`/auth/workload-token`, `/auth/token-exchange`) | `{"error": "<code>", "error_description": "<deutsch>"}` (RFC 6749 §5.2); Erfolg ist die OAuth-Token-Antwort | `error_description` ist optional; auch Fehler tragen `Cache-Control: no-store` und `Pragma: no-cache`; `401 invalid_client` am Workload-Endpunkt trägt `WWW-Authenticate: Bearer`. |
+
+Die Fehlerhüllen der internen Dienst-Schnittstellen (CalcOps REST, Backend gRPC,
+OTLP-Proxy) stehen in [Architektur](architecture.md).
 
 ## Bedrohungsmodell
 
@@ -333,11 +387,15 @@ Die Tabellen entstehen über die Migrationen in
   zu seiner Ablaufzeit (60 s) gültig; es gibt keine Replay-Sperre (etwa
   per `jti`). Die kurze Lebensdauer begrenzt das Fenster.
 - **Login-Rate-Limit, aber keine Kontosperre:** `POST /api/login` ist in der
-  Anwendung rate-limitiert: 5 Versuche je 60 s pro Client-Adresse und
-  normalisiertem Benutzernamen, danach `429` mit `Retry-After`; nach einem
-  erfolgreichen Login wird der Zähler zurückgesetzt. Zusätzlich greift das
-  allgemeine Gateway-Limit für `/api/` aus [`security.md`](security.md).
-  Eine Kontosperre oder ein exponentieller Backoff auf Kontoebene ist offen.
+  Anwendung rate-limitiert: 5 Versuche je 60 s pro normalisiertem
+  Benutzernamen, danach `429` mit `Retry-After`; nach einem erfolgreichen
+  Login wird der Zähler zurückgesetzt. Das Limit wirkt faktisch global pro
+  Benutzername (kontobasiert): Der Nginx-Proxy reicht keine Client-Adresse
+  weiter, `request.client.host` ist daher für alle Anfragen die Adresse des
+  Nginx-Containers. Ein Angreifer kann ein Konto so durch fremde Fehlversuche
+  gezielt sperren. Zusätzlich greift das allgemeine Gateway-Limit für `/api/`
+  aus [`security.md`](security.md). Eine Kontosperre oder ein exponentieller
+  Backoff auf Kontoebene ist offen.
 - **Schlüsselrotation:** Eine Instanz veröffentlicht genau einen Schlüssel;
   Rotation mit mehreren aktiven `kid`s ist vorgesehen, in Phase 1 aber
   manuell über die Laufzeit-Erzeugung bzw. ein geladenes PEM.
@@ -361,16 +419,18 @@ Die Tabellen entstehen über die Migrationen in
 - **Token-Aussteller und JWKS:** Das Frontend stellt RS256-Tokens mit
   `typ=at+jwt` und je einer Audience aus (`aud=backend`,
   `aud=otlp-collector`, `aud=calcops` über den Token-Exchange; `scope` wird
-  unterstützt) und veröffentlicht die öffentliche JWKS unter `GET /auth/jwks`.
-- **Backend-Bearer-Prüfung:** `POST /ws/calculator` verlangt ein
-  `aud=backend`-Token, prüft Signatur/Claims selbst (JWKS-Abruf mit
-  einmaligem Reload bei unbekanntem `kid`, fail closed), verlangt eine
-  Rolle `admin` oder `user` und leitet `owner_sub`/`owner_name` aus dem
-  verifizierten Token ab. Fehler werden als SOAP-Fault mit `401` bzw.
-  `403` abgebildet.
+  unterstützt) und veröffentlicht die öffentliche JWKS unter `GET /auth/jwks`
+  (intern; `webui` proxyt den Pfad nicht).
+- **Backend-Bearer-Prüfung:** Der gRPC-Service
+  `calculator.CalculatorService/SubmitCalculation` (Port `50051`) verlangt ein
+  `aud=backend`-Token in der Metadata `authorization`, prüft Signatur/Claims
+  selbst (JWKS-Abruf mit einmaligem Reload bei unbekanntem `kid`, fail closed),
+  verlangt eine Rolle `admin` oder `user` und leitet `owner_sub`/`owner_name`
+  aus dem verifizierten Token ab. Fehler werden als gRPC-Status
+  `UNAUTHENTICATED` bzw. `PERMISSION_DENIED` gemeldet.
 - **Browser-API-Schutz:** `POST /api/calculate` erfordert Session + CSRF,
   lehnt unbekannte/deaktivierte Nutzer ab und mintet ein
-  `aud=backend`-Token für den SOAP-Aufruf. `GET /api/history` liefert die
+  `aud=backend`-Token für den gRPC-Aufruf. `GET /api/history` liefert die
   rollenbasierte Historie (user: 10 eigene; admin: Union, max. 30).
   `GET /api/results/{id}` liefert nur sichtbare Einträge und sonst
   einheitlich `404`.

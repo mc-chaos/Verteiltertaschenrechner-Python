@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/backend/config.py
-# Testing: pytest tests/unit/test_backend_soap.py
+# Testing: pytest tests/unit/
 # Frameworks: ruff, pytest
 """Laufzeitkonfiguration des Backend-Service aus Umgebungsvariablen."""
 
 import os
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from services.shared.service_names import compute_url
 
 
 class BackendSettings(BaseModel):
@@ -35,11 +37,11 @@ class BackendSettings(BaseModel):
     auth_jwks_url: str = "http://frontend:8000/auth/jwks"
     auth_issuer: str = "http://frontend:8000"
     otlp_grpc_endpoint: str | None = None
-    soap_service_url: str = "http://backend:8001/ws/calculator"
-    calc_service_add_url: str = "http://calc-add:8002/compute"
-    calc_service_sub_url: str = "http://calc-sub:8002/compute"
-    calc_service_mul_url: str = "http://calc-mul:8002/compute"
-    calc_service_div_url: str = "http://calc-div:8002/compute"
+    grpc_port: int = Field(default=50051, ge=0, le=65535)
+    calc_service_add_url: str = compute_url("+")
+    calc_service_sub_url: str = compute_url("-")
+    calc_service_mul_url: str = compute_url("*")
+    calc_service_div_url: str = compute_url("/")
     calc_client_max_attempts: int = Field(default=3, ge=1, le=3)
 
     @classmethod
@@ -84,25 +86,10 @@ class BackendSettings(BaseModel):
             ),
             auth_issuer=os.environ.get("AUTH_ISSUER", "http://frontend:8000"),
             otlp_grpc_endpoint=otlp_endpoint or None,
-            soap_service_url=os.environ.get(
-                "BACKEND_SOAP_SERVICE_URL",
-                "http://backend:8001/ws/calculator",
-            ),
-            calc_service_add_url=os.environ.get(
-                "CALC_SERVICE_ADD_URL",
-                "http://calc-add:8002/compute",
-            ),
-            calc_service_sub_url=os.environ.get(
-                "CALC_SERVICE_SUB_URL",
-                "http://calc-sub:8002/compute",
-            ),
-            calc_service_mul_url=os.environ.get(
-                "CALC_SERVICE_MUL_URL",
-                "http://calc-mul:8002/compute",
-            ),
-            calc_service_div_url=os.environ.get(
-                "CALC_SERVICE_DIV_URL",
-                "http://calc-div:8002/compute",
-            ),
+            grpc_port=int(os.environ.get("BACKEND_GRPC_PORT", "50051")),
+            calc_service_add_url=os.environ.get("CALC_SERVICE_ADD_URL", compute_url("+")),
+            calc_service_sub_url=os.environ.get("CALC_SERVICE_SUB_URL", compute_url("-")),
+            calc_service_mul_url=os.environ.get("CALC_SERVICE_MUL_URL", compute_url("*")),
+            calc_service_div_url=os.environ.get("CALC_SERVICE_DIV_URL", compute_url("/")),
             calc_client_max_attempts=calc_client_max_attempts,
         )

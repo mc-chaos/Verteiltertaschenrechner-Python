@@ -1,0 +1,12 @@
+# Gemeinsame, exakt gepinnte Python-Abhaengigkeiten der drei App-Images
+# (backend, calcops, frontend). Dienstspezifische Erweiterungen stehen in den
+# jeweiligen Containerfiles. Alle Versionen sind auf uv.lock abgestimmt.
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
+pydantic==2.14.4
+pyjwt[crypto]==2.15.1
+httpx==0.29.0
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-exporter-otlp-proto-grpc==1.46.1
+opentelemetry-instrumentation-fastapi==0.67b1

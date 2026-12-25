@@ -1,3 +1,55 @@
+# Gemeinsame Bausteine als YAML-Anker. Compose ignoriert die x-*-Felder; sie
+# buendeln wiederkehrende Sicherheits-, Healthcheck-, Env- und Ressourcen-
+# Einstellungen. Explizite Service-Schluessel ueberschreiben gemergte Werte.
+x-security: &security
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+x-read-only: &read-only
+  read_only: true
+  tmpfs:
+    - /tmp
+x-healthcheck-timing: &healthcheck-timing
+  interval: 10s
+  timeout: 3s
+  retries: 12
+  start_period: 20s
+x-otlp-ca-volume: &otlp-ca-volume
+  - "${OTLP_TLS_DIR:-./tmp/otlp-tls}/ca:/certs:ro"
+x-app-resources: &app-resources
+  mem_limit: 256m
+  cpus: 1.0
+  pids_limit: 128
+x-otel-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+  OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
+  OTLP_CA_CERT_FILE: /certs/ca.crt
+# OTLP-Client-Secrets lesen calcops, Frontend und Backend (TASK-33.5).
+x-otel-client-env: &otel-client-env
+  <<: *otel-env
+  OTLP_CLIENT_ID: ${OTLP_CLIENT_ID}
+  OTLP_CLIENT_SECRET: ${OTLP_CLIENT_SECRET}
+x-calcops: &calcops
+  build:
+    context: .
+    dockerfile: services/calcops/Containerfile
+  networks:
+    - core_net
+  <<: [*read-only, *security]
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=2)
+    <<: *healthcheck-timing
+  restart: unless-stopped
+  # Kleiner Rechendienst: ein Prozess, wenig Zustand.
+  mem_limit: 128m
+  cpus: 0.5
+  pids_limit: 64
+  volumes: *otlp-ca-volume
 networks:
   edge_net:
     driver: bridge
@@ -11,16 +63,12 @@ services:
       context: ./services/webui
       dockerfile: Containerfile
     ports:
-      - ${LOOPBACK_BIND:-127.0.0.1}:${WEBUI_PORT:-8080}:8080
+      - ${LOOPBACK_BIND:-127.0.0.1}:${WEBUI_PORT:-8110}:8080
     networks:
       - edge_net
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+    <<: [*read-only, *security]
+    volumes:
+      - ${WEBUI_TLS_DIR:-./tmp/webui-tls}:/etc/nginx/tls:ro,Z
     depends_on:
       frontend:
         condition: service_healthy
@@ -29,24 +77,24 @@ services:
     build:
       context: .
       dockerfile: services/frontend/Containerfile
-    env_file:
-      - config/local-secrets.conf
     environment:
+      <<: *otel-client-env
       OTEL_SERVICE_NAME: calculator-frontend
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      BACKEND_SOAP_URL: http://backend:8001/ws/calculator
-      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
-      OTLP_CA_CERT_FILE: /certs/ca.crt
+      # Optional, nur waehrend einer Secret-Rotation gesetzt (TASK-33.6).
+      OTLP_CLIENT_SECRET_PREVIOUS: ${OTLP_CLIENT_SECRET_PREVIOUS:-}
+      BACKEND_GRPC_TARGET: backend:50051
+      # Nur die vom Frontend tatsaechlich gelesenen Secrets (TASK-33.5).
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+      SEED_USER1_PASSWORD: ${SEED_USER1_PASSWORD}
+      SEED_USER2_PASSWORD: ${SEED_USER2_PASSWORD}
     networks:
       - edge_net
       - core_net
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+    <<: [*read-only, *security, *app-resources]
     healthcheck:
       test:
         - CMD
@@ -54,10 +102,7 @@ services:
         - -c
         - import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz',
           timeout=2)
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 20s
+      <<: *healthcheck-timing
     depends_on:
       db:
         condition: service_healthy
@@ -65,31 +110,27 @@ services:
         condition: service_healthy
       backend:
         condition: service_healthy
-      otel-collector:
-        condition: service_started
     restart: unless-stopped
-    volumes:
-      - ./tmp/otlp-tls:/certs:ro
+    volumes: *otlp-ca-volume
   backend:
     build:
       context: .
       dockerfile: services/backend/Containerfile
-    env_file:
-      - config/local-secrets.conf
     environment:
+      <<: *otel-client-env
       OTEL_SERVICE_NAME: calculator-backend
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
-      OTLP_CA_CERT_FILE: /certs/ca.crt
+      # Nur die vom Backend tatsaechlich gelesenen Secrets (TASK-33.5).
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      # gRPC-Port fuer das Frontend; nur intern im core_net erreichbar.
+      BACKEND_GRPC_PORT: ${BACKEND_GRPC_PORT:-50051}
+    expose:
+      - "50051"
     networks:
       - core_net
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+    <<: [*read-only, *security, *app-resources]
     healthcheck:
       test:
         - CMD
@@ -97,180 +138,49 @@ services:
         - -c
         - import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz',
           timeout=2)
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 20s
+      <<: *healthcheck-timing
     depends_on:
       db:
         condition: service_healthy
       mq:
         condition: service_healthy
-      otel-collector:
-        condition: service_started
+      # ADR-006: Rechendienste sind unabhängig; ein kranker calcops darf den
+      # Start nicht blockieren. Laufzeitfehler fängt das 5xx-Mapping des
+      # Frontends, deshalb hier nur service_started statt service_healthy.
       calc-add:
-        condition: service_healthy
+        condition: service_started
       calc-sub:
-        condition: service_healthy
+        condition: service_started
       calc-mul:
-        condition: service_healthy
+        condition: service_started
       calc-div:
-        condition: service_healthy
+        condition: service_started
     restart: unless-stopped
-    volumes:
-      - ./tmp/otlp-tls:/certs:ro
+    volumes: *otlp-ca-volume
   calc-add:
-    build:
-      context: .
-      dockerfile: services/calcops/Containerfile
-    env_file:
-      - config/local-secrets.conf
+    <<: *calcops
     environment:
+      <<: *otel-client-env
       CALC_OPERATOR: +
       OTEL_SERVICE_NAME: calculator-add
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
-      OTLP_CA_CERT_FILE: /certs/ca.crt
-    networks:
-      - core_net
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz',
-          timeout=2)
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 20s
-    depends_on:
-      otel-collector:
-        condition: service_started
-    restart: unless-stopped
-    volumes:
-      - ./tmp/otlp-tls:/certs:ro
   calc-sub:
-    build:
-      context: .
-      dockerfile: services/calcops/Containerfile
-    env_file:
-      - config/local-secrets.conf
+    <<: *calcops
     environment:
+      <<: *otel-client-env
       CALC_OPERATOR: '-'
       OTEL_SERVICE_NAME: calculator-sub
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
-      OTLP_CA_CERT_FILE: /certs/ca.crt
-    networks:
-      - core_net
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz',
-          timeout=2)
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 20s
-    depends_on:
-      otel-collector:
-        condition: service_started
-    restart: unless-stopped
-    volumes:
-      - ./tmp/otlp-tls:/certs:ro
   calc-mul:
-    build:
-      context: .
-      dockerfile: services/calcops/Containerfile
-    env_file:
-      - config/local-secrets.conf
+    <<: *calcops
     environment:
+      <<: *otel-client-env
       CALC_OPERATOR: '*'
       OTEL_SERVICE_NAME: calculator-mul
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
-      OTLP_CA_CERT_FILE: /certs/ca.crt
-    networks:
-      - core_net
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz',
-          timeout=2)
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 20s
-    depends_on:
-      otel-collector:
-        condition: service_started
-    restart: unless-stopped
-    volumes:
-      - ./tmp/otlp-tls:/certs:ro
   calc-div:
-    build:
-      context: .
-      dockerfile: services/calcops/Containerfile
-    env_file:
-      - config/local-secrets.conf
+    <<: *calcops
     environment:
+      <<: *otel-client-env
       CALC_OPERATOR: /
       OTEL_SERVICE_NAME: calculator-div
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      OTLP_TOKEN_URL: http://frontend:8000/auth/workload-token
-      OTLP_CA_CERT_FILE: /certs/ca.crt
-    networks:
-      - core_net
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz',
-          timeout=2)
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 20s
-    depends_on:
-      otel-collector:
-        condition: service_started
-    restart: unless-stopped
-    volumes:
-      - ./tmp/otlp-tls:/certs:ro
   db:
     build:
       context: ./services/db
@@ -291,15 +201,22 @@ services:
       - otel.sqlcommenter=on
       - -c
       - otel.otlp_batch_max_delay=1000
-    env_file:
-      - config/local-secrets.conf
+    environment:
+      # Nur die von Postgres und 01-init.sh gelesenen Secrets (TASK-33.5).
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      OTEL_MONITOR_USER: ${OTEL_MONITOR_USER}
+      OTEL_MONITOR_PASSWORD: ${OTEL_MONITOR_PASSWORD}
     volumes:
       - calc_pgdata:/var/lib/postgresql/data
       - ./services/db/01-init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro,Z
     networks:
       - core_net
-    security_opt:
-      - no-new-privileges:true
+    # TASK-33.4: Postgres als non-root (Image-User 999) statt root+gosu; ein
+    # non-root Postgres braucht keine Linux-Capabilities.
+    user: '999:999'
+    <<: *security
     healthcheck:
       test:
         - CMD-SHELL
@@ -309,21 +226,26 @@ services:
       retries: 12
       start_period: 10s
     restart: unless-stopped
+    # PostgreSQL + pg_otel: mehrere Prozesse pro Verbindung, daher mehr PIDs.
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
   mq:
-    image: docker.io/library/redis:7.4.1-alpine
-    env_file:
-      - config/local-secrets.conf
+    # TASK-33.4: per Digest gepinnt (Multi-Arch-Manifest des Tags 7.4.1-alpine).
+    image: docker.io/library/redis:7.4.1-alpine@sha256:c1e88455c85225310bbea54816e9c3f4b5295815e6dbf80c34d40afc6df28275
+    environment:
+      # Nur das von redis-server und dem Healthcheck gelesene Secret (TASK-33.5).
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
     command:
       - sh
       - -c
       - exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no
     networks:
       - core_net
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
+    # TASK-33.4: Redis laeuft als Image-User redis (999:1000); Port 6379 ist
+    # unprivilegiert, daher keine Capabilities noetig.
+    user: '999:1000'
+    <<: [*read-only, *security]
     healthcheck:
       test:
         - CMD-SHELL
@@ -333,27 +255,43 @@ services:
       retries: 12
       start_period: 5s
     restart: unless-stopped
+    # Redis ohne Persistenz: kleiner Speicherbedarf.
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
   otel-collector:
-    image: docker.io/otel/opentelemetry-collector-contrib:0.114.0
+    # TASK-33.4: per Digest gepinnt (Multi-Arch-Manifest des Tags 0.114.0).
+    # Gefalteter Skalar, damit die lange Digest-Zeile yamllint-konform bleibt.
+    image: >-
+      docker.io/otel/opentelemetry-collector-contrib:0.114.0@sha256:37fa87091cfaaec7234a27e4e395a40c31c2bfaea97a349a4afef6d9e9681197
     user: 10001:10001
     command:
       - --config=/etc/otelcol-contrib/otel-collector-config.yaml
-    env_file:
-      - config/local-secrets.conf
     environment:
       OTEL_OIDC_ISSUER_URL: http://frontend:8000
+      # Nur die von der Collector-Konfiguration gelesenen Secrets (TASK-33.5).
+      OTEL_MONITOR_USER: ${OTEL_MONITOR_USER}
+      OTEL_MONITOR_PASSWORD: ${OTEL_MONITOR_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
     volumes:
       - ./services/otel:/etc/otelcol-contrib:ro,Z
-      - ./tmp/otlp-tls:/certs:ro
+      - "${OTLP_TLS_DIR:-./tmp/otlp-tls}/server:/certs:ro"
     networks:
       - core_net
       - edge_net
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+    <<: [*read-only, *security]
+    # TASK-33.4: beschreibbares /tmp trotz read-only Rootfs.
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    # TASK-33.4: Ein Healthcheck auf 13133 ist hier nicht umsetzbar: das Image
+    # ist distroless und bringt weder Shell noch HTTP-Client mit. Offen
+    # dokumentiert, statt einen Healthcheck zu bauen, der im Image fehlschlaegt.
     depends_on:
+      # OIDC-Discovery (Issuer http://frontend:8000) braucht einen bereits
+      # antwortenden Frontend-Prozess; /healthz ist abhängigkeitsfrei.
+      frontend:
+        condition: service_healthy
       db:
         condition: service_healthy
       mq:
@@ -361,18 +299,17 @@ services:
       oteltui:
         condition: service_started
     restart: unless-stopped
+    # Collector puffert Batches mehrerer Signale; etwas Luft für Spitzen.
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 256
   oteltui:
-    image: docker.io/ymtdzzz/otel-tui:v0.7.6
+    # TASK-33.4: per Digest gepinnt (Multi-Arch-Manifest des Tags v0.7.6).
+    image: docker.io/ymtdzzz/otel-tui:v0.7.6@sha256:73566e2254e004963494fc63a114c7a6a5ac85c3fdf1de8277d5e1010dc47201
     container_name: calc-oteltui
     tty: true
     stdin_open: true
     networks:
       - core_net
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+    <<: [*read-only, *security]
     restart: unless-stopped

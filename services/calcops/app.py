@@ -5,7 +5,6 @@
 """FastAPI-Anwendung der Berechnungs-Microservices (calcops)."""
 
 import json
-import logging
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -32,17 +31,23 @@ from services.shared.decimal_math import (
     format_decimal_fixed,
     parse_operand,
 )
+from services.shared.http_body import (
+    BodyLimitExceededError,
+    InvalidContentLengthError,
+    read_limited_body,
+)
 from services.shared.otel import (
-    OtelStdlibLoggingHandler,
     configure_otel,
     configure_otel_logs,
     configure_otel_metrics,
+    ensure_otel_log_handler,
 )
+from services.shared.service_names import container_name
+from services.shared.version import API_VERSION
 
 _EXCLUDE_SPANS: list[Literal["receive", "send"]] = ["receive", "send"]
 _LOGGER_NAME = "calculator.calcops"
 _METER_NAME = "calculator.calcops"
-_CONTAINER_NAMES = {"+": "calc-add", "-": "calc-sub", "*": "calc-mul", "/": "calc-div"}
 _EXPECTED_FIELDS = frozenset({"operand_a", "operand_b"})
 _CALCOPS_AUDIENCE = "calcops"
 _INVOKE_SCOPE = "invoke"
@@ -59,28 +64,9 @@ _INVALID_OPERAND_DETAIL = (
 _FIELDS_DETAIL = "Der Request-Body darf genau operand_a und operand_b enthalten."
 _DIVISION_BY_ZERO_DETAIL = "Division durch Null ist nicht erlaubt."
 _BAD_JSON_DETAIL = "Der Request-Body ist kein gültiges JSON."
-
-
-def _ensure_otel_log_handler(logger_provider: LoggerProvider) -> logging.Logger:
-    """Hängt den OTel-Bridge-Handler höchstens einmal an den calcops-Logger.
-
-    Args:
-        logger_provider: Ziel-Provider für die korrelierten LogRecords.
-
-    Returns:
-        Der konfigurierte ``calculator.calcops``-Logger.
-    """
-    logger = logging.getLogger(_LOGGER_NAME)
-    existing = next(
-        (handler for handler in logger.handlers if isinstance(handler, OtelStdlibLoggingHandler)),
-        None,
-    )
-    if existing is None:
-        logger.addHandler(OtelStdlibLoggingHandler(logger_provider))
-    else:
-        existing.set_logger_provider(logger_provider)
-    logger.setLevel(logging.INFO)
-    return logger
+_INVALID_CONTENT_LENGTH_DETAIL = "Der Content-Length-Header ist ungültig."
+_PAYLOAD_TOO_LARGE_DETAIL = "Der Request-Body überschreitet das Limit von 64 KiB."
+_MAX_COMPUTE_BODY_BYTES = 64 * 1024
 
 
 def create_calcops_app(
@@ -108,14 +94,16 @@ def create_calcops_app(
         Konfigurierte FastAPI-Anwendung mit Compute- und Health-Endpunkt.
     """
     resolved_settings = settings or CalcopsSettings.from_env()
-    resolved_token_validator = (
-        token_validator
-        if token_validator is not None
-        else BearerTokenValidator(
-            JwksKeyResolver(resolved_settings.auth_jwks_url),
+    jwks_resolver: JwksKeyResolver | None = None
+    if token_validator is not None:
+        resolved_token_validator = token_validator
+    else:
+        jwks_resolver = JwksKeyResolver(resolved_settings.auth_jwks_url)
+        resolved_token_validator = BearerTokenValidator(
+            jwks_resolver,
             issuer=resolved_settings.auth_issuer,
         )
-    )
+    owns_tracer_provider = tracer_provider is None
     provider = tracer_provider or configure_otel(
         service_name=resolved_settings.service_name,
         otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
@@ -130,7 +118,7 @@ def create_calcops_app(
         service_name=resolved_settings.service_name,
         otlp_grpc_endpoint=resolved_settings.otlp_grpc_endpoint,
     )
-    logger = _ensure_otel_log_handler(resolved_logger_provider)
+    logger = ensure_otel_log_handler(_LOGGER_NAME, resolved_logger_provider)
     meter = resolved_meter_provider.get_meter(_METER_NAME)
     computations_counter: Counter = meter.create_counter(
         "calculator.calcops.computations",
@@ -144,8 +132,14 @@ def create_calcops_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
-        """Fährt selbst erzeugte SDK-Provider beim Herunterfahren sauber herunter."""
+        """Lädt die JWKS vor und fährt selbst erzeugte SDK-Provider sauber herunter."""
+        if jwks_resolver is not None and not await jwks_resolver.preload():
+            logger.warning(
+                "JWKS konnte beim Start nicht geladen werden; Tokens bleiben fail-closed."
+            )
         yield
+        if owns_tracer_provider:
+            provider.shutdown()
         if owns_logger_provider:
             resolved_logger_provider.shutdown()
         if owns_meter_provider:
@@ -153,7 +147,7 @@ def create_calcops_app(
 
     app = FastAPI(
         title="Verteilter Taschenrechner Berechnungs-Microservice",
-        version="1.0.0",
+        version=API_VERSION,
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
@@ -190,10 +184,10 @@ def create_calcops_app(
     async def compute(request: Request) -> JSONResponse:
         """Prüft Bearer-Token, validiert die Operanden und liefert das Ergebnis."""
         operator = resolved_settings.operator
-        service_name = _CONTAINER_NAMES[operator]
+        service_name = container_name(operator)
 
         try:
-            resolved_token_validator.validate(
+            await resolved_token_validator.validate(
                 request.headers.get("authorization"),
                 audience=_CALCOPS_AUDIENCE,
                 required_scope=_INVOKE_SCOPE,
@@ -211,7 +205,16 @@ def create_calcops_app(
             return _error_response(_FORBIDDEN_STATUS, "FORBIDDEN", _FORBIDDEN_DETAIL)
 
         try:
-            raw_payload = await request.json()
+            raw_body = await read_limited_body(request, _MAX_COMPUTE_BODY_BYTES)
+        except InvalidContentLengthError:
+            computations_counter.add(1, {"operator": operator, "status": "error"})
+            return _error_response(400, "INVALID_INPUT", _INVALID_CONTENT_LENGTH_DETAIL)
+        except BodyLimitExceededError:
+            computations_counter.add(1, {"operator": operator, "status": "error"})
+            return _error_response(413, "PAYLOAD_TOO_LARGE", _PAYLOAD_TOO_LARGE_DETAIL)
+
+        try:
+            raw_payload = json.loads(raw_body)
         except json.JSONDecodeError:
             computations_counter.add(1, {"operator": operator, "status": "error"})
             return _error_response(400, "INVALID_INPUT", _BAD_JSON_DETAIL)
@@ -240,12 +243,12 @@ def create_calcops_app(
                 computations_counter.add(1, {"operator": operator, "status": "error"})
                 return _error_response(422, "INVALID_INPUT", _INVALID_OPERAND_DETAIL)
 
-            if operator == "/" and operand_b == 0:
+            try:
+                result = compute_result(operand_a, operator, operand_b)
+            except ValueError:
                 duration_histogram.record((time.perf_counter() - start) * 1000)
                 computations_counter.add(1, {"operator": operator, "status": "error"})
                 return _error_response(422, "DIVISION_BY_ZERO", _DIVISION_BY_ZERO_DETAIL)
-
-            result = compute_result(operand_a, operator, operand_b)
 
         duration_histogram.record((time.perf_counter() - start) * 1000)
         computations_counter.add(1, {"operator": operator, "status": "ok"})

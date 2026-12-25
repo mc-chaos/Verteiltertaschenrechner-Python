@@ -20,24 +20,19 @@ from services.backend.calc_client import (
     BearerCalculationClientProtocol,
     CalculationClientProtocol,
 )
+from services.backend.config import BackendSettings
 from services.backend.mq_publisher import ResultStreamPublisherProtocol
 from services.backend.repository import CalculationRepositoryProtocol
 from services.backend.token_exchange import TokenExchangerProtocol
 from services.shared.decimal_math import format_decimal_fixed, format_utc_timestamp
 from services.shared.models import CalculationRecord, SubmitCalculationCommand
 from services.shared.otel import current_traceparent
+from services.shared.service_names import container_name
 
 _module_logger = logging.getLogger(__name__)
 
 _DISPATCH_SPAN_NAME = "calculator.dispatch"
 _ERROR_DETAIL = "Berechnung fehlgeschlagen"
-
-_SERVICE_BY_OPERATOR: dict[str, str] = {
-    "+": "calc-add",
-    "-": "calc-sub",
-    "*": "calc-mul",
-    "/": "calc-div",
-}
 
 
 class WorkerOverloadedError(RuntimeError):
@@ -62,6 +57,7 @@ class CalculationWorker:
         max_concurrency: int = 16,
         max_pending: int = 128,
         meter_provider: MeterProvider | None = None,
+        calculations_counter: Counter | None = None,
         logger: logging.Logger | None = None,
         calc_client: CalculationClientProtocol | None = None,
         token_exchanger: TokenExchangerProtocol | None = None,
@@ -76,6 +72,9 @@ class CalculationWorker:
             max_concurrency: Maximale gleichzeitige DB-/MQ-Ausführungen.
             max_pending: Maximale Anzahl angenommener, noch laufender Tasks.
             meter_provider: Optionaler MeterProvider für Custom-Metriken.
+            calculations_counter: Optionaler, bereits registrierter Zähler für
+                ``calculator.backend.calculations``; sonst wird er aus dem
+                MeterProvider erzeugt.
             logger: Optionaler Logger; sonst der Modul-Logger.
             calc_client: Optionaler Client für den Dispatch an die calcops-Services.
             token_exchanger: Optionaler Tausch-Client für das calcops-Token.
@@ -89,18 +88,65 @@ class CalculationWorker:
         self._logger = logger if logger is not None else _module_logger
         self._calc_client = calc_client
         self._token_exchanger = token_exchanger
-        self._calculations_counter: Counter | None = None
+        self._calculations_counter = calculations_counter
         self._compute_histogram: Histogram | None = None
         if meter_provider is not None:
             meter = meter_provider.get_meter("calculator.backend")
-            self._calculations_counter = meter.create_counter(
-                "calculator.backend.calculations",
-                unit="1",
-            )
+            if self._calculations_counter is None:
+                self._calculations_counter = meter.create_counter(
+                    "calculator.backend.calculations",
+                    unit="1",
+                )
             self._compute_histogram = meter.create_histogram(
                 "calculator.backend.compute.duration",
                 unit="ms",
             )
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: BackendSettings,
+        repository: CalculationRepositoryProtocol,
+        publisher: ResultStreamPublisherProtocol,
+        tracer: Tracer,
+        tasks: set[asyncio.Task[None]],
+        *,
+        meter_provider: MeterProvider | None = None,
+        calculations_counter: Counter | None = None,
+        logger: logging.Logger | None = None,
+        calc_client: CalculationClientProtocol | None = None,
+        token_exchanger: TokenExchangerProtocol | None = None,
+    ) -> "CalculationWorker":
+        """Erzeugt den Worker aus Laufzeitkonfiguration und gebundenen Diensten.
+
+        Args:
+            settings: Laufzeitkonfiguration mit den Worker-Grenzen.
+            repository: Persistenz-Schnittstelle für Berechnungen.
+            publisher: MQ-Schnittstelle für Ergebnis- und Fehlermeldungen.
+            tracer: Tracer für den ``calculator.dispatch``-Span.
+            tasks: Gemeinsame Menge laufender Hintergrund-Tasks.
+            meter_provider: Optionaler MeterProvider für Custom-Metriken.
+            calculations_counter: Optionaler, bereits registrierter Zähler.
+            logger: Optionaler Logger; sonst der Modul-Logger.
+            calc_client: Optionaler Client für den Dispatch an die calcops-Services.
+            token_exchanger: Optionaler Tausch-Client für das calcops-Token.
+
+        Returns:
+            Der konfigurierte Berechnungs-Worker.
+        """
+        return cls(
+            repository,
+            publisher,
+            tracer,
+            tasks,
+            max_concurrency=settings.worker_max_concurrency,
+            max_pending=settings.worker_max_pending,
+            meter_provider=meter_provider,
+            calculations_counter=calculations_counter,
+            logger=logger,
+            calc_client=calc_client,
+            token_exchanger=token_exchanger,
+        )
 
     def schedule(
         self,
@@ -168,7 +214,7 @@ class CalculationWorker:
             with self._tracer.start_as_current_span(_DISPATCH_SPAN_NAME) as span:
                 span.set_attribute("calculation.id", str(cmd.calculation_id))
                 span.set_attribute("calculation.operator", cmd.operator)
-                span.set_attribute("calculation.service", _SERVICE_BY_OPERATOR[cmd.operator])
+                span.set_attribute("calculation.service", container_name(cmd.operator))
                 async with self._semaphore:
                     succeeded = await self._execute(span, cmd, subject_token)
         finally:

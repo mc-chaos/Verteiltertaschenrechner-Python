@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/frontend/config.py
-# Testing: pytest tests/unit/test_frontend_api.py
+# Testing: pytest tests/unit/test_frontend_runtime.py tests/unit/test_frontend_discovery.py tests/unit/test_frontend_otel_tls.py
 # Frameworks: ruff, pytest
 """Konfiguration des Frontend-Service aus Umgebungsvariablen.
 
@@ -14,7 +14,7 @@ from urllib.parse import quote_plus
 
 from services.frontend.auth.seed import SeedAccount
 
-_DEFAULT_SOAP_URL = "http://backend:8001/ws/calculator"
+_DEFAULT_GRPC_TARGET = "backend:50051"
 _DEFAULT_OTLP_ENDPOINT = "http://otel-collector:4317"
 _DEFAULT_TRACES_URL = "https://otel-collector:4318/v1/traces"
 _DEFAULT_OTLP_METRICS_URL = "https://otel-collector:4318/v1/metrics"
@@ -68,9 +68,8 @@ class FrontendSettings:
     der Umgebung stammen.
     """
 
-    backend_soap_url: str = _DEFAULT_SOAP_URL
-    soap_connect_timeout: float = 1.0
-    soap_read_timeout: float = 2.0
+    backend_grpc_target: str = _DEFAULT_GRPC_TARGET
+    grpc_timeout: float = 2.0
 
     redis_dsn: str | None = None
     redis_host: str = "mq"
@@ -104,6 +103,8 @@ class FrontendSettings:
     enable_instrumentation: bool = True
     service_name: str = "calculator-frontend"
 
+    trusted_proxy_host: str = "webui"
+
     enable_grpc_relay: bool = True
     relay_listen_host: str = "0.0.0.0"
     relay_listen_port: int = 4317
@@ -116,14 +117,14 @@ class FrontendSettings:
 
     otlp_client_id: str | None = None
     otlp_client_secret: str | None = None
+    otlp_client_secret_previous: str | None = None
 
     @classmethod
     def from_env(cls) -> "FrontendSettings":
         """Erzeugt Einstellungen aus den Container-Umgebungsvariablen."""
         return cls(
-            backend_soap_url=_env("BACKEND_SOAP_URL", _DEFAULT_SOAP_URL),
-            soap_connect_timeout=_env_float("SOAP_CONNECT_TIMEOUT", 1.0),
-            soap_read_timeout=_env_float("SOAP_READ_TIMEOUT", 2.0),
+            backend_grpc_target=_env("BACKEND_GRPC_TARGET", _DEFAULT_GRPC_TARGET),
+            grpc_timeout=_env_float("GRPC_TIMEOUT", 2.0),
             redis_dsn=os.environ.get("REDIS_URL") or None,
             redis_host=_env("REDIS_HOST", "mq"),
             redis_port=_env_int("REDIS_PORT", 6379),
@@ -157,6 +158,7 @@ class FrontendSettings:
             enable_trace_export=_env_bool("OTEL_TRACE_EXPORT", True),
             enable_instrumentation=_env_bool("OTEL_INSTRUMENTATION", True),
             service_name=_env("OTEL_SERVICE_NAME", "calculator-frontend"),
+            trusted_proxy_host=_env("TRUSTED_PROXY_HOST", "webui"),
             enable_grpc_relay=_env_bool("OTEL_GRPC_RELAY", True),
             relay_listen_host=_env("OTEL_RELAY_LISTEN_HOST", "0.0.0.0"),
             relay_listen_port=_env_int("OTEL_RELAY_LISTEN_PORT", 4317),
@@ -167,6 +169,7 @@ class FrontendSettings:
             seed_user2_password=os.environ.get("SEED_USER2_PASSWORD") or None,
             otlp_client_id=os.environ.get("OTLP_CLIENT_ID") or None,
             otlp_client_secret=os.environ.get("OTLP_CLIENT_SECRET") or None,
+            otlp_client_secret_previous=os.environ.get("OTLP_CLIENT_SECRET_PREVIOUS") or None,
         )
 
     def redis_url(self) -> str:

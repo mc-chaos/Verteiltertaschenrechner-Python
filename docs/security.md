@@ -2,8 +2,12 @@
 
 ## Leitlinien
 
-1. **Minimale Exposition:** Einziger zum Host exponierter Port ist die WebUI auf
-   Loopback (`http://localhost:8080`). `frontend`, `backend`, `calc-add`,
+1. **Minimale Exposition:** Einziger vom Compose-Stack exponierter Port ist die
+   WebUI auf Loopback (`http://localhost:8080`). Der optionale Host-Port `4319`
+   gehört zum Debug-Werkzeug `otel-mcp` und nicht zur Anwendungstopologie; er ist
+   nicht zu verwechseln mit dem Container-Port `4319` des Collector-Receivers
+   `otlp/pg` und separat dokumentiert
+   ([ADR-004](adr/ADR-004-otel-mcp-debug-exporter.md)). `frontend`, `backend`, `calc-add`,
    `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und
    `oteltui` sind nur intern erreichbar. Die vier calcops-Dienste erhalten
    keinen Host-Port.
@@ -15,16 +19,17 @@
 3. **Secrets:** Keine Secrets und keine rohen IP-Adressen im Repository.
    Versioniert wird nur `config/env-template` mit Platzhaltern. Lokale Werte
    stehen in der git-ignorierten Datei `config/local-secrets.conf`.
-4. **XML-Härtung:** SOAP-Envelopes werden ausschließlich mit
-   `defusedxml.ElementTree` geparst. `DOCTYPE`- und `ENTITY`-Payloads werden
-   kontrolliert als `SoapEnvelopeError` abgewiesen (kein XXE, keine
-   Entity-Expansion).
+4. **Binärer interner Vertrag:** Der Aufruf zwischen `frontend` und `backend`
+   nutzt gRPC mit protobuf statt XML-Envelopes. Eine XML-Parsing-Härtung ist
+   damit entfallen; Eingaben validiert das Backend weiterhin über die
+   Pydantic-Modelle in `services/shared/models.py`
+   ([ADR-013](adr/ADR-013-grpc-statt-soap.md)).
 5. **Keine lokalen LLM-Ordner im Git:** `.claude/` und `.cursor/` sind
    ignoriert. Von `.opencode/` wird ausschließlich die projektlokale
    oh-my-opencode-Konfiguration versioniert (`.opencode/oh-my-opencode-slim.json`
    und `.opencode/oh-my-opencode-slim/`); alle übrigen Inhalte bleiben
    ignoriert. Die Schreibhoheit liegt bei `warden`
-   ([workflow.md](workflow.md#7-schreibhoheit)).
+   ([workflow.md](workflow.md#schreibhoheit)).
 
 Der `stub_status` ist ausschließlich im internen Netz erreichbar: `webui`
 liefert ihn auf dem zweiten Listener `8081` unter `location = /stub_status`;
@@ -52,8 +57,11 @@ Die Härtung ist dienstspezifisch konfiguriert:
 - `db` setzt `no-new-privileges`.
 - Es werden keine `:latest`-Tags verwendet. Die Bind-Mounts von Dienstdateien
   tragen das SELinux-Label `:Z`; die schreibgeschützten `/certs`-Mounts
-  (`./tmp/otlp-tls:/certs:ro`) nicht. Für sie setzt `scripts/stack-up.sh`
-  best effort per `chcon` das Label `container_file_t`.
+  (`./tmp/otlp-tls/ca:/certs:ro` für die Sender,
+  `./tmp/otlp-tls/server:/certs:ro` für den Collector) nicht. Für sie setzt
+  `scripts/stack-up.sh` best effort per `chcon` das Label `container_file_t`.
+  Der CA-Privatschlüssel (`ca.key`) liegt host-only unter
+  `tmp/otlp-tls-private/` (chmod 700) und wird nicht gemountet.
 - `db`, `mq`, `frontend`, `backend` und die vier calcops-Dienste (`calc-add`,
   `calc-sub`, `calc-mul`, `calc-div`) haben Compose-Healthchecks. `webui`
   stellt außerdem `/healthz` bereit.
@@ -70,17 +78,19 @@ explizit mit `user: "10001:10001"` gestartet.
 Das Nginx-Gateway begrenzt Anfragen an `/api/` pro Client-Adresse auf
 `30r/s`; ein Burst von 60 Anfragen wird ohne Verzögerung weitergeleitet
 (`burst=60 nodelay`). Überschreitungen erhalten HTTP `429`. Dieses Limit
-verwendet eine eigene Zone und gilt zusätzlich zum separaten Limit für
-`/otel/v1/traces`.
+verwendet eine eigene Zone und gilt zusätzlich zum separaten Limit für alle
+OTLP-Ingest-Pfade `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs`.
 
 ## Gehärteter OTLP-Pfad
 
-`POST /otel/v1/traces` ist auf exakte Methode (`POST`) beschränkt, akzeptiert
-maximal 256 KiB und ist mit `30r/s` sowie `burst=60 nodelay` rate-limitiert.
-Das Rate-Limit verwendet eine eigene Zone. Nicht-`POST`-Aufrufe und zu große
-Payloads werden am Gateway abgewiesen, bevor sie den Collector erreichen.
-Für diesen Ingest-Pfad sind Nginx-Tracing und die Verarbeitung des Trace-Kontexts
-abgeschaltet. Alle anderen Pfade unter `/otel/` antworten unmittelbar mit HTTP
+Die drei Ingest-Pfade `POST /otel/v1/traces`, `POST /otel/v1/metrics` und
+`POST /otel/v1/logs` sind auf exakte Methode (`POST`) beschränkt, akzeptieren
+jeweils maximal 256 KiB und sind mit `30r/s` sowie `burst=60 nodelay`
+rate-limitiert. Das Rate-Limit verwendet eine eigene Zone, die sich alle drei
+Signalpfade teilen. Nicht-`POST`-Aufrufe und zu große Payloads werden am
+Gateway abgewiesen, bevor sie den Collector erreichen. Für diese Ingest-Pfade
+sind Nginx-Tracing und die Verarbeitung des Trace-Kontexts abgeschaltet. Alle
+anderen Pfade unter `/otel/` antworten unmittelbar mit HTTP
 `404` und fallen weder auf `location /` zurück noch erzeugen sie Nginx-Spans.
 
 Hinweis zu [ADR-003](adr/ADR-003-single-port-otel-gateway.md): Die dort
@@ -149,7 +159,7 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
   unauthentifizierte Ports.
 - **Angreifer aus dem Host-Loopback:** ein lokaler Prozess auf dem Host, der
   den einzigen veröffentlichten Port (`localhost:8080`) oder den optionalen
-  Debug-Port `4319` erreicht.
+  Debug-Host-Port `4319` (`otel-mcp`) erreicht.
 - **Supply-Chain-Angreifer:** kompromittiert Images, Python-Pakete oder
   Upstream-Quellen (etwa `pg_otel`) vor dem Bau.
 - **Ahnungsloser Fehlbediener:** ändert `LOOPBACK_BIND`/`WEBUI_PORT`,
@@ -164,7 +174,7 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
 | `webui` (`edge_net`) ↔ `frontend` | `/api/*` und die `/otel/v1/*`-Pfade per Reverse-Proxy; der Nginx-OTel-Exporter sendet gRPC an `frontend:4317` | `frontend` ist die einzige Session- und Token-Autorität; Rate- und Größenlimits am Gateway. Der Relay-Listener auf `4317` ist ein transparenter Klartext-Weiterleiter (kein TLS, kein Token) mit Ziel `otel-collector:4320`, vorgesehen für Nginx im `edge_net` |
 | `frontend` ↔ `core_net` | `frontend` liegt in beiden Netzen und ist das kontrollierte Gateway | Netzsegmentierung; Backend, calcops und Collector prüfen Tokens selbst (calcops: `aud=calcops`, Scope `invoke`) |
 | Collector | `core_net` und `edge_net`; `4317`/`4318` mit TLS und OIDC, `4319` (`otlp/pg`, Container-Port) und `4320` (`otlp/nginx`, gRPC, nur Traces) ohne Auth und ohne Host-Port (für `pg_otel` bzw. die Nginx-Telemetrie vorgesehen) | OIDC-Authenticator, TLS für die Haupteingänge, keine Host-Ports (`services/otel/otel-collector-config.yaml`) |
-| DB/Redis | `db` und `mq` nur im `core_net` | DB-Rollen (`otel_monitor` nur `pg_monitor`), Redis-Passwort aus der Umgebung, keine Host-Ports |
+| DB/Redis | `db` und `mq` nur im `core_net` | DB-Zugriff der Anwendung als PostgreSQL-Init-Superuser (`POSTGRES_USER`); die einzige eingeschränkte Rolle ist `otel_monitor` (read-only über `pg_monitor`) für die Telemetrie; Redis-Passwort aus der Umgebung, keine Host-Ports |
 | `oteltui` | OTLP-Senke im `core_net` | kein Host-Port, gehärteter Container ohne Capabilities |
 | `otel-mcp` | Host-Loopback `4319` (Host-Port), nur bei aktivem Debug-Exporter | Loopback-Bindung, standardmäßig deaktivierter Toggle ([ADR-004](adr/ADR-004-otel-mcp-debug-exporter.md)) |
 
@@ -173,20 +183,22 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
 | Kategorie | Bedrohung | Betroffene Komponente | Bestehende Mitigation | Restrisiko |
 |---|---|---|---|---|
 | Spoofing | Fremde Identität über gefälschte Cookies oder Tokens | `frontend`, `backend` | Opake Session-ID mit serverseitigem Lookup über den Hash; RS256-JWT je Audience, Prüfung von Signatur, `iss`, `exp`, `aud` und `typ=at+jwt` beim Empfänger ([ADR-009](adr/ADR-009-lokale-session-auth-und-token-aussteller.md)) | Gestohlene Cookies/Tokens sind bis zum Ablauf nutzbar; kein mTLS, kein `jti`-Replay-Schutz; ohne TLS fehlt das `Secure`-Attribut |
-| Spoofing | Erraten von Zugangsdaten | `frontend` (`POST /api/login`) | Argon2id, einheitliche `401`-Meldung, Login-Limit (5 Versuche/60 s je Client-Adresse und Benutzername, `429` mit `Retry-After`, Reset nach Erfolg), allgemeines Gateway-Limit für `/api/` | Keine Kontosperre ([auth.md](auth.md#restrisiken-und-offene-punkte)); schwache Seed-Passwörter, wenn `config/local-secrets.conf` schwach ist |
-| Tampering | Manipulation von Auftrags- oder Ergebnisdaten | `backend`, calcops, `db` | Serverseitige Validierung (`parse_operand`, `Decimal`), `NUMERIC`- und CHECK-Constraints, `defusedxml`, Eigentümer aus Token/Session statt Client-Feld, Bearer-Prüfung in calcops (`aud=calcops`, `scope=invoke`) | Ein Akteur im `core_net` kann Telemetrie einspeisen |
-| Tampering | Gefälschte Telemetrie | Collector, `oteltui` | `4317`/`4318` mit TLS und OIDC-Authenticator; `4319` und `4320` ohne Host-Port, `4319` für `pg_otel` im `core_net` und `4320` für die Nginx-Traces vorgesehen | `otlp/pg` auf `4319` und `otlp/nginx` auf `4320` sind unauthentifiziert und lauschen auf allen Interfaces des Collectors; da dieser auch im `edge_net` hängt, sind die Ports nicht wirksam auf das `core_net` beschränkt. Ressourcen-Attribute der Telemetrie sind nicht kryptografisch an den Sender gebunden |
+| Spoofing | Erraten von Zugangsdaten | `frontend` (`POST /api/login`) | Argon2id, einheitliche `401`-Meldung, Login-Limit (5 Versuche/60 s, faktisch global pro Benutzername statt je Client-Adresse, `429` mit `Retry-After`, Reset nach Erfolg), allgemeines Gateway-Limit für `/api/` | Gezielte Sperre eines Kontos durch fremde Fehlversuche möglich; keine Kontosperre ([auth.md](auth.md#restrisiken-und-offene-punkte)); schwache Seed-Passwörter, wenn `config/local-secrets.conf` schwach ist |
+| Tampering | Manipulation von Auftrags- oder Ergebnisdaten | `backend`, calcops, `db` | Serverseitige Validierung (`parse_operand`, `Decimal`), `NUMERIC`- und CHECK-Constraints, gRPC/protobuf mit Pydantic-Validierung, Eigentümer aus Token/Session statt Client-Feld, Bearer-Prüfung in calcops (`aud=calcops`, `scope=invoke`) | Ein Akteur im `core_net` kann Telemetrie einspeisen |
+| Tampering | Gefälschte Telemetrie | Collector, `oteltui` | `4317`/`4318` mit TLS und OIDC-Authenticator; die Container-Ports `4319` und `4320` ohne Host-Port, `4319` für `pg_otel` im `core_net` und `4320` für die Nginx-Traces vorgesehen | `otlp/pg` auf `4319` und `otlp/nginx` auf `4320` sind unauthentifiziert und lauschen auf allen Interfaces des Collectors; da dieser auch im `edge_net` hängt, sind die Ports nicht wirksam auf das `core_net` beschränkt. Ressourcen-Attribute der Telemetrie sind nicht kryptografisch an den Sender gebunden |
+| Tampering | Gefälschte Ressourcen-Attribute in OTLP-Telemetrie | `otel-collector` (`4317`, `4318`), `frontend` | TLS und OIDC-Authenticator auf den Haupteingängen; das Frontend stellt das Workload-Token nur für eingeloggte Sitzungen aus (`aud=otlp-collector`, Scope `otlp.export`) | Der Collector prüft nur die Audience, weder Rolle noch Attribute: Jeder eingeloggte Nutzer kann frei wählbare Ressourcen-Attribute (etwa `service.name`) einspeisen und damit Dashboards und Alarme irreführen. Für Phase 1 akzeptiert; eine Attribut-Allow-List im Collector bleibt Härtungsmaßnahme |
 | Tampering | Kompromittierte Images oder Abhängigkeiten (Supply Chain) | alle Dienste | Feste Version-Tags statt `:latest`, `uv.lock`, `pg_otel` aus festgelegtem Commit, `pre-commit`-Secret-Scan, `read_only`-Dateisysteme, Non-Root-UIDs | Keine dokumentierte Signatur- oder SBOM-Prüfung; ein kompromittiertes Upstream-Image oder Paket läuft mit den Rechten des Dienstes |
 | Repudiation | Abstreiten von Berechnungen oder Admin-Aktionen | `frontend`, `backend`, `db` | Serverseitige Eigentümerzuordnung; pseudonyme Log-Felder (`user_id`, Rolle, Request-ID) | Kein dediziertes Audit-Log dokumentiert (Datenmodell: `users`, `sessions`, `calculations`); Logs kann ändern, wer Container- oder Host-Zugriff hat |
 | Information Disclosure | Lesen fremder Historie | `frontend`, `db` | Rollenabhängige Leseregeln, Eigentümer serverseitig, einheitliche `404` für fremd/verborgen, `timeout` auch für Admin verborgen | Admin liest per Design fremde `done`/`error`-Einträge; direkter DB-Zugriff umgeht die App-Regeln |
 | Information Disclosure | Abgreifen von Session-, CSRF- oder Bearer-Tokens | Browser, Dienste | `HttpOnly`, `SameSite=Lax`, keine Tokens in JavaScript, Storage oder URLs; Dienst-Tokens kurzlebig (standardmäßig 60 s) | Ohne TLS kein `Secure`-Cookie; XSS im selben Origin kann im Namen der Session handeln und das CSRF-Cookie lesen (nicht die `HttpOnly`-Session-ID), ein kompromittierter Host-Prozess mit entsprechenden Rechten kann den Klartext-Verkehr mitlesen; Replay innerhalb der TTL |
-| Information Disclosure | Offenlegung von Secrets, DB- oder Redis-Zugang | `db`, `mq`, alle Container | Keine Host-Ports, Least-Privilege-DB-Rolle, Redis-Passwort aus der Umgebung, `config/local-secrets.conf` git-ignoriert | `env_file` reicht die gesamte lokale Konfiguration an mehrere Dienste; ein kompromittierter Dienst sieht mehr Secrets als nötig; die Datei ist nur durch Host-Dateirechte geschützt |
-| Information Disclosure | Telemetrie-Inhalte | Collector, `oteltui`, `otel-mcp` | `/healthz`-Filter, TLS und OIDC auf den Haupteingängen | Keine dokumentierte Datenklassifikation oder Retention; `oteltui` nimmt OTLP ohne dokumentierte Authentifizierung an, `otlp/pg` und `otlp/nginx` sind unauthentifiziert; bei aktivem Debug-Exporter gehen Traces an den Host-Loopback-Dienst |
+| Information Disclosure | Offenlegung von Secrets, DB- oder Redis-Zugang | `db`, `mq`, alle Container | Keine Host-Ports, Redis-Passwort aus der Umgebung, `config/local-secrets.conf` git-ignoriert; `otel_monitor` (nur `pg_monitor`) ist ausschließlich für Telemetrie eingeschränkt | `env_file` reicht die gesamte lokale Konfiguration an mehrere Dienste; ein kompromittierter Dienst sieht mehr Secrets als nötig; `frontend` und `backend` verbinden sich als PostgreSQL-Init-Superuser (`POSTGRES_USER`), getrennte Least-Privilege-App-Rollen sind offene Härtungsmaßnahme; die Datei ist nur durch Host-Dateirechte geschützt |
+| Information Disclosure | Telemetrie-Inhalte | Collector, `oteltui`, `otel-mcp` | `/healthz`-Filter, zentrale Redaction (`attributes/redact`, `transform/redact`), TLS und OIDC auf den Haupteingängen; Datenklassifikation in [Observability](observability.md#zentrale-redaction-und-datenklassifikation) | Die Redaction ist namensbasiert bzw. auf bekannte Schlüssel begrenzt und entfernt keine sensiblen Werte aus freiem Text, unauffällig benannten Attributen oder Resource-Attributen; keine dokumentierte Retention; `oteltui` nimmt OTLP ohne dokumentierte Authentifizierung an, `otlp/pg` und `otlp/nginx` sind unauthentifiziert; bei aktivem Debug-Exporter gehen Traces an den Host-Loopback-Dienst |
+| Information Disclosure | Auslesen der Collector-Selbstmetriken und des Health-Endpoints | `otel-collector` (`8888`, `13133`) | Keine Host-Ports; Erreichbarkeit nur über `core_net` und `edge_net` | Beide Listener lauschen ohne Authentifizierung auf allen Interfaces des Collectors: `health_check` auf `13133` und der Prometheus-Reader der Eigenmetriken auf `8888`. Ein Angreifer im internen Netz liest Pipeline-, Receiver- und Exporter-Namen sowie Zähler; einen Schreibpfad gibt es nicht. Als Restrisiko akzeptiert |
 | DoS | Flut auf Browser- oder Ingest-Pfade | `webui`, `frontend` | `limit_req` mit `30r/s` und `burst=60` je Zone; `256 KiB`; nur `POST`; Worker-Semaphore (16 gleichzeitig, 128 wartend) mit `503` | Das Limit gilt pro Client-Adresse: mehrere Nutzer hinter derselben Adresse teilen das Kontingent; ein einzelner lokaler Prozess kann es ausschöpfen |
-| DoS | Ressourcenerschöpfung im `core_net` | Collector, `oteltui`, `db`, `mq` | `memory_limiter` (128 MiB), Batch-Prozessor, Healthchecks, `read_only` und Capability-Verzicht | Ein Akteur im `core_net` kann unauthentifiziert an `4319` oder `4320` senden oder die OTLP-Senke fluten |
+| DoS | Ressourcenerschöpfung im `core_net` | Collector, `oteltui`, `db`, `mq` | `memory_limiter` (128 MiB), Batch-Prozessor, Healthchecks, `read_only` und Capability-Verzicht | Ein Akteur im `core_net` kann unauthentifiziert an die Container-Ports `4319` oder `4320` senden oder die OTLP-Senke fluten |
 | Elevation | Ausweitung `user` → `admin` | `frontend` (Admin-Endpunkte) | Rolle je Request aus `users`, Admin-Check, CSRF, Selbst-Aussperrung mit `400`, Session-Invalidierung bei Rollen-, Status- oder Passwortänderung ([ADR-011](adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md)) | Eine kompromittierte Admin-Session hat volle Kontrolle; das Rollenmodell kennt nur `admin` und `user` |
 | Elevation | Verlassen des Containers oder Rechteausweitung darin | alle Dienste | Non-Root-UIDs, `read_only`, `cap_drop: ALL`, `no-new-privileges`, SELinux-Label (`:Z` an den Dienst-Mounts, `chcon` für `/certs`) | Kernel- und Runtime-Schwachstellen bleiben; wer Podman auf dem Host bedienen darf, ist ohnehin privilegiert |
-| Elevation | Direktaufruf interner, ungeschützter Endpunkte | `4319`, `4320`, `4317` (Frontend-Relay), `oteltui`, `stub_status` (`8081`) | Netzsegmentierung, keine Host-Ports; `stub_status` nur unter exakter Location, übrige Pfade `404` | Wer im `core_net` ausführt, erreicht sie ohne Token; der Collector hängt im `edge_net` (nur für das Scraping von `webui:8081/stub_status`), was seine Erreichbarkeit aus dem edge-Segment erhöht; das Frontend-Relay auf `4317` nimmt Klartext ohne Token an |
+| Elevation | Direktaufruf interner, ungeschützter Endpunkte | `4319`, `4320` (Collector-Container-Ports), `4317` (Frontend-Relay), `oteltui`, `stub_status` (`8081`) | Netzsegmentierung, keine Host-Ports; `stub_status` nur unter exakter Location, übrige Pfade `404` | Wer im `core_net` ausführt, erreicht sie ohne Token; der Collector hängt im `edge_net` (nur für das Scraping von `webui:8081/stub_status`), was seine Erreichbarkeit aus dem edge-Segment erhöht; das Frontend-Relay auf `4317` nimmt Klartext ohne Token an |
 | Elevation | Fehlkonfiguration durch den Bediener | Compose, Loopback-Bindung, Debug-Toggle | Dokumentierte Defaults; Debug-Exporter standardmäßig aus | `LOOPBACK_BIND` und `WEBUI_PORT` sind konfigurierbar; eine Änderung weg von Loopback exponiert die WebUI. Der Debug-Toggle und manuelle Cert-Rechte vergrößern die Angriffsfläche im Betrieb |
 
 ### Bewusste und verworfene Risiken
@@ -209,6 +221,19 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
   weiterleitet; eingespeiste Traces sind nicht kryptografisch an den Sender
   gebunden ([Observability](observability.md),
   [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md)).
+- **Workload-Token-Abruf über Klartext-HTTP:** Die OTLP-Sender (`frontend`,
+  `backend`, `calcops`) holen ihr Workload-Token per Client-Credentials von
+  `http://frontend:8000/auth/workload-token` (`OTLP_TOKEN_URL`); Client-ID,
+  Client-Secret und das ausgestellte Token reisen dabei unverschlüsselt durch
+  das Container-Netz, während der Collector-Eingang selbst TLS verwendet. Das
+  Restrisiko wird bewusst getragen: Die Tokens sind kurzlebig (60 s), das
+  Frontend hat keinen Host-Port, und der Verkehr bleibt auf `core_net` und
+  `edge_net` beschränkt. Wer dort Verkehr mitschneiden oder einen Container
+  kompromittieren kann, liest Client-Secret und Tokens im Klartext; das
+  Client-Secret selbst ist langlebig und nur durch die Host-Dateirechte
+  geschützt. TLS am Token-Endpunkt oder eine kurzlebigere, rotierende
+  Client-Anmeldung bleibt offen
+  ([Auth](auth.md#restrisiken-und-offene-punkte)).
 - **Collector im `edge_net` und `stub_status` auf `8081`:** Nur so sind die
   Nginx-Performance-Metriken scrapebar. `8081` ist nicht am Host veröffentlicht,
   und die Location ist exakt begrenzt; es entsteht keine neue Host-Fläche.

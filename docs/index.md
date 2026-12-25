@@ -12,7 +12,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`security.md`](security.md) — Sicherheitsregeln, Container-Härtung und Secrets.
 - [`auth.md`](auth.md) — Anmeldung, Rollen `admin`/`user`, per-User-Historie, Session- und Token-Konzept.
 - [`task-management.md`](task-management.md) — Arbeit mit der `backlog`-CLI.
-- [`architecture.md`](architecture.md) — Komponenten, SOAP- und Datenfluss.
+- [`architecture.md`](architecture.md) — Komponenten, gRPC- und Datenfluss.
 - [`observability.md`](observability.md) — OpenTelemetry-Pipeline und `otel-tui`.
 - [`session-log.md`](session-log.md) — Sitzungsprotokoll (S-001 ff.).
 - [`abnahme.md`](abnahme.md) — Checkliste für die menschliche Abnahme (TASK-26).
@@ -21,7 +21,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 
 - [`adr/index.md`](adr/index.md) — Übersicht der Architecture Decision Records.
 - [`adr/ADR-001-stack-redis-streams.md`](adr/ADR-001-stack-redis-streams.md)
-- [`adr/ADR-002-soap-frontend-backend.md`](adr/ADR-002-soap-frontend-backend.md)
+- [`adr/ADR-002-soap-frontend-backend.md`](adr/ADR-002-soap-frontend-backend.md) (abgelöst durch [ADR-013](adr/ADR-013-grpc-statt-soap.md))
 - [`adr/ADR-003-single-port-otel-gateway.md`](adr/ADR-003-single-port-otel-gateway.md)
 - [`adr/ADR-004-otel-mcp-debug-exporter.md`](adr/ADR-004-otel-mcp-debug-exporter.md)
 - [`adr/ADR-005-pg-otel-and-full-otlp-signals.md`](adr/ADR-005-pg-otel-and-full-otlp-signals.md)
@@ -32,6 +32,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`adr/ADR-010-session-store-postgresql.md`](adr/ADR-010-session-store-postgresql.md)
 - [`adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md`](adr/ADR-011-eigene-users-tabelle-und-admin-verwaltung.md)
 - [`adr/ADR-012-collector-edge-net-and-otlp-tls.md`](adr/ADR-012-collector-edge-net-and-otlp-tls.md)
+- [`adr/ADR-013-grpc-statt-soap.md`](adr/ADR-013-grpc-statt-soap.md)
 
 ## Product Decision Records (PDRs)
 
@@ -45,10 +46,10 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 
 ## Spezifikation und Plan
 
-- [`superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md)
+- [`superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md`](superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md) (historisch, 2026-12-06)
 - [`superpowers/specs/2026-12-09-calcops-design.md`](superpowers/specs/2026-12-09-calcops-design.md)
 - [`superpowers/specs/2026-12-15-auth-multiuser-design.md`](superpowers/specs/2026-12-15-auth-multiuser-design.md)
-- [`superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md`](superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md)
+- [`superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md`](superpowers/plans/2026-12-06-verteilter-taschenrechner-plan.md) (historisch, 2026-12-06)
 
 Für Authentifizierung, Rollen und per-User-Historie ist die Hauptspezifikation
 von 2026-12-06 nicht mehr maßgeblich: Sie führt „Authentifizierung“ noch als

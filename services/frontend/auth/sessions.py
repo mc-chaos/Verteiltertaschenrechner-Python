@@ -19,14 +19,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from services.shared.otel import sql_with_traceparent
+
 _RAW_ID_BYTES = 32
 _CSRF_SECRET_BYTES = 32
 
 _SELECT_SESSION = """
-SELECT s.user_id, u.role, s.csrf_secret, s.expires_at, s.last_seen
+SELECT s.user_id, u.username, u.role, s.csrf_secret, s.expires_at, s.last_seen
 FROM sessions AS s
 JOIN users AS u ON u.id = s.user_id
-WHERE s.id_hash = $1
+WHERE s.id_hash = $1 AND NOT u.disabled
 """
 
 _INSERT_SESSION = """
@@ -37,6 +39,7 @@ VALUES ($1, $2, $3, $4, $5)
 _TOUCH_SESSION = "UPDATE sessions SET last_seen = $1 WHERE id_hash = $2"
 _DELETE_SESSION = "DELETE FROM sessions WHERE id_hash = $1"
 _DELETE_USER_SESSIONS = "DELETE FROM sessions WHERE user_id = $1"
+_DELETE_EXPIRED_SESSIONS = "DELETE FROM sessions WHERE expires_at < $1"
 
 
 def _utc_now() -> datetime:
@@ -70,6 +73,7 @@ class SessionIdentity:
     """Geprüfte Identität einer gültigen Session."""
 
     user_id: int
+    username: str
     role: str
     csrf_secret: str
 
@@ -89,6 +93,10 @@ class SessionStoreProtocol(Protocol):
         """Löscht eine Session anhand ihrer rohen ID."""
         ...
 
+    async def purge_expired(self) -> None:
+        """Löscht alle abgelaufenen Sessions."""
+        ...
+
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Prüft den CSRF-Header gegen das Session-Secret."""
         ...
@@ -100,6 +108,14 @@ class SessionPool(Protocol):
     async def fetchrow(self, query: str, *args: object) -> Mapping[str, object] | None:
         """Führt eine Abfrage aus und liefert höchstens eine Zeile."""
         ...
+
+    async def execute(self, query: str, *args: object) -> object:
+        """Führt eine schreibende Anweisung aus."""
+        ...
+
+
+class SessionWriteConnection(Protocol):
+    """Minimaler asyncpg-Verbindungsvertrag für transaktionale Schreibzugriffe."""
 
     async def execute(self, query: str, *args: object) -> object:
         """Führt eine schreibende Anweisung aus."""
@@ -131,8 +147,9 @@ class SessionStore:
 
         Args:
             user_id: Primärschlüssel des Nutzers.
-            role: Rolle des Nutzers; sie wird nicht in ``sessions`` dupliziert,
-                sondern beim Lesen aus ``users`` gejoint.
+            role: Rolle des Nutzers; Rolle und Name werden nicht in
+                ``sessions`` dupliziert, sondern beim Lesen aus ``users``
+                gejoint.
 
         Returns:
             Tupel aus roher Session-ID und CSRF-Secret.
@@ -143,7 +160,7 @@ class SessionStore:
         now = _as_utc(self._clock())
         expires_at = now + self._policy.absolute_lifetime
         await self._pool.execute(
-            _INSERT_SESSION,
+            sql_with_traceparent(_INSERT_SESSION),
             _hash_session_id(raw_id),
             user_id,
             expires_at,
@@ -159,11 +176,11 @@ class SessionStore:
             raw_id: Rohe Session-ID aus dem Cookie.
 
         Returns:
-            Die Identität oder ``None`` bei unbekannter, abgelaufener oder
-            inaktiver Session.
+            Die Identität oder ``None`` bei unbekannter, abgelaufener,
+            inaktiver Session oder deaktiviertem Nutzer.
         """
         id_hash = _hash_session_id(raw_id)
-        row = await self._pool.fetchrow(_SELECT_SESSION, id_hash)
+        row = await self._pool.fetchrow(sql_with_traceparent(_SELECT_SESSION), id_hash)
         if row is None:
             return None
 
@@ -180,26 +197,56 @@ class SessionStore:
             return None
 
         if now - seen >= self._policy.touch_interval:
-            await self._pool.execute(_TOUCH_SESSION, now, id_hash)
+            await self._pool.execute(sql_with_traceparent(_TOUCH_SESSION), now, id_hash)
 
         user_id = row.get("user_id")
+        username = row.get("username")
         role = row.get("role")
         csrf_secret = row.get("csrf_secret")
         if (
             not isinstance(user_id, int)
+            or not isinstance(username, str)
             or not isinstance(role, str)
             or not isinstance(csrf_secret, str)
         ):
             return None
-        return SessionIdentity(user_id=user_id, role=role, csrf_secret=csrf_secret)
+        return SessionIdentity(
+            user_id=user_id,
+            username=username,
+            role=role,
+            csrf_secret=csrf_secret,
+        )
 
     async def delete(self, raw_id: str) -> None:
         """Löscht eine Session anhand des Hashes der rohen ID."""
-        await self._pool.execute(_DELETE_SESSION, _hash_session_id(raw_id))
+        await self._pool.execute(sql_with_traceparent(_DELETE_SESSION), _hash_session_id(raw_id))
 
-    async def delete_for_user(self, user_id: int) -> None:
-        """Löscht alle Sessions eines Nutzers (Logout, Rollenwechsel, Deaktivierung)."""
-        await self._pool.execute(_DELETE_USER_SESSIONS, user_id)
+    async def delete_for_user(
+        self,
+        user_id: int,
+        *,
+        conn: SessionWriteConnection | None = None,
+    ) -> None:
+        """Löscht alle Sessions eines Nutzers (Logout, Rollenwechsel, Deaktivierung).
+
+        Args:
+            user_id: Primärschlüssel des Nutzers.
+            conn: Optionale Verbindung einer laufenden Transaktion; ohne
+                Angabe wird der Pool verwendet.
+        """
+        await (self._pool if conn is None else conn).execute(
+            sql_with_traceparent(_DELETE_USER_SESSIONS), user_id
+        )
+
+    async def purge_expired(self) -> None:
+        """Löscht alle Sessions, deren absolute Lebensdauer abgelaufen ist.
+
+        Stichtag ist die aktuelle UTC-Zeit der injizierten Uhr. Der Aufruf
+        beim Start ist best effort; Fehler behandelt der Aufrufer.
+        """
+        await self._pool.execute(
+            sql_with_traceparent(_DELETE_EXPIRED_SESSIONS), _as_utc(self._clock())
+        )
 
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Vergleicht den ``X-CSRF-Token``-Header mit dem Session-Secret.
@@ -218,7 +265,7 @@ class SessionStore:
     async def _delete_best_effort(self, id_hash: str) -> None:
         """Löscht eine abgelaufene Session, ohne Fehler zu propagieren."""
         try:
-            await self._pool.execute(_DELETE_SESSION, id_hash)
+            await self._pool.execute(sql_with_traceparent(_DELETE_SESSION), id_hash)
         except Exception:
             # Best effort: ein fehlgeschlagenes Aufräumen macht die Session
             # nicht wieder gültig.

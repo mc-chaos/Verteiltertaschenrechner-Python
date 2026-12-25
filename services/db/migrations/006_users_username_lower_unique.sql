@@ -1,0 +1,11 @@
+-- Migration 006: erzwingt die Eindeutigkeit des Nutzernamens unabhängig von
+-- der Schreibweise. Anlage und Login speichern bzw. suchen den Namen kanonisch
+-- kleingeschrieben; dieser Ausdrucksindex ist die Schutzschicht der Datenbank
+-- dagegen, dass zwei Konten nur durch Groß-/Kleinschreibung getrennt entstehen.
+-- Der bestehende UNIQUE-Constraint auf users.username bleibt erhalten und
+-- prüft weiterhin die exakte Schreibweise.
+-- Hinweis: Unterscheiden sich bereits vorhandene Zeilen nur in der
+-- Groß-/Kleinschreibung, schlägt diese Migration fehl. Solche Altdaten werden
+-- bewusst nicht automatisch geändert; die Bereinigung braucht einen eigenen
+-- Auftrag. Die Migration ist idempotent über schema_migrations.
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_key ON users (lower(username));

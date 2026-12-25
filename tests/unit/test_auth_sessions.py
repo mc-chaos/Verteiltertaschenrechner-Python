@@ -10,16 +10,35 @@ findet nicht statt.
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from opentelemetry.sdk.trace import TracerProvider
+
+from services.frontend.app import create_frontend_app
+from services.frontend.config import FrontendSettings
+from tests.unit.support import (
+    FakeGrpcClient,
+    FakeMqReader,
+    FakeOtelGateway,
+    FakeRecentReader,
+    FakeSessionStore,
+    FakeUserRepository,
+    default_identity,
+    issuer,
+)
 
 _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _ABSOLUTE_LIFETIME = timedelta(hours=12)
 _INACTIVITY_TIMEOUT = timedelta(minutes=30)
 _TOUCH_INTERVAL = timedelta(minutes=1)
+_TRACEPARENT_COMMENT = re.compile(
+    r"^/\*traceparent='00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})'\*/ "
+)
 
 
 def _clock() -> datetime:
@@ -66,10 +85,23 @@ class FakeSessionPool:
         return [(query, args) for query, args in self.queries if keyword in query.upper()]
 
 
+class DisabledAwareSessionPool(FakeSessionPool):
+    """Fake, der das WHERE auf ``users.disabled`` wie die Datenbank anwendet."""
+
+    async def fetchrow(self, query: str, *args: object) -> Mapping[str, object] | None:
+        """Liefert die Zeile nur, wenn die Abfrage einen deaktivierten Nutzer nicht ausschließt."""
+        row = await super().fetchrow(query, *args)
+        if row is None or row.get("disabled") is not True:
+            return row
+        where_clause = query.lower().split(" where ", 1)[-1]
+        return None if "disabled" in where_clause else row
+
+
 def _valid_row() -> dict[str, object]:
     """Eine gerade noch gültige Session-Zeile."""
     return {
         "user_id": 7,
+        "username": "ada",
         "role": "admin",
         "csrf_secret": "csrf-abc",
         "expires_at": _NOW + timedelta(hours=1),
@@ -108,11 +140,50 @@ async def test_get_returns_identity_for_valid_session() -> None:
 
     identity = await store.get("rohe-session-id")
 
-    expected = sessions.SessionIdentity(user_id=7, role="admin", csrf_secret="csrf-abc")
+    expected = sessions.SessionIdentity(
+        user_id=7, username="ada", role="admin", csrf_secret="csrf-abc"
+    )
     assert identity == expected
+    assert len(pool.queries) == 1
     select_query, select_args = pool.queries[0]
     assert "sessions" in select_query.lower()
     assert "rohe-session-id" not in {str(arg) for arg in select_args}
+
+
+async def test_get_query_excludes_disabled_users() -> None:
+    """Die Session-Abfrage filtert deaktivierte Nutzer in der WHERE-Klausel."""
+    sessions = _sessions()
+    pool = FakeSessionPool(_valid_row())
+    store = sessions.SessionStore(pool, _policy(), clock=_clock)
+
+    await store.get("rohe-session-id")
+
+    select_query, _ = pool.queries[0]
+    normalized = " ".join(select_query.split()).lower()
+    where_clause = normalized.split(" where ", 1)[-1]
+    assert "users" in normalized
+    assert "disabled" in where_clause
+
+
+async def test_get_rejects_disabled_user_but_accepts_active_user() -> None:
+    """Eine gültige Session eines deaktivierten Nutzers ist ungültig; aktive bleiben erlaubt."""
+    sessions = _sessions()
+    disabled_pool = DisabledAwareSessionPool({**_valid_row(), "disabled": True})
+    active_pool = DisabledAwareSessionPool({**_valid_row(), "disabled": False})
+    disabled_store = sessions.SessionStore(disabled_pool, _policy(), clock=_clock)
+    active_store = sessions.SessionStore(active_pool, _policy(), clock=_clock)
+
+    assert await disabled_store.get("rohe-session-id") is None
+    assert await active_store.get("rohe-session-id") is not None
+
+
+async def test_get_returns_none_when_user_no_longer_exists() -> None:
+    """Liefert der JOIN keinen Nutzer mehr (gelöscht), ist die Session ungültig."""
+    sessions = _sessions()
+    pool = FakeSessionPool(None)
+    store = sessions.SessionStore(pool, _policy(), clock=_clock)
+
+    assert await store.get("rohe-session-id") is None
 
 
 async def test_get_returns_none_when_absolute_lifetime_is_exceeded() -> None:
@@ -163,6 +234,33 @@ async def test_get_touches_last_seen_once_when_interval_passed() -> None:
     assert "ID_HASH" in updates[0][0].upper()
 
 
+async def test_session_queries_carry_traceparent_of_active_request_span() -> None:
+    """Session-SQL nennt den eingehenden Trace per SQLCommenter; ohne Span nicht."""
+    sessions = _sessions()
+    pool = FakeSessionPool(_valid_row())
+    store = sessions.SessionStore(pool, _policy(), clock=_clock)
+    provider = TracerProvider()
+    tracer = provider.get_tracer("test")
+    try:
+        with tracer.start_as_current_span("eingehender-request") as span:
+            expected_trace_id = format(span.get_span_context().trace_id, "032x")
+            await store.create(user_id=7, role="user")
+            await store.get("rohe-session-id")
+            await store.delete("rohe-session-id")
+    finally:
+        provider.shutdown()
+
+    assert len(pool.queries) == 3
+    for query, _ in pool.queries:
+        match = _TRACEPARENT_COMMENT.match(query)
+        assert match is not None, query
+        assert match.group(1) == expected_trace_id
+
+    await store.delete("ohne-span")
+    query_without_span, _ = pool.queries[-1]
+    assert not query_without_span.startswith("/*traceparent=")
+
+
 async def test_delete_removes_session_by_id_hash() -> None:
     """``delete`` löscht über den Hash, nie über die rohe ID."""
     sessions = _sessions()
@@ -197,7 +295,9 @@ def test_validate_csrf_accepts_exact_match() -> None:
     """Nur der exakt passende Header-Wert wird akzeptiert."""
     sessions = _sessions()
     store = sessions.SessionStore(FakeSessionPool(), _policy(), clock=_clock)
-    session = sessions.SessionIdentity(user_id=1, role="user", csrf_secret="csrf-abc")
+    session = sessions.SessionIdentity(
+        user_id=1, username="ada", role="user", csrf_secret="csrf-abc"
+    )
 
     assert store.validate_csrf("csrf-abc", session) is True
 
@@ -207,6 +307,91 @@ def test_validate_csrf_rejects_missing_or_wrong_value(header_value: str | None) 
     """Fehlende, abweichende oder nur ähnliche Werte werden abgelehnt."""
     sessions = _sessions()
     store = sessions.SessionStore(FakeSessionPool(), _policy(), clock=_clock)
-    session = sessions.SessionIdentity(user_id=1, role="user", csrf_secret="csrf-abc")
+    session = sessions.SessionIdentity(
+        user_id=1, username="ada", role="user", csrf_secret="csrf-abc"
+    )
 
     assert store.validate_csrf(header_value, session) is False
+
+
+async def test_purge_expired_deletes_only_expired_sessions() -> None:
+    """``purge_expired`` löscht über den Expiry-Filter, nicht pauschal alle Zeilen."""
+    sessions = _sessions()
+    pool = FakeSessionPool()
+    store = sessions.SessionStore(pool, _policy(), clock=_clock)
+
+    await store.purge_expired()
+
+    deletes = pool.by_keyword("DELETE FROM SESSIONS")
+    assert len(deletes) == 1
+    query, args = deletes[0]
+    normalized = " ".join(query.split()).lower()
+    assert " where " in normalized
+    where_clause = normalized.split(" where ", 1)[1]
+    assert "expires_at" in where_clause
+    # Stichtag ist "jetzt": als Parameter aus der Uhr oder direkt per now().
+    assert args == () or args == (_NOW,)
+
+
+class _RecordingPurgeSessionStore(FakeSessionStore):
+    """Session-Store-Fake, der die Bereinigung aufzeichnet oder scheitern lässt."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        """Initialisiert den Fake mit einer festen Identität und optionalem Fehler."""
+        super().__init__(default_identity())
+        self.error = error
+        self.purge_calls = 0
+
+    async def purge_expired(self) -> None:
+        """Zählt den Aufruf und wirft den konfigurierten Fehler."""
+        self.purge_calls += 1
+        if self.error is not None:
+            raise self.error
+
+
+def _app_with_session_store(store: FakeSessionStore) -> Any:
+    """Baut die Frontend-App mit Fakes, damit der Lifespan ohne DB läuft."""
+    return create_frontend_app(
+        settings=FrontendSettings(
+            enable_grpc_relay=False,
+            enable_trace_export=False,
+            enable_instrumentation=False,
+        ),
+        grpc_client=FakeGrpcClient(),
+        mq_reader=FakeMqReader(),
+        recent_reader=FakeRecentReader(),
+        otel_gateway=FakeOtelGateway(),
+        user_repository=FakeUserRepository(),
+        session_store=store,
+        token_issuer=issuer(),
+    )
+
+
+async def test_lifespan_purges_expired_sessions_on_startup() -> None:
+    """Beim Start ruft der Lifespan die Session-Bereinigung einmal auf."""
+    store = _RecordingPurgeSessionStore()
+    app = _app_with_session_store(store)
+
+    async with app.router.lifespan_context(app):
+        pass
+
+    assert store.purge_calls == 1
+
+
+async def test_lifespan_swallows_and_logs_purge_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Ein Fehler bei der Bereinigung verhindert den Start nicht und wird geloggt."""
+    store = _RecordingPurgeSessionStore(error=RuntimeError("db nicht erreichbar"))
+    app = _app_with_session_store(store)
+
+    with caplog.at_level(logging.ERROR, logger="calculator.frontend"):
+        async with app.router.lifespan_context(app):
+            started = True
+
+    assert started
+    assert store.purge_calls == 1
+    assert any(
+        record.levelno >= logging.ERROR and record.name == "calculator.frontend"
+        for record in caplog.records
+    )

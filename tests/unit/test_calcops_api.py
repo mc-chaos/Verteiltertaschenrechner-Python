@@ -30,6 +30,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind
 
+import services.calcops.app as calcops_app_module
 from services.calcops.app import create_calcops_app
 from services.calcops.config import CalcopsSettings
 from services.frontend.auth import tokens as tokens_module
@@ -44,6 +45,7 @@ _INVALID_OPERAND_DETAIL = (
 _FIELDS_DETAIL = "Der Request-Body darf genau operand_a und operand_b enthalten."
 _DIVISION_BY_ZERO_DETAIL = "Division durch Null ist nicht erlaubt."
 _BAD_JSON_DETAIL = "Der Request-Body ist kein gültiges JSON."
+_PAYLOAD_TOO_LARGE_DETAIL = "Der Request-Body überschreitet das Limit von 64 KiB."
 _OPERATOR_ENV_ERROR = "CALC_OPERATOR muss genau einer der Werte +, -, * oder / sein."
 
 _ISSUER = "http://frontend:8000"
@@ -384,6 +386,19 @@ async def test_malformed_json_returns_400(monkeypatch: pytest.MonkeyPatch, raw_b
     _assert_error(response, 400, "INVALID_INPUT", _BAD_JSON_DETAIL)
 
 
+async def test_oversized_json_body_returns_413(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ein JSON-Body über 64 KiB wird vor dem Parsen mit 413 abgewiesen."""
+    app = _make_app(monkeypatch, "+")
+    oversized = b'{"operand_a": "1", "operand_b": "2", "padding": "' + b"x" * (64 * 1024) + b'"}'
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/compute", content=oversized, headers={"content-type": "application/json"}
+        )
+
+    _assert_error(response, 413, "PAYLOAD_TOO_LARGE", _PAYLOAD_TOO_LARGE_DETAIL)
+
+
 async def test_unknown_path_returns_404(monkeypatch: pytest.MonkeyPatch) -> None:
     """Ein unbekannter Pfad liefert 404."""
     app = _make_app(monkeypatch, "+")
@@ -573,6 +588,104 @@ async def test_healthz_creates_no_server_span(monkeypatch: pytest.MonkeyPatch) -
     assert compute_response.status_code == 200
     assert "POST /compute" in server_span_names
     assert not any("healthz" in name for name in server_span_names)
+
+
+class _RecordingTracerProvider(TracerProvider):
+    """SDK-TracerProvider, der seine ``shutdown``-Aufrufe zählt."""
+
+    def __init__(self) -> None:
+        """Initialisiert den Provider mit leerem Zähler."""
+        super().__init__()
+        self.shutdown_calls = 0
+
+    def shutdown(self) -> None:
+        """Zählt den Aufruf und fährt den SDK-Provider herunter."""
+        self.shutdown_calls += 1
+        super().shutdown()
+
+
+async def test_lifespan_shuts_down_self_created_tracer_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Der Lifespan fährt den selbst erzeugten TracerProvider herunter."""
+    provider = _RecordingTracerProvider()
+
+    def fake_configure_otel(**kwargs: object) -> _RecordingTracerProvider:
+        """Liefert den aufzeichnenden Provider statt der echten OTel-Konfiguration."""
+        del kwargs
+        return provider
+
+    monkeypatch.setattr(calcops_app_module, "configure_otel", fake_configure_otel)
+    _, validator = _auth()
+    app = create_calcops_app(
+        settings=_settings_from_env(monkeypatch, "+"),
+        token_validator=validator,
+    )
+    try:
+        async with app.router.lifespan_context(app):
+            pass
+        shutdown_calls = provider.shutdown_calls
+    finally:
+        FastAPIInstrumentor.uninstrument_app(app)
+
+    assert shutdown_calls == 1
+
+
+async def test_lifespan_keeps_injected_tracer_provider_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ein injizierter TracerProvider wird vom Lifespan nicht heruntergefahren."""
+    provider = _RecordingTracerProvider()
+    app = _make_app(monkeypatch, "+", tracer_provider=provider)
+    try:
+        async with app.router.lifespan_context(app):
+            pass
+        shutdown_calls = provider.shutdown_calls
+    finally:
+        FastAPIInstrumentor.uninstrument_app(app)
+        provider.shutdown()
+
+    assert shutdown_calls == 0
+
+
+@pytest.mark.parametrize("preload_ok", [True, False])
+async def test_lifespan_preloads_jwks_best_effort(
+    monkeypatch: pytest.MonkeyPatch, preload_ok: bool
+) -> None:
+    """Der Lifespan lädt die JWKS vor; ein Fehler verhindert den Start nicht."""
+    preloads: list[bool] = []
+
+    class _RecordingResolver:
+        """JWKS-Resolver-Ersatz, der den Preload protokolliert."""
+
+        def __init__(self, jwks_url: str) -> None:
+            """Speichert die konfigurierte JWKS-URL."""
+            self.jwks_url = jwks_url
+
+        async def preload(self) -> bool:
+            """Protokolliert den Preload und meldet das konfigurierte Ergebnis."""
+            preloads.append(preload_ok)
+            return preload_ok
+
+        async def resolve(self, kid: str | None) -> object | None:
+            """Meldet jeden Schlüssel als unbekannt."""
+            del kid
+            return None
+
+    monkeypatch.setattr(calcops_app_module, "JwksKeyResolver", _RecordingResolver)
+    provider = TracerProvider()
+    app = create_calcops_app(
+        settings=_settings_from_env(monkeypatch, "+"),
+        tracer_provider=provider,
+    )
+    try:
+        async with app.router.lifespan_context(app):
+            pass
+    finally:
+        FastAPIInstrumentor.uninstrument_app(app)
+        provider.shutdown()
+
+    assert preloads == [preload_ok]
 
 
 # ---------------------------------------------------------------------------

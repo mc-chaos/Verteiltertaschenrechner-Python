@@ -1,0 +1,18 @@
+syntax = "proto3";
+package calculator;
+
+service CalculatorService {
+  rpc SubmitCalculation(SubmitCalculationRequest) returns (SubmitCalculationResponse);
+}
+
+message SubmitCalculationRequest {
+  string calculation_id = 1;
+  string operand_a = 2;
+  string operator = 3;
+  string operand_b = 4;
+}
+
+message SubmitCalculationResponse {
+  string calculation_id = 1;
+  string status = 2;
+}

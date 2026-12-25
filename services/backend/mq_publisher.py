@@ -65,13 +65,15 @@ class ResultStreamPublisher:
         await self._write_with_ttl(stream_key, fields)
 
     async def _write_with_ttl(self, stream_key: str, fields: dict[str, str]) -> None:
-        """Schreibt Stream-Eintrag und TTL in genau einer Redis-Pipeline.
+        """Schreibt Stream-Eintrag und TTL atomar in einer Redis-Transaktion.
+
+        ``MULTI/EXEC`` stellt sicher, dass kein Eintrag ohne TTL zurückbleibt.
 
         Args:
             stream_key: Vollständiger Schlüssel des Ergebnis-Streams.
             fields: Feld-Wert-Paare des einzelnen Stream-Eintrags.
         """
-        pipeline = self._client.pipeline(transaction=False)
+        pipeline = self._client.pipeline(transaction=True)
         pipeline.xadd(
             stream_key,
             fields,  # pyright: ignore[reportArgumentType]

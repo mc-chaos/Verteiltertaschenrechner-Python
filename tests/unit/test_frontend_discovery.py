@@ -12,6 +12,7 @@ bewusst vor ihrer Implementierung (RED); es gibt keinen Netzwerkzugriff.
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Any, cast
 
 import httpx
@@ -21,6 +22,7 @@ from fastapi import FastAPI
 from services.frontend.app import create_frontend_app
 from services.frontend.auth.tokens import TokenIssuer
 from services.frontend.config import FrontendSettings
+from tests.unit.support import json_body as _json_body
 
 _DISCOVERY = "/.well-known/openid-configuration"
 _ISSUER = "https://auth.example.test"
@@ -28,8 +30,9 @@ _ISSUER_WITH_SLASH = "https://auth.example.test/"
 _client_credential = "otlp-super-secret"
 
 
+@cache
 def _token_issuer(issuer: str = _ISSUER) -> TokenIssuer:
-    """Erzeugt einen echten Aussteller mit dem gewünschten ``iss``-Wert."""
+    """Liefert den echten Aussteller je ``iss``-Wert einmalig (RSA-Erzeugung ist teuer)."""
     return TokenIssuer(issuer=issuer, ttl_seconds=60)
 
 
@@ -52,11 +55,6 @@ def _client(app: FastAPI) -> httpx.AsyncClient:
     """Erzeugt einen ASGI-Client ohne Session-Cookie und ohne Netzwerk-Socket."""
     transport = httpx.ASGITransport(app=app)
     return httpx.AsyncClient(transport=transport, base_url="http://testserver")
-
-
-def _json_body(response: httpx.Response) -> dict[str, Any]:
-    """Liefert den JSON-Body als Objekt."""
-    return cast(dict[str, Any], response.json())
 
 
 def _all_keys(value: Any) -> set[str]:

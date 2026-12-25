@@ -15,6 +15,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from services.shared.otel import sql_with_traceparent
+
 _SELECT_BY_USERNAME = """
 SELECT id AS user_id, username, role, password_hash, disabled
 FROM users
@@ -30,7 +32,7 @@ WHERE id = $1
 _INSERT_USER = """
 INSERT INTO users (username, password_hash, role)
 VALUES ($1, $2, $3)
-ON CONFLICT (username) DO NOTHING
+ON CONFLICT (lower(username)) DO NOTHING
 RETURNING id AS user_id, username, role, password_hash, disabled
 """
 
@@ -69,6 +71,14 @@ class UserPool(Protocol):
         *args: object,
     ) -> Sequence[Mapping[str, object]]:
         """Führt eine Abfrage aus und liefert alle Zeilen."""
+        ...
+
+
+class UserWriteConnection(Protocol):
+    """Minimaler asyncpg-Verbindungsvertrag für transaktionale Schreibzugriffe."""
+
+    async def fetchrow(self, query: str, *args: object) -> Mapping[str, object] | None:
+        """Führt eine Abfrage aus und liefert höchstens eine Zeile."""
         ...
 
 
@@ -122,11 +132,17 @@ class AdminUserRepositoryProtocol(UserRepositoryProtocol, UserCreatorProtocol, P
         role: str | None = None,
         disabled: bool | None = None,
         password_hash: str | None = None,
+        conn: UserWriteConnection | None = None,
     ) -> UserRecord | None:
         """Ändert gesetzte Felder oder liefert ``None`` bei unbekannter ID."""
         ...
 
-    async def delete(self, user_id: int) -> bool:
+    async def delete(
+        self,
+        user_id: int,
+        *,
+        conn: UserWriteConnection | None = None,
+    ) -> bool:
         """Löscht einen Nutzer und meldet, ob er existierte."""
         ...
 
@@ -185,7 +201,9 @@ class UserRepository:
         Returns:
             Der Datensatz oder ``None``, wenn kein Nutzer existiert.
         """
-        row = await self._pool.fetchrow(_SELECT_BY_USERNAME, username.strip().lower())
+        row = await self._pool.fetchrow(
+            sql_with_traceparent(_SELECT_BY_USERNAME), username.strip().lower()
+        )
         return _to_record(row)
 
     async def get_by_id(self, user_id: int) -> UserRecord | None:
@@ -197,7 +215,7 @@ class UserRepository:
         Returns:
             Der Datensatz oder ``None``, wenn die ID unbekannt ist.
         """
-        row = await self._pool.fetchrow(_SELECT_BY_ID, user_id)
+        row = await self._pool.fetchrow(sql_with_traceparent(_SELECT_BY_ID), user_id)
         return _to_record(row)
 
     async def create(
@@ -208,10 +226,12 @@ class UserRepository:
     ) -> UserRecord | None:
         """Legt einen Nutzer an, ohne vorhandene Konten zu überschreiben.
 
-        Der Nutzername wird von Leerzeichen befreit, aber nicht in der
-        Schreibweise verändert; die Suche vergleicht bereits case-insensitiv.
-        Ein bereits vergebener Name führt dank ``ON CONFLICT DO NOTHING`` zu
-        ``None`` statt zu einer Ausnahme oder einem Update.
+        Der Nutzername wird von Leerzeichen befreit und kanonisch
+        kleingeschrieben gespeichert. Der Konflikt zielt auf
+        ``lower(username)``, damit auch ein vorhandener Name mit anderer
+        Schreibweise nicht überschrieben wird. Ein bereits vergebener Name
+        führt dank ``ON CONFLICT DO NOTHING`` zu ``None`` statt zu einer
+        Ausnahme oder einem Update.
 
         Args:
             username: Login-Name des neuen Kontos.
@@ -222,8 +242,8 @@ class UserRepository:
             Der angelegte Datensatz oder ``None``, wenn der Name existiert.
         """
         row = await self._pool.fetchrow(
-            _INSERT_USER,
-            username.strip(),
+            sql_with_traceparent(_INSERT_USER),
+            username.strip().lower(),
             password_hash,
             role,
         )
@@ -237,7 +257,7 @@ class UserRepository:
             übersprungen.
         """
         records: list[UserRecord] = []
-        for row in await self._pool.fetch(_SELECT_ALL):
+        for row in await self._pool.fetch(sql_with_traceparent(_SELECT_ALL)):
             record = _to_record(row)
             if record is not None:
                 records.append(record)
@@ -250,6 +270,7 @@ class UserRepository:
         role: str | None = None,
         disabled: bool | None = None,
         password_hash: str | None = None,
+        conn: UserWriteConnection | None = None,
     ) -> UserRecord | None:
         """Ändert die gesetzten Felder eines Nutzers.
 
@@ -260,12 +281,14 @@ class UserRepository:
             role: Neue Rolle oder ``None``.
             disabled: Neuer Deaktivierungsstatus oder ``None``.
             password_hash: Neuer Argon2id-Hash oder ``None``.
+            conn: Optionale Verbindung einer laufenden Transaktion; ohne
+                Angabe wird der Pool verwendet.
 
         Returns:
             Der aktualisierte Datensatz oder ``None`` bei unbekannter ID.
         """
-        row = await self._pool.fetchrow(
-            _UPDATE_USER,
+        row = await (self._pool if conn is None else conn).fetchrow(
+            sql_with_traceparent(_UPDATE_USER),
             role,
             disabled,
             password_hash,
@@ -273,14 +296,23 @@ class UserRepository:
         )
         return _to_record(row)
 
-    async def delete(self, user_id: int) -> bool:
+    async def delete(
+        self,
+        user_id: int,
+        *,
+        conn: UserWriteConnection | None = None,
+    ) -> bool:
         """Löscht einen Nutzer.
 
         Args:
             user_id: Wert der Spalte ``users.id``.
+            conn: Optionale Verbindung einer laufenden Transaktion; ohne
+                Angabe wird der Pool verwendet.
 
         Returns:
             ``True``, wenn eine Zeile entfernt wurde, sonst ``False``.
         """
-        row = await self._pool.fetchrow(_DELETE_USER, user_id)
+        row = await (self._pool if conn is None else conn).fetchrow(
+            sql_with_traceparent(_DELETE_USER), user_id
+        )
         return row is not None

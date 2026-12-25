@@ -1,4 +1,5 @@
-# Docker-kompatible Spiegelung der Build-Kontext-Ausschluesse.
+# Einzige Build-Kontext-Ausschlussliste: Docker liest .dockerignore, Podman
+# fällt ohne .containerignore ebenfalls darauf zurück.
 .git
 .gitignore
 .githooks

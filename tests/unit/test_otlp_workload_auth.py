@@ -23,6 +23,8 @@ from typing import Any
 import grpc
 import pytest
 
+from tests.unit.support import FakeClock
+
 _TOKEN_URL = "https://issuer.example/token"
 _CLIENT_ID = "calc-collector"
 _CLIENT_CREDENTIAL = "s3cr3t-client-value"
@@ -34,22 +36,6 @@ _COLLECTOR_URL = "https://collector.example:4317"
 def _auth_module() -> Any:
     """Importiert das noch zu implementierende OTLP-Auth-Modul zur Laufzeit."""
     return importlib.import_module("services.shared.otlp_auth")
-
-
-class FakeClock:
-    """Steuerbare Uhr in Sekunden für deterministische Ablauftests."""
-
-    def __init__(self, now: float = 1000.0) -> None:
-        """Startet die Uhr bei einem festen Zeitpunkt."""
-        self.now = now
-
-    def __call__(self) -> float:
-        """Liefert die aktuelle Fake-Zeit."""
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        """Verschiebt die Uhr um die angegebenen Sekunden."""
-        self.now += seconds
 
 
 class FakeFetcher:

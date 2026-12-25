@@ -14,16 +14,19 @@ git worktree add worktrees/task-02-shared-core -b feature/TASK-02-shared-core
 ```
 
 - `main` ist geschützt. `.githooks/hooks/pre-push/010-prevent-main-push` blockiert
-  jeden Push auf `refs/heads/main` und verweist auf den lokalen Merge.
+  jeden Push auf `refs/heads/main` und verweist auf den lokalen Merge. Einzige
+  Ausnahme ist der unten dokumentierte Veröffentlichungs-Push mit `--no-verify`.
 - Feature-Branches folgen dem Muster `feature/TASK-<nr>-<slug>`.
 - `worktrees/` ist git-ignoriert und bleibt unter der Git-Wurzel.
 
 ## Veröffentlichen (öffentliches GitHub-Remote)
 
 Das öffentliche Remote dient ausschließlich der Veröffentlichung. Die
-Integration bleibt lokal (siehe Merge-Gate). Regelfall für `origin/main` ist der
-Pull-Request-Weg
-([ADR-008](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md)).
+Integration bleibt lokal (siehe Merge-Gate). Für `origin/main` gilt
+[ADR-008](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md):
+Der Pull-Request-Weg ist der Regelweg. ADR-008 wird nicht umgeschrieben (ADRs
+sind unveränderlich) und gilt für den PR-Weg weiter; die in `AGENTS.md` benannte
+Direkt-Push-Ausnahme wird hier dokumentiert.
 
 - Einmalig in der Git-Wurzel das Remote anlegen:
 
@@ -31,9 +34,9 @@ Pull-Request-Weg
   git remote add origin https://github.com/mc-chaos/Verteiltertaschenrechner-Python.git
   ```
 
-- Benannte Ausnahme (AGENTS.md): Nach grünem Merge nach `main` und
-  ausdrücklicher Anweisung des Menschen den aktuellen Stand von `main` direkt
-  veröffentlichen:
+- Benannte Ausnahme (AGENTS.md), nur auf ausdrückliche Anweisung des Menschen:
+  Nach grünem Merge nach `main` darf der aktuelle Stand von `main` direkt
+  veröffentlicht werden, wenn der Mensch die Veröffentlichung anordnet:
 
   ```bash
   git push --no-verify origin main
@@ -42,11 +45,26 @@ Pull-Request-Weg
   Begründung des Bypasses: `.githooks/hooks/pre-push/010-prevent-main-push`
   schützt `main` vor versehentlichen Pushes. Die Veröffentlichung ist ein
   bewusster, vom Menschen angeordneter Vorgang, der in `AGENTS.md` ausdrücklich
-  als Ausnahme zum PR-Weg benannt ist. Ohne Anweisung des Menschen findet kein
-  Push statt.
+  als Ausnahme zum PR-Weg benannt ist. Ohne ausdrückliche Anweisung des Menschen
+  findet kein Push statt.
 
-- Nur `main` wird veröffentlicht. Tags (`milestone-1`, `milestone-2`,
-  `v0.1.0`) und weitere Branches bleiben lokal.
+- Regelweg per Pull Request (gemäß ADR-008, ebenfalls nur auf Anweisung des
+  Menschen): Branch von `main` anlegen, pushen und einen PR gegen `main` öffnen;
+  nach grünen Checks als Merge-Commit integrieren.
+
+  ```bash
+  git switch -c release/<name> main
+  git push -u origin release/<name>
+  gh pr create --base main --head release/<name> --title "<titel>" --body-file tmp/<body>.md
+  gh pr merge <nr> --merge --delete-branch
+  git switch main && git pull --ff-only origin main
+  git branch -d release/<name>  # falls lokal noch vorhanden
+  ```
+
+- Veröffentlicht wird ausschließlich der Stand von `main`. Tags
+  (`milestone-1`, `milestone-2`, `v0.1.0`) und weitere Branches bleiben lokal;
+  ein für den PR gepushter `release/<name>`-Branch ist nur ein temporärer
+  PR-Zweig und wird nach dem Merge gelöscht.
 - Das Repository ist öffentlich: Nichts Vertrauliches committen;
   `config/local-secrets.conf` bleibt ignoriert.
 
@@ -140,9 +158,14 @@ bash .githooks/autohook.sh install
 
 Details und Prüfungen: [`quality.md`](quality.md).
 
-## 7. Schreibhoheit
+## Schreibhoheit
 
-Die folgende Tabelle ist für dieses Projekt verbindlich.
+Die folgende Tabelle ist für dieses Projekt verbindlich und die kanonische
+Rollen-Tabelle: Der Commit-Hook
+`.githooks/hooks/commit-msg/060-role-write-scope` setzt sie technisch durch. Die
+Berechtigungen der Agenten in `.opencode/oh-my-opencode-slim.json` sind die
+Laufzeit-Sicht davon und dürfen bewusst enger oder breiter sein; Abweichungen
+werden in diesem Abschnitt dokumentiert.
 
 | Rolle | Schreibrecht | Agent |
 | --- | --- | --- |
@@ -150,13 +173,97 @@ Die folgende Tabelle ist für dieses Projekt verbindlich.
 | `governance` | `docs/`, `README.md`, `CHANGELOG.md`, `.agents/`, `CLAUDE.md`, `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/CODEOWNERS` | `chronicler`, `documenter` |
 | `smith` | `services/`, `pyproject.toml`, `uv.lock` | `smith` |
 | `prover` | `tests/` | `prover` |
-| `warden` | `podman-compose.yml`, `config/`, `scripts/`, `.githooks/`, `.tools/`, `opencode.jsonc`, `.megalinter.yaml`, `.yamllint`, `.markdownlint.yaml`, `.editorconfig`, `.gitignore`, `.opencode/`, `Makefile`, `skills-lock.json`, `.github/workflows/`, `.github/dependabot.yml` | `warden` |
+| `judge` | `review/judge/` (nur Vote-Files) | `judge` |
+| `warden` | `podman-compose.yml`, `config/`, `scripts/`, `.githooks/`, `.tools/`, `opencode.jsonc`, `.megalinter.yaml`, `.yamllint`, `.markdownlint.yaml`, `.editorconfig`, `.gitignore`, `.dockerignore`, `.containerignore`, `.opencode/`, `Makefile`, `VERSION`, `skills-lock.json`, `.github/workflows/`, `.github/dependabot.yml` | `warden` |
 | `backlog` | `backlog/` | `fast-generic` |
 
 - Jeder Commit trägt einen `Role:`-Trailer; der Hook
   `.githooks/hooks/commit-msg/060-role-write-scope` prüft ihn.
-- Der Hook ordnet `warden` zusätzlich die Beispiel-Umgebungsdatei auf oberster
-  Ebene zu (Eintrag in seiner Pfadliste); die Datei ist derzeit nicht im
-  Repository vorhanden.
+- Tabelle und Commit-Hook nennen dieselbe Pfadmenge: Die Tabelle ist die Quelle
+  der Wahrheit, der Hook setzt sie durch.
+- Die Beispiel-Vorlage der Umgebungsdatei ist derzeit nicht im Repository
+  versioniert (versioniert ist `config/env-template` unter `config/`); deshalb
+  führt der Hook sie nicht. Die Laufzeit-Berechtigungen in
+  `.opencode/oh-my-opencode-slim.json` erlauben dem `warden` weiterhin jede
+  `*.example`-Datei; bei künftiger Versionierung wird der Eintrag in Tabelle und
+  Hook ergänzt.
+- Die echte lokale Secrets-Datei bleibt git-ignoriert und ist für Agenten
+  read-denied.
 - `.opencode/` gehört `warden`, weil die projektlokale oh-my-opencode-Konfiguration
   dort versioniert wird.
+- Offene Abweichungen zwischen Hook und Laufzeit-Sicht:
+  - `.opencode`-`warden` darf zusätzlich `.github/**` schreiben (der Hook nur
+    `.github/workflows/` und `.github/dependabot.yml`) sowie `services/db/**`
+    und `services/otel/**`, die der Hook für `warden` nicht kennt.
+  - `.opencode`-`smith` darf mehr als der Hook: neben `services/`,
+    `pyproject.toml` und `uv.lock` auch `src/`, `crates/`, `Cargo.toml`,
+    `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`,
+    `tsconfig.*.json`, `eslint.config.js` und `.prettierrc.json`.
+
+### Bash als Grenze der Schreibhoheit
+
+Die Schreibhoheit wird durch die Werkzeuge `edit`/`write` und den Commit-Hook
+durchgesetzt, nicht durch `bash`. `bash` ist deshalb eine eigene Grenze, die
+separat gehärtet wird.
+
+Alle Rollen-Blöcke in `.opencode/oh-my-opencode-slim.json` – `orchestrator`,
+`judge`, `prover`, `smith` und `warden` – nutzen Default-Deny mit Allowlist
+(`"*": "deny"` plus Allows).
+
+Voraussetzung war ein Host-Reload: Vor dem Reload sperrte die
+Default-Deny-Struktur in Subagenten-Sitzungen alle Shell-Kommandos; nach dem
+Reload funktionieren die erlaubten Kommandos.
+
+Probes (belegt):
+
+- `judge`: `git status`, `pytest` und `shellcheck` erlaubt; `git branch`
+  verweigert.
+- `prover`: `pytest`, `ruff`, `pyright`, `git status`, `git log`, `find` und
+  `head` erlaubt; `git commit` verweigert.
+- `smith`: `pytest`, `ruff`, `pyright`, `uv --version` und `ls` erlaubt;
+  `git add` verweigert.
+- `warden`: `podman ps`, `sed -n`, `pytest` und `shellcheck` erlaubt; `sed -i`
+  und `git commit` verweigert; `.gitignore` unverändert.
+
+Beobachtung: Die Engine lässt einzelne harmlose Lesebefehle (z. B. `ls`) auch
+zu, wenn sie nicht explizit in der Allowlist stehen. Die Allowlist ist damit
+eine Obergrenze für Schreib- und Wirkbefehle, keine vollständige Positivliste.
+
+Restlücken bleiben: Interpreter-Einzeiler, Projekt-Skripte (`scripts/*.sh` kann
+intern committen) und Heredocs. Gehärtet wird weiter über Denies und die
+Rollen-Schreibhoheit.
+
+`TASK-33.2` ist damit abgeschlossen.
+
+Praktischer Befund aus einem echten Gate-Lauf (TASK-34.12, PASS):
+
+- Verkettete Kommandos (`&&`, `;`, Pipes) werden nur erlaubt, wenn jedes Segment
+  erlaubt ist.
+- `git branch --show-current` ist bewusst nicht erlaubt, weil sonst die
+  Schreibvariante `git branch -D` mit erlaubt wäre; der erlaubte Weg ist
+  `git rev-parse --abbrev-ref HEAD`.
+- Der Schreibvorgang für das Vote-File kann vom Security-Sentinel blockiert
+  werden, wenn dessen Inhalt einen sensiblen Dateinamen als Klartext enthält;
+  dann wird der Inhalt umgeschrieben.
+
+### Validierungsmatrix (erwartetes Verhalten)
+
+Die Muster sind Textvergleiche auf dem Kommando-String; ein Deny greift nur,
+wenn das Muster im Kommando vorkommt. Die Matrix beschreibt daher das
+erwartete Verhalten (Muster-Matching). Die empirische Prüfung erfolgt in einer
+neu gestarteten Sitzung mit der geänderten Konfiguration.
+
+| Kommando | erwartet |
+| --- | --- |
+| `git status`, `git log`, `git diff` | allow |
+| `git commit -m x` | deny |
+| `cd . && git commit -m x` | deny |
+| `git -C . commit -m x` | deny |
+| `git -c core.pager=cat commit -m x` | deny |
+| `echo x \| git commit -F -` | deny |
+| `bash -c "git commit -m x"` | deny |
+| `eval "git push"` | deny |
+| `find . -exec rm {} ;` | deny |
+| `find . -delete` | deny |
+| Interpreter-Einzeiler (`python -c "…"` mit beliebigem Code) | allow (Restlücke, offen) |
+| `./scripts/release.sh` | allow (Restlücke, offen) |

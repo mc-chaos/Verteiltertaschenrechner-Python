@@ -22,7 +22,9 @@ backlog task edit TASK-1 -s "Done"
 
 ## Status
 
-- **Draft:** Idee, noch nicht bereit.
+Maßgeblich ist `backlog/config.yml`: `statuses` führt `To Do`, `In Progress`
+und `Done`, neue Aufgaben starten mit `default_status` `To Do`.
+
 - **To Do:** spezifiziert und umsetzbar.
 - **In Progress:** aktiv in Bearbeitung.
 - **Done:** abgeschlossen, getestet, integriert.
@@ -55,7 +57,10 @@ Backlog-Aufgaben; sie wurden als TASK-18 beziehungsweise TASK-19 nachgetragen.
 
 ## Initialisierte Aufgaben
 
-Das Projekt wurde mit sechs Aufgaben initialisiert:
+Das Projekt wurde mit sechs Aufgaben initialisiert. Die Aufgabentitel sind
+historisch: Die ursprüngliche SOAP-Schnittstelle zwischen `frontend` und
+`backend` wurde später durch gRPC ersetzt
+([ADR-013](adr/ADR-013-grpc-statt-soap.md)).
 
 | ID | Thema |
 |---|---|

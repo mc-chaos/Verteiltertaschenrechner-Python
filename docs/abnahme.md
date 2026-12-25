@@ -126,8 +126,10 @@ Trace-Kette in `oteltui` geprüft
   über den `otel-collector` übertragen (sichtbar in
   `oteltui` bzw. in der Collector-Ausgabe).
 - [x] **Fachdaten-Metriken** sind vorhanden: Nutzung je
-  Grundrechenart (Zähler) sowie Durchlaufzeiten inklusive
-  Perzentil-Auswertung.
+  Grundrechenart (Zähler) sowie Durchlaufzeiten als
+  SDK-Histogramme. Perzentile werden nicht in der Anwendung
+  berechnet, sondern im Observability-Backend (Collector bzw.
+  `oteltui`) aus den exportierten Histogrammen ausgewertet.
 - [x] **Health-Metriken** der Health-Endpunkte von DB und MQ
   werden ausgewiesen.
 - [x] **Performance-Metriken** von Nginx sind vorhanden.
@@ -214,18 +216,22 @@ Spalte „Anmerkung" festzuhalten.
 | abgenommen | Sascha | 2026-12-18 | ohne Einschränkungen |
 
 Offene Punkte und Funde werden als eigene Anmerkung oder im
-Task benannt, nicht stillschweigend übergangen. Werden
-Auflagen festgestellt, bleibt `TASK-26` offen, bis sie
-erfüllt sind.
+Task benannt, nicht stillschweigend übergangen. Die bei der
+Abnahme am 2026-12-18 festgehaltenen Auflagen wurden als
+nicht einschränkend bewertet; `TASK-26` ist mit der Abnahme
+geschlossen.
 
 ## Bekannte Auflagen und Umgebungsbedingungen
 
-- **Collector ohne Healthcheck (offen):** In `podman-compose.yml`
+- **Collector ohne Healthcheck (bekannte, bewusst akzeptierte Auflage):**
+  In `podman-compose.yml`
   ist für den `otel-collector` kein Healthcheck definiert.
   `scripts/stack-up.sh` kann deshalb Exit `0` melden, obwohl
   der Collector crashloopt. Die `health_check`-Extension des
-  Collectors lauscht auf `:13133`; ob sie als Container-
-  Healthcheck genutzt wird, ist eine offene Verbesserung.
+  Collectors lauscht auf `:13133`; sie als Container-
+  Healthcheck zu nutzen, bleibt eine offene Verbesserung. Bei der
+  Abnahme am 2026-12-18 wurde der Punkt als nicht einschränkend
+  bewertet („ohne Einschränkungen").
 - **Bats-Test ist umgebungsabhängig:**
   `toggle-otel-debug.sh schaltet otel_mcp-Exporter sauber ein
   und aus` ist rot, wenn in der Umgebung ein fremder
@@ -233,20 +239,23 @@ erfüllt sind.
   Container trifft. Nach Bats-Läufen den Toggle-Zustand prüfen
   (`scripts/toggle-otel-debug.sh status`) und bei Bedarf
   zurücksetzen (`off`).
-- **Span-Differenz 94 vs. 13 ungeklärt (offen):** Im Erstlauf 2026-12-17
+- **Span-Differenz 94 vs. 13 ungeklärt (bekannte, bewusst akzeptierte
+  Auflage):** Im Erstlauf 2026-12-17
   meldet der Collector 94 vom Receiver `otlp/pg` angenommene, aber nur 13
   vom Exporter `otlp` versandte Spans. Dass angenommen größer als versandt
   ist, ist qualitativ erwartbar (`filter/drop_healthz` verwirft
   Health-Spans, der Batch-Exporter zählt zeitversetzt); die konkrete
-  Differenz ist aus den vorliegenden Rohdaten jedoch nicht belegbar und
-  bleibt vor der Abnahme zu klären
+  Differenz ist aus den vorliegenden Rohdaten nicht belegbar. Bei der
+  Abnahme am 2026-12-18 wurde sie als nicht einschränkend bewertet
+  („ohne Einschränkungen")
   ([Nachweis](nachweise/t26-abnahme-technisch.txt), Abschnitt 3a).
-- **Health-Metrik-Block 3c ohne datierten Lauf (offen):** Die Werte
+- **Health-Metrik-Block 3c ohne datierten Lauf (bekannte, bewusst
+  akzeptierte Auflage):** Die Werte
   (postgresql 707, redis 223) stammen aus einem nicht gekennzeichneten Lauf
   und stimmen mit keinem der datierten Läufe überein; sie sind weder einem
-  Datum noch einem Git-Stand zuzuordnen. Vor der Abnahme ist der Block durch
-  eine datierte, reproduzierbare Messung zu ersetzen oder als nicht
-  verwertbar zu verwerfen
+  Datum noch einem Git-Stand zuzuordnen. Der Block ist damit nicht
+  reproduzierbar belegt; bei der Abnahme am 2026-12-18 wurde er als nicht
+  einschränkend bewertet („ohne Einschränkungen")
   ([Nachweis](nachweise/t26-abnahme-technisch.txt), Abschnitt 3c).
 - **`taplo` nicht überall im `PATH`:** In manchen
   Shell-Umgebungen ist `taplo` nicht direkt aufrufbar; die

@@ -42,7 +42,9 @@ unter [`docs/index.md`](docs/index.md).
   `# Linting: ...`, `# Testing: ...`, `# Frameworks: ...`.
 - **Sicherheit:** Keine Secrets oder rohen IP-Adressen im Repository. Versioniert
   wird nur `config/env-template`; lokale Werte stehen in der ignorierten Datei
-  `config/local-secrets.conf`. XML wird ausschließlich mit `defusedxml` geparst.
+  `config/local-secrets.conf`. Der interne Vertrag ist gRPC/protobuf (ADR-013);
+  SOAP/XML wird nicht mehr verarbeitet – falls fremdes XML hinzukommt,
+  ausschließlich mit `defusedxml` parsen.
 - **Sprache:** Dokumentation und Fehlermeldungen auf Deutsch, Code-Bezeichner und
   Commit-Typen auf Englisch (Conventional Commits).
 - **Bus-Kommunikation:** Der Agent-Bus ist die gemeinsame Ablage für Nachrichten
@@ -60,6 +62,10 @@ unter [`docs/index.md`](docs/index.md).
   Grund im Text. Der Bus-Watcher im Workroot erkennt dieses Muster und löst die
   Kompression aus; ein eigenes Werkzeug gibt es nicht. Die Antwort ist ein Event
   (`completed` heißt gesendet, nicht ausgeführt).
+- **Council:** Abstimmungen des Council (Rundruf über den Agent-Bus an alle
+  Projekte) führe ich vollständig autonom durch: Voten einsammeln, nach Mehrheit
+  entscheiden, Ergebnis dokumentieren. Dafür brauche ich keine Rückfrage beim
+  Menschen; das Ergebnis bleibt im Backlog nachvollziehbar.
 - **Qualitätsschranken:** `shellcheck`, `taplo`, `yamllint`, `ruff`, `pyright`,
   `pytest`, `bats` müssen vor dem Merge grün sein.
 
@@ -78,7 +84,7 @@ uv sync
 # Tests und Linter
 .venv/bin/pytest tests/unit -v
 shellcheck scripts/*.sh .githooks/autohook.sh .githooks/hooks/*/*
-taplo check pyproject.toml
+taplo check pyproject.toml uv.toml
 bats tests/unit/test_doctor_and_hooks.bats
 ```
 

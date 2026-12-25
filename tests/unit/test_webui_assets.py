@@ -9,6 +9,8 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WEBUI_ROOT = PROJECT_ROOT / "services" / "webui"
+OTLP_LOCATION = r"location ~ ^/otel/v1/(?:traces|metrics|logs)$ {"
+OTLP_CATCH_ALL = "location ~ ^/otel/ {"
 REQUIRED_DOM_IDS = {
     "top-calculator-pane",
     "bottom-records-pane",
@@ -173,6 +175,19 @@ def test_nginx_loads_otel_and_defines_read_only_runtime_settings() -> None:
         assert required_directive in config
 
 
+def test_nginx_serves_webui_only_over_tls() -> None:
+    """Prüft den einzigen TLS-Listener samt Zertifikatspfaden und Protokollversionen."""
+    config = read_webui_asset("nginx.conf")
+
+    assert "listen 8080 ssl;" in config
+    assert "ssl_certificate /etc/nginx/tls/server.crt;" in config
+    assert "ssl_certificate_key /etc/nginx/tls/server.key;" in config
+    assert "ssl_protocols TLSv1.2 TLSv1.3;" in config
+    assert re.search(r"listen\s+8080\s*;", config) is None, (
+        "Nginx darf die WebUI nicht unverschlüsselt auf 8080 anbieten"
+    )
+
+
 def test_html_exposes_otel_traceparent_meta_placeholder() -> None:
     """Prüft den leeren Meta-Platzhalter, den Nginx pro Request befüllt."""
     html = read_webui_asset("static/index.html")
@@ -269,14 +284,24 @@ def test_nginx_hardens_api_and_exact_otlp_proxy_routes() -> None:
     assert "proxy_set_header traceparent" not in api_block
     assert "proxy_set_header tracestate" not in api_block
 
+    otlp_block = extract_location_block(config, OTLP_LOCATION)
     for required_directive in (
-        "location = /otel/v1/traces {",
         "limit_except POST { deny all; }",
         "client_max_body_size 256k;",
         "limit_req zone=otel_limit burst=60 nodelay;",
-        "proxy_pass http://frontend:8000/otel/v1/traces;",
+        "proxy_pass http://frontend:8000;",
     ):
-        assert required_directive in config
+        assert required_directive in otlp_block
+
+
+def test_nginx_overwrites_forwarded_for_with_direct_peer() -> None:
+    """Prüft, dass der Proxy die Client-Adresse setzt statt sie durchzureichen."""
+    config = read_webui_asset("nginx.conf")
+    directive = "proxy_set_header X-Forwarded-For $remote_addr;"
+
+    for location_header in ("location /api/ {", OTLP_LOCATION):
+        block = extract_location_block(config, location_header)
+        assert directive in block, f"{directive!r} fehlt in {location_header!r}"
 
 
 def test_browser_exports_otlp_metrics_and_logs() -> None:
@@ -307,21 +332,20 @@ def test_browser_exports_otlp_metrics_and_logs() -> None:
     assert 'exportBrowserLog(\n      "INFO",' in tracer
 
 
-def test_nginx_exposes_exact_otlp_metrics_and_logs_routes() -> None:
-    """Prüft die exakten, ungetracten Proxy-Routen für Metriken und Logs."""
+def test_nginx_exposes_otlp_metrics_and_logs_routes() -> None:
+    """Prüft die ungetracten Proxy-Routen für Metriken und Logs."""
     config = read_webui_asset("nginx.conf")
+    block = extract_location_block(config, OTLP_LOCATION)
 
-    for signal in ("metrics", "logs"):
-        block = extract_location_block(config, f"location = /otel/v1/{signal} {{")
-        for required_directive in (
-            "otel_trace off;",
-            "otel_trace_context ignore;",
-            "limit_except POST { deny all; }",
-            "client_max_body_size 256k;",
-            "limit_req zone=otel_limit burst=60 nodelay;",
-            f"proxy_pass http://frontend:8000/otel/v1/{signal};",
-        ):
-            assert required_directive in block
+    for required_directive in (
+        "otel_trace off;",
+        "otel_trace_context ignore;",
+        "limit_except POST { deny all; }",
+        "client_max_body_size 256k;",
+        "limit_req zone=otel_limit burst=60 nodelay;",
+        "proxy_pass http://frontend:8000;",
+    ):
+        assert required_directive in block
 
 
 def extract_location_block(config: str, location_header: str) -> str:
@@ -347,10 +371,10 @@ def extract_location_block(config: str, location_header: str) -> str:
     raise AssertionError(f"Location-Block {location_header!r} ist nicht geschlossen")
 
 
-def test_nginx_disables_spans_for_exact_otlp_ingest_route() -> None:
+def test_nginx_disables_spans_for_otlp_ingest_route() -> None:
     """Prüft, dass der OTLP-Ingest keine eigenen Nginx-Spans erzeugt oder weitergibt."""
     config = read_webui_asset("nginx.conf")
-    block = extract_location_block(config, "location = /otel/v1/traces {")
+    block = extract_location_block(config, OTLP_LOCATION)
 
     assert "otel_trace off;" in block
     assert "otel_trace_context ignore;" in block
@@ -363,19 +387,21 @@ def test_nginx_disables_spans_for_exact_otlp_ingest_route() -> None:
         "limit_req zone=otel_limit burst=60 nodelay;",
         "proxy_set_header Host $host;",
         'proxy_set_header Connection "";',
-        "proxy_pass http://frontend:8000/otel/v1/traces;",
+        "proxy_pass http://frontend:8000;",
     ):
         assert required_directive in block
 
 
 def test_nginx_catch_all_otel_prefix_returns_404_without_tracing() -> None:
-    """Prüft den Prefix-Catch-all, damit kein /otel/**-URI in location / fällt."""
+    """Prüft den Catch-all, damit kein /otel/**-URI in location / fällt."""
     config = read_webui_asset("nginx.conf")
-    block = extract_location_block(config, "location ^~ /otel/ {")
+    block = extract_location_block(config, OTLP_CATCH_ALL)
 
     assert "otel_trace off;" in block
     assert "otel_trace_context ignore;" in block
     assert "return 404;" in block
+    # Die Signalpfade müssen vor dem Catch-all stehen, sonst greift dieser zuerst.
+    assert config.index(OTLP_LOCATION) < config.index(OTLP_CATCH_ALL)
 
 
 def test_containerfile_uses_pinned_unprivileged_otel_image() -> None:
@@ -442,6 +468,55 @@ def test_login_form_labels_inputs_and_masks_password() -> None:
     for field_id in ("login-username", "login-password"):
         assert re.search(rf'<label\b[^>]*\bfor="{field_id}"', html), field_id
     assert 'type="password"' in opening_tag_for_id(html, "login-password")
+
+
+def _section_span(markup: str, element_id: str) -> tuple[int, int]:
+    """Liefert Anfang und Ende des ``<section id=...>``-Elements.
+
+    Args:
+        markup: Vollständiger HTML-Text.
+        element_id: Wert des gesuchten ``id``-Attributs.
+
+    Returns:
+        Tupel aus Startposition des öffnenden Tags und Endposition nach dem
+        zugehörigen Schluss-Tag.
+    """
+    start = markup.index(f'<section id="{element_id}"')
+    depth = 0
+    for tag in re.finditer(r"<section\b|</section>", markup[start:]):
+        if tag.group(0) == "</section>":
+            depth -= 1
+            if depth == 0:
+                return start, start + tag.end()
+        else:
+            depth += 1
+    raise AssertionError(f"Section {element_id!r} ist nicht geschlossen")
+
+
+def test_project_name_is_always_visible_in_page_shell() -> None:
+    """Prüft den Projektnamen "Python" dauerhaft sichtbar außerhalb der Ansichten."""
+    html = read_webui_asset("static/index.html")
+
+    badge = re.search(
+        r"<(?P<tag>[a-zA-Z][a-zA-Z0-9-]*)\b(?P<attrs>[^>]*\bid=\"project-name\"[^>]*)>"
+        r"(?P<text>.*?)</(?P=tag)>",
+        html,
+        re.DOTALL,
+    )
+    assert badge is not None, "Element mit id=project-name fehlt"
+    assert badge.group("text").strip() == "Python"
+    assert re.search(r"\bhidden\b", badge.group("attrs")) is None, (
+        "Projekt-Badge darf nicht versteckt sein"
+    )
+
+    page_shell = re.search(r'class="[^"]*\bpage-shell\b[^"]*"', html)
+    assert page_shell is not None, ".page-shell fehlt"
+    assert badge.start() > page_shell.start(), "Projekt-Badge muss in .page-shell stehen"
+    for view_id in ("login-view", "app-view"):
+        view_start, view_end = _section_span(html, view_id)
+        assert not view_start <= badge.start() < view_end, (
+            f"Projekt-Badge darf nicht in #{view_id} stehen"
+        )
 
 
 def test_app_js_bootstraps_session_and_authenticates() -> None:

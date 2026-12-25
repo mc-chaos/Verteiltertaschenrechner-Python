@@ -9,7 +9,7 @@
 | Python-Tests | `pytest` | calcops-API, Dispatch-Client und übrige Tests; `pyproject.toml` |
 | Shell | `shellcheck` | Hook + CI-Skripte |
 | Shell-Tests | `bats` | `tests/unit/*.bats` |
-| TOML | `taplo` | `taplo check pyproject.toml` |
+| TOML | `taplo` | `taplo check pyproject.toml uv.toml` |
 | YAML | `yamllint` | `.yamllint` |
 | JSON | `python3 -m json.tool` | pre-commit Hook |
 | Umgebung | `scripts/doctor.sh` | Exit `0` bei gesunder Basis |
@@ -21,8 +21,9 @@ Alle Caches liegen projektlokal unter `tmp/` (`TMPDIR`, `UV_CACHE_DIR`,
 
 1. **Unit-Tests** (`tests/unit/`): Decimal-Arithmetik, calcops-HTTP-Vertrag,
    Konfiguration, Berechnung und OTel, Backend-Dispatch und Retry,
-   Validierung, SOAP/XXE, Trace-Helfer, Hooks und `doctor.sh`.
-2. **Integrationstests** (`tests/integration/`): echter SOAP-Pfad zwischen
+   Validierung, gRPC-Vertrag und Fehlerabbildung, Trace-Helfer, Hooks und
+   `doctor.sh`.
+2. **Integrationstests** (`tests/integration/`): echter gRPC-Pfad zwischen
    `frontend` und `backend` mit vier in-process calcops-Apps und HTTP-Dispatch,
    DB-before-MQ-Reihenfolge, Top-10-Verlauf, durchgängiger Trace samt Span-Link,
    OTLP-Weiterleitung und Readiness-Zähler für alle drei Signale.
@@ -72,7 +73,7 @@ Haupt-Checkout als auch in verlinkten Worktrees.
 .venv/bin/pyright
 .venv/bin/pytest tests/unit -v
 shellcheck scripts/*.sh .githooks/autohook.sh .githooks/hooks/*/*
-taplo check pyproject.toml
+taplo check pyproject.toml uv.toml
 bats tests/unit/test_doctor_and_hooks.bats
 bats tests/unit/test_stack_up_secrets.bats
 scripts/doctor.sh
@@ -122,10 +123,10 @@ Dependabot-Major-Bumps werden bewusst selbst migriert statt blind gemergt.
 
 Umgesetzt:
 
-- `.github/dependabot.yml`: `uv` wöchentlich (Gruppen `opentelemetry-*` und
-  `dev-dependencies`), `github-actions` wöchentlich; `docker` bewusst nicht, weil
-  Dependabot nur Dockerfile-artige Dateien erkennt und die Images `Containerfile`
-  heißen.
+- `.github/dependabot.yml`: `uv` wöchentlich (Gruppe `opentelemetry` mit Muster
+  `opentelemetry-*` und Gruppe `dev-dependencies`), `github-actions` wöchentlich;
+  `docker` bewusst nicht, weil Dependabot nur Dockerfile-artige Dateien erkennt
+  und die Images `Containerfile` heißen.
 - `.github/workflows/codeql.yml`: Python, `security-extended`, PR + Push auf
   `main` + wöchentlich, Actions SHA-gepinnt.
 - `.github/workflows/dependency-review.yml`: nur Pull Requests,

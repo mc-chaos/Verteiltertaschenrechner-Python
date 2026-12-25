@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Linting: ruff check services/frontend/recent_records.py
-# Testing: pytest tests/unit/test_frontend_api.py tests/unit/test_history_read_rules.py
+# Testing: pytest tests/unit/test_frontend_history_api.py tests/unit/test_history_read_rules.py
 # Frameworks: ruff, pytest
 """Lesender Zugriff auf Berechnungen aus PostgreSQL."""
 
@@ -16,40 +16,38 @@ from services.shared.decimal_math import format_decimal_fixed, format_utc_timest
 from services.shared.models import CalculationRecord
 from services.shared.otel import sql_with_traceparent
 
-_QUERY = """
-SELECT calculation_id, operand_a, operator, operand_b, result, created_at
-FROM calculations
-ORDER BY created_at DESC, id DESC
-LIMIT 10
-"""
-
 _HISTORY_USER_QUERY = """
 SELECT calculation_id, operand_a, operator, operand_b, result, created_at
 FROM calculations
-WHERE COALESCE(owner_sub, 'admin') = $1
+WHERE owner_sub = $1
 ORDER BY created_at DESC, id DESC
 LIMIT 10
 """
 
 _HISTORY_ADMIN_QUERY = """
-WITH ranked AS (
+SELECT
+    newest.calculation_id,
+    newest.operand_a,
+    newest.operator,
+    newest.operand_b,
+    newest.result,
+    newest.created_at
+FROM (SELECT DISTINCT owner_sub FROM calculations) AS owners
+CROSS JOIN LATERAL (
     SELECT
-        calculation_id,
-        operand_a,
-        operator,
-        operand_b,
-        result,
-        created_at,
-        ROW_NUMBER() OVER (
-            PARTITION BY COALESCE(owner_sub, 'admin')
-            ORDER BY created_at DESC, id DESC
-        ) AS rn
-    FROM calculations
-)
-SELECT calculation_id, operand_a, operator, operand_b, result, created_at
-FROM ranked
-WHERE rn <= 10
-ORDER BY created_at DESC, id DESC
+        c.calculation_id,
+        c.operand_a,
+        c.operator,
+        c.operand_b,
+        c.result,
+        c.created_at,
+        c.id
+    FROM calculations AS c
+    WHERE c.owner_sub = owners.owner_sub
+    ORDER BY c.created_at DESC, c.id DESC
+    LIMIT 10
+) AS newest
+ORDER BY newest.created_at DESC, newest.id DESC
 LIMIT 30
 """
 
@@ -61,14 +59,11 @@ SELECT
     operand_b,
     result,
     created_at,
-    COALESCE(owner_sub, 'admin') AS owner_sub,
-    status
+    owner_sub
 FROM calculations
 WHERE calculation_id = $1
 LIMIT 1
 """
-
-_ALLOWED_ADMIN_FOREIGN_STATUSES = {"done", "error"}
 
 
 @runtime_checkable
@@ -91,10 +86,6 @@ class DatabasePool(Protocol):
 @runtime_checkable
 class RecentCalculationsReaderProtocol(Protocol):
     """Schnittstelle für die Historien- und DB-Readiness-Abfrage."""
-
-    async def fetch_latest_ten(self) -> list[CalculationRecord]:
-        """Liefert die zehn neuesten Berechnungen."""
-        ...
 
     async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
         """Liefert die für Rolle und Eigentümer sichtbare Historie."""
@@ -151,11 +142,6 @@ class RecentCalculationsReader:
         """
         self._pool = pool
 
-    async def fetch_latest_ten(self) -> list[CalculationRecord]:
-        """Liefert maximal zehn Datensätze, sortiert nach ``created_at DESC, id DESC``."""
-        rows = await self._pool.fetch(sql_with_traceparent(_QUERY))
-        return [_row_to_record(row) for row in rows]
-
     async def fetch_history(self, role: str, owner_sub: str) -> list[CalculationRecord]:
         """Liefert die Historie rollenbasiert pro Eigentümer.
 
@@ -204,19 +190,15 @@ class RecentCalculationsReader:
             return None
 
         row = rows[0]
-        row_owner = str(row.get("owner_sub", "admin"))
-        status = str(row.get("status", "done"))
-        is_owner = row_owner == owner_sub
+        # owner_sub ist seit Migration 003 NOT NULL; ein Default würde fehlende
+        # Werte stillschweigend Admin zuschlagen.
+        is_owner = str(row["owner_sub"]) == owner_sub
 
         if role == "user":
             return _row_to_record(row) if is_owner else None
 
-        # admin: fremde Timeout-Einträge nie sichtbar; eigene immer.
-        if is_owner:
-            return _row_to_record(row)
-        if status in _ALLOWED_ADMIN_FOREIGN_STATUSES:
-            return _row_to_record(row)
-        return None
+        # Admin liest - konsistent zu _HISTORY_ADMIN_QUERY - alle Einträge.
+        return _row_to_record(row)
 
     async def ping(self) -> bool:
         """Führt ``SELECT 1`` aus und meldet den DB-Status ohne Exception."""

@@ -11,9 +11,10 @@ keinen echten Datenbank-, Netzwerk- oder Collector-Zugriff.
 from __future__ import annotations
 
 import hmac
+import importlib
 import logging
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -23,7 +24,8 @@ from services.frontend.app import create_frontend_app
 from services.frontend.auth.sessions import SessionIdentity
 from services.frontend.auth.users import UserRecord
 from services.frontend.config import FrontendSettings
-from services.frontend.otel_gateway import CollectorStatus
+from services.frontend.otel_gateway import CollectorStatus, OtlpForwardResult
+from tests.unit.support import FakeClock, FakeRateLimiter
 
 _SESSION_COOKIE = "calc_session"
 _CSRF_TOKEN = "csrf-secret"
@@ -51,10 +53,11 @@ def _settings() -> FrontendSettings:
 def _identity(
     *,
     user_id: int = _USER_ID,
+    username: str = _USERNAME,
     role: str = _ROLE,
 ) -> SessionIdentity:
     """Erzeugt eine geprüfte Session-Identität."""
-    return SessionIdentity(user_id=user_id, role=role, csrf_secret=_CSRF_TOKEN)
+    return SessionIdentity(user_id=user_id, username=username, role=role, csrf_secret=_CSRF_TOKEN)
 
 
 def _user(
@@ -88,20 +91,11 @@ class FakeOtelGateway:
         body: bytes,
         content_type: str,
         bearer_token: str,
-    ) -> int:
+    ) -> OtlpForwardResult:
         """Zeichnet Signal, Payload, Content-Type und Bearer-Token auf."""
         self.forward_signals.append((signal, body, content_type))
         self.bearer_tokens.append(bearer_token)
-        return self.forward_status
-
-    async def forward_traces(
-        self,
-        body: bytes,
-        content_type: str,
-        bearer_token: str,
-    ) -> int:
-        """Leitet einen Trace-Payload über :meth:`forward_signal` weiter."""
-        return await self.forward_signal("traces", body, content_type, bearer_token)
+        return OtlpForwardResult(status_code=self.forward_status)
 
     async def check_collector_status(self) -> CollectorStatus:
         """Liefert einen gesunden Collector (in diesen Tests nicht benötigt)."""
@@ -141,6 +135,11 @@ class FakeTokenIssuer:
         """Liefert eine leere JWKS (in diesen Tests nicht benötigt)."""
         return {"keys": []}
 
+    @property
+    def ttl_seconds(self) -> int:
+        """Liefert die Lebensdauer ausgestellter Tokens in Sekunden."""
+        return 60
+
 
 class FakeSessionStore:
     """Ersatz für den Session-Store für die Session-Abhängigkeit."""
@@ -163,6 +162,9 @@ class FakeSessionStore:
     async def delete(self, raw_id: str) -> None:
         """Löscht nichts (in diesen Tests nicht benötigt)."""
         del raw_id
+
+    async def purge_expired(self) -> None:
+        """Bereinigt nichts; in diesen Tests nicht benötigt."""
 
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Vergleicht den CSRF-Header mit dem Wert der Session."""
@@ -190,20 +192,6 @@ class FakeUserRepository:
         return self._by_name.get(username)
 
 
-class FakeRateLimiter:
-    """Ersatz für den Minting-Limiter mit konfigurierbarer Entscheidung."""
-
-    def __init__(self, retry_after: int | None = None) -> None:
-        """Speichert die Limiter-Antwort und initialisiert das Schlüsselprotokoll."""
-        self.retry_after = retry_after
-        self.keys: list[str] = []
-
-    def allow(self, key: str) -> int | None:
-        """Zeichnet den Schlüssel auf und liefert ``None`` oder Retry-After."""
-        self.keys.append(key)
-        return self.retry_after
-
-
 class _Unset:
     """Sentinel, der ``None`` (bewusst fehlender Dienst) von „nicht gesetzt“ trennt."""
 
@@ -218,16 +206,19 @@ def _make_app(
     user_repository: FakeUserRepository | None = None,
     token_issuer: FakeTokenIssuer | _Unset | None = _UNSET,
     otlp_rate_limiter: FakeRateLimiter | None = None,
+    otlp_token_cache: Any = None,
 ) -> FastAPI:
     """Baut eine App mit ausschließlich injizierten Fakes.
 
-    Der Limiter wird nur übergeben, wenn der Test ihn kontrolliert; sonst
-    entscheidet die Laufzeit-Implementierung.
+    Limiter und Token-Cache werden nur übergeben, wenn der Test sie
+    kontrolliert; sonst entscheidet die Laufzeit-Implementierung.
     """
     issuer = FakeTokenIssuer() if isinstance(token_issuer, _Unset) else token_issuer
     extra: dict[str, Any] = {}
     if otlp_rate_limiter is not None:
         extra["otlp_rate_limiter"] = otlp_rate_limiter
+    if otlp_token_cache is not None:
+        extra["otlp_token_cache"] = otlp_token_cache
     return create_frontend_app(
         settings=_settings(),
         otel_gateway=otel if otel is not None else FakeOtelGateway(),
@@ -313,10 +304,14 @@ async def test_otlp_with_session_mints_bearer_token_and_forwards(
     otel = FakeOtelGateway()
     issuer = FakeTokenIssuer()
     limiter = FakeRateLimiter()
+    repository = FakeUserRepository([_user()])
+    store = FakeSessionStore(_identity())
     app = _make_app(
         otel=otel,
         token_issuer=issuer,
         otlp_rate_limiter=limiter,
+        user_repository=repository,
+        session_store=store,
     )
 
     async with _client(app) as client:
@@ -327,6 +322,9 @@ async def test_otlp_with_session_mints_bearer_token_and_forwards(
         )
 
     assert response.status_code == _FORWARD_STATUS
+    # Eine Session-Abfrage pro Minting; kein zusätzliches Nutzer-Laden.
+    assert store.get_calls == ["raw-session"]
+    assert repository.id_calls == []
     assert otel.forward_signals == [(signal, payload, content_type)]
     assert otel.bearer_tokens == [issuer.token]
     assert issuer.issued == [
@@ -402,22 +400,6 @@ async def test_otlp_rate_limited_returns_429_without_forwarding(
 # ---------------------------------------------------------------------------
 
 
-class FakeClock:
-    """Steuerbare Uhr in Sekunden für deterministische Fenstertests."""
-
-    def __init__(self, now: float = 1000.0) -> None:
-        """Startet die Uhr bei einem festen Zeitpunkt."""
-        self.now = now
-
-    def __call__(self) -> float:
-        """Liefert die aktuelle Fake-Zeit."""
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        """Verschiebt die Uhr um die angegebenen Sekunden."""
-        self.now += seconds
-
-
 def _mint_rate_limiter(
     *,
     max_requests: int = 30,
@@ -469,3 +451,179 @@ def test_mint_rate_limiter_isolates_keys() -> None:
 
     assert limiter.allow("7") is not None
     assert limiter.allow("8") is None
+
+
+_TRACKED_KEY_CAP = 4096
+
+
+def test_mint_rate_limiter_prunes_expired_keys_at_capacity() -> None:
+    """Bei voller Schlüsseltabelle räumt der Limiter abgelaufene Fenster ab."""
+    clock = FakeClock()
+    limiter = _mint_rate_limiter(clock=clock)
+    for index in range(_TRACKED_KEY_CAP):
+        limiter.allow(f"user-{index}")
+    assert len(limiter._windows) == _TRACKED_KEY_CAP
+
+    clock.advance(61.0)
+    limiter.allow("late")
+
+    assert len(limiter._windows) <= 2
+
+
+def test_mint_rate_limiter_keeps_live_keys_when_pruning() -> None:
+    """Die Bereinigung entfernt nur abgelaufene, nicht noch gültige Fenster."""
+    clock = FakeClock()
+    limiter = _mint_rate_limiter(clock=clock)
+    for index in range(_TRACKED_KEY_CAP - 1):
+        limiter.allow(f"user-{index}")
+    clock.advance(30.0)
+    limiter.allow("fresh")
+    assert len(limiter._windows) == _TRACKED_KEY_CAP
+
+    clock.advance(40.0)
+    limiter.allow("late")
+
+    assert "fresh" in limiter._windows
+    assert len(limiter._windows) <= 2
+
+
+# ---------------------------------------------------------------------------
+# OTLP-Token-Cache: Wiederverwendung bis kurz vor Ablauf
+# ---------------------------------------------------------------------------
+
+
+def _token_cache(*, clock: FakeClock, refresh_skew_seconds: float = 10.0) -> Any:
+    """Erzeugt den Token-Cache über das noch zu implementierende Modul."""
+    module = cast(Any, importlib.import_module("services.frontend.app"))
+    return module.OtlpTokenCache(clock=clock, refresh_skew_seconds=refresh_skew_seconds)
+
+
+async def test_otlp_reuses_minted_token_within_ttl() -> None:
+    """Ein zweiter Export desselben Nutzers mintet nicht erneut."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    otel = FakeOtelGateway()
+    issuer = FakeTokenIssuer()
+    limiter = FakeRateLimiter()
+    app = _make_app(
+        otel=otel,
+        token_issuer=issuer,
+        otlp_rate_limiter=limiter,
+        otlp_token_cache=cache,
+    )
+
+    async with _client(app) as client:
+        first = await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+        # Ein inzwischen gesperrter Limiter darf den Cache-Treffer nicht brechen.
+        limiter.retry_after = 7
+        second = await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert first.status_code == _FORWARD_STATUS
+    assert second.status_code == _FORWARD_STATUS
+    assert len(issuer.issued) == 1
+    assert limiter.keys == [str(_USER_ID)]
+    assert otel.bearer_tokens == [issuer.token, issuer.token]
+
+
+async def test_otlp_remints_after_token_ttl_elapsed() -> None:
+    """Nach Ablauf der TTL (minus Marge) wird ein neues Token gemintet."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    issuer = FakeTokenIssuer()
+    limiter = FakeRateLimiter()
+    app = _make_app(
+        token_issuer=issuer,
+        otlp_rate_limiter=limiter,
+        otlp_token_cache=cache,
+    )
+
+    async with _client(app) as client:
+        await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+        clock.advance(51.0)
+        await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert len(issuer.issued) == 2
+    assert limiter.keys == [str(_USER_ID), str(_USER_ID)]
+
+
+async def test_otlp_rate_limited_response_is_not_cached() -> None:
+    """Ein 429 des Limiters bleibt bestehen und füllt keinen Cache-Eintrag."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    limiter = FakeRateLimiter(retry_after=7)
+    app = _make_app(
+        otlp_rate_limiter=limiter,
+        otlp_token_cache=cache,
+    )
+
+    async with _client(app) as client:
+        first = await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+        second = await client.post(
+            "/otel/v1/traces",
+            content=b'{"resourceSpans":[]}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert first.status_code == 429
+    assert second.status_code == 429
+    assert limiter.keys == [str(_USER_ID), str(_USER_ID)]
+    assert cache.get(str(_USER_ID)) is None
+
+
+def test_otlp_token_cache_reuses_until_skew_window() -> None:
+    """Bis kurz vor Ablauf (TTL minus Marge) wird dasselbe Token geliefert."""
+    clock = FakeClock(1000.0)
+    cache = _token_cache(clock=clock, refresh_skew_seconds=10.0)
+    cache.put("7", "token-one", ttl_seconds=60.0)
+
+    assert cache.get("7") == "token-one"
+
+    clock.advance(49.0)
+    assert cache.get("7") == "token-one"
+
+    clock.advance(2.0)
+    assert cache.get("7") is None
+
+
+def test_otlp_token_cache_isolates_keys() -> None:
+    """Der Cache trennt Nutzer; ein Eintrag überschreibt keinen anderen."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    cache.put("7", "token-seven", ttl_seconds=60.0)
+    cache.put("8", "token-eight", ttl_seconds=60.0)
+
+    assert cache.get("7") == "token-seven"
+    assert cache.get("8") == "token-eight"
+
+
+def test_otlp_token_cache_stays_bounded() -> None:
+    """Auch bei mehr Schlüsseln als Kapazität wächst der Cache nicht unbegrenzt."""
+    clock = FakeClock()
+    cache = _token_cache(clock=clock)
+    total = _TRACKED_KEY_CAP + 100
+    for index in range(total):
+        cache.put(f"user-{index}", f"token-{index}", ttl_seconds=60.0)
+
+    cached = sum(1 for index in range(total) if cache.get(f"user-{index}") is not None)
+
+    assert cached <= _TRACKED_KEY_CAP

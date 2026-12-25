@@ -33,6 +33,10 @@ receivers:
     protocols:
       http:
         endpoint: 0.0.0.0:4319
+        # Explizites Limit: hoechstens das Stack-Limit von 256 KiB aus dem
+        # Frontend-Proxy, damit unauthentifizierte Anfragen nicht unbegrenzt
+        # Speicher belegen.
+        max_request_body_size: 262144
   # Bewusste, dokumentierte Ausnahme fuer die Nginx-Telemetrie: der OTel-
   # Exporter der Nginx-Seite kann weder TLS noch kurzlebige OIDC-Tokens
   # erneuern. Deshalb dieser eigene gRPC-Port OHNE auth und OHNE tls, nur in
@@ -42,6 +46,8 @@ receivers:
     protocols:
       grpc:
         endpoint: 0.0.0.0:4320
+        # Explizites Limit von 1 MiB gegen unauthentifizierte Grossanfragen.
+        max_recv_msg_size_mib: 1
   postgresql:
     endpoint: db:5432
     transport: tcp
@@ -64,6 +70,36 @@ processors:
     check_interval: 1s
     limit_mib: 128
     spike_limit_mib: 32
+  # Zentrale Redaction (1/2): exakte, bekannte sensible Schluessel.
+  attributes/redact:
+    actions:
+      - key: authorization
+        action: delete
+      - key: cookie
+        action: delete
+      - key: set-cookie
+        action: delete
+      - key: http.request.header.authorization
+        action: delete
+      - key: http.response.header.set-cookie
+        action: delete
+  # Zentrale Redaction (2/2): namensbasierter Catch-all fuer Attribute, deren
+  # Name token, secret oder password enthaelt. db.statement wird nicht
+  # angetastet (der healthz-Filter wertet es aus).
+  transform/redact:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - delete_matching_keys(attributes, "(?i)(token|secret|password)")
+    log_statements:
+      - context: log
+        statements:
+          - delete_matching_keys(attributes, "(?i)(token|secret|password)")
+    metric_statements:
+      - context: datapoint
+        statements:
+          - delete_matching_keys(attributes, "(?i)(token|secret|password)")
   filter/drop_healthz:
     error_mode: ignore
     traces:
@@ -139,20 +175,29 @@ service:
         - otlp/nginx
       processors:
         - memory_limiter
+        - attributes/redact
+        - transform/redact
         - filter/drop_healthz
         - batch
       exporters:
         - otlp
         # - otlphttp/otel_mcp  #Debugging otel-traces
     metrics:
+      # Die Infrastruktur-Metriken der Receiver postgresql, redis und nginx
+      # tragen keine explizite service.name-Resource: Ein resource-Prozessor
+      # ist hier nicht konfiguriert, die Resource stammt allein aus dem
+      # jeweiligen Receiver (Zuordnung etwa ueber server.address/Port). Der
+      # Prometheus-Reader auf 8888 liefert nur Collector-Selbstmetriken fuer
+      # /api/health. Bewusst dokumentierte Luecke statt erfundener Zuordnung.
       receivers:
         - otlp
-        - otlp/pg
         - postgresql
         - redis
         - nginx
       processors:
         - memory_limiter
+        - attributes/redact
+        - transform/redact
         - batch
       exporters:
         - otlp
@@ -162,6 +207,8 @@ service:
         - otlp/pg
       processors:
         - memory_limiter
+        - attributes/redact
+        - transform/redact
         - batch
       exporters:
         - otlp

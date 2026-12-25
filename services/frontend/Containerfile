@@ -1,5 +1,5 @@
 # Linting: podman build --file services/frontend/Containerfile .
-# Testing: pytest tests/unit/test_frontend_api.py
+# Testing: docker/podman build of services/frontend
 # Frameworks: podman, podman-compose
 # Build-Kontext ist die Repository-Wurzel.
 FROM docker.io/library/python:3.12-slim
@@ -16,22 +16,15 @@ RUN groupadd --gid 10001 appuser \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin appuser
 
 COPY pyproject.toml /app/pyproject.toml
+COPY services/requirements-common.txt /app/requirements-common.txt
 
+# Gemeinsame Pins zentral; hier nur die frontend-spezifischen Erweiterungen.
 RUN python -m pip install --no-cache-dir \
-    "fastapi==0.165.2" \
-    "uvicorn[standard]==0.55.0" \
-    "pydantic==2.14.4" \
-    "pyjwt[crypto]==2.15.1" \
+    -r /app/requirements-common.txt \
     "argon2-cffi==25.1.0" \
-    "httpx==0.29.0" \
-    "defusedxml==0.7.1" \
     "asyncpg==0.32.0" \
     "redis==8.2.0" \
-    "opentelemetry-api==1.46.1" \
-    "opentelemetry-sdk==1.46.1" \
-    "opentelemetry-exporter-otlp-proto-grpc==1.46.1" \
     "opentelemetry-exporter-otlp-proto-http==1.46.1" \
-    "opentelemetry-instrumentation-fastapi==0.67b1" \
     "opentelemetry-instrumentation-httpx==0.67b1" \
     "opentelemetry-instrumentation-asyncpg==0.67b1" \
     "opentelemetry-instrumentation-redis==0.67b1" \

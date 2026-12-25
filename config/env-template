@@ -6,7 +6,7 @@
 LOOPBACK_BIND=<LOOPBACK_BIND>
 
 # Einziger zum Host exponierter Port der WebUI.
-WEBUI_PORT=<WEBUI_PORT>
+WEBUI_PORT=8110
 
 # PostgreSQL-Zugangsdaten der Anwendungsdatenbank.
 POSTGRES_USER=<POSTGRES_USER>
@@ -26,6 +26,9 @@ REDIS_PASSWORD=<REDIS_PASSWORD>
 # Client-Credentials fuer POST /auth/workload-token. Werte NIE versionieren.
 OTLP_CLIENT_ID=<OTLP_CLIENT_ID>
 OTLP_CLIENT_SECRET=<OTLP_CLIENT_SECRET>
+# Optional: vorheriges Client-Secret, nur waehrend einer Secret-Rotation
+# gesetzt (das Frontend akzeptiert dann alt und neu), sonst leer lassen.
+OTLP_CLIENT_SECRET_PREVIOUS=
 
 # OTEL_OIDC_ISSUER_URL wird ebenfalls vom Stack gesetzt (kein Platzhalter hier).
 

@@ -11,6 +11,7 @@ Die Tests injizieren Fakes für Nutzer-Repository und Session-Store in
 from __future__ import annotations
 
 import hmac
+import time
 from collections.abc import Sequence
 from functools import cache
 from typing import Any
@@ -21,21 +22,13 @@ from fastapi import FastAPI
 
 from services.frontend.app import create_frontend_app
 from services.frontend.auth.sessions import SessionIdentity
-from services.frontend.config import FrontendSettings
+from tests.unit.support import FakeClock
+from tests.unit.support import settings as _settings
 
 _SESSION_COOKIE = "calc_session"
 _CSRF_COOKIE = "calc_csrf"
 _LOGIN_FAILED = "Anmeldung fehlgeschlagen."
 _CLIENT_HOST = "client-a"
-
-
-def _settings() -> FrontendSettings:
-    """Erzeugt Testeinstellungen ohne Relay, Export und Instrumentierung."""
-    return FrontendSettings(
-        enable_grpc_relay=False,
-        enable_trace_export=False,
-        enable_instrumentation=False,
-    )
 
 
 def _make_app(
@@ -96,11 +89,12 @@ def _hash_password(password: str) -> str:
 def _identity(
     *,
     user_id: int = 7,
+    username: str = "ada",
     role: str = "admin",
     csrf_secret: str = "csrf-secret",
 ) -> SessionIdentity:
     """Erzeugt eine geprüfte Session-Identität."""
-    return SessionIdentity(user_id=user_id, role=role, csrf_secret=csrf_secret)
+    return SessionIdentity(user_id=user_id, username=username, role=role, csrf_secret=csrf_secret)
 
 
 def _set_cookie_headers(response: httpx.Response) -> list[str]:
@@ -117,6 +111,15 @@ def _cookie_header(response: httpx.Response, name: str) -> str:
     ]
     assert len(matches) == 1, f"Erwartet genau ein Set-Cookie für {name}: {matches}"
     return matches[0]
+
+
+def _cookie_attributes(header: str) -> set[str]:
+    """Liefert die Attributnamen eines ``Set-Cookie``-Headers in Kleinschreibung."""
+    return {
+        attribute.split("=", 1)[0].strip().lower()
+        for attribute in header.split(";")[1:]
+        if attribute.strip()
+    }
 
 
 class FakeUserRepository:
@@ -183,6 +186,9 @@ class FakeSessionStore:
         """Zeichnet das Löschen aller Sessions eines Nutzers auf."""
         self.deleted_users.append(user_id)
 
+    async def purge_expired(self) -> None:
+        """Bereinigt nichts; in diesen Tests nicht benötigt."""
+
     def validate_csrf(self, header_value: str | None, session: SessionIdentity) -> bool:
         """Prüft den Header zeitkonstant gegen das CSRF-Secret der Session."""
         self.csrf_checks.append((header_value, session.csrf_secret))
@@ -208,22 +214,6 @@ class FakeLoginRateLimiter:
     def reset(self, key: str) -> None:
         """Zeichnet das Zurücksetzen eines Schlüssels auf."""
         self.reset_calls.append(key)
-
-
-class FakeClock:
-    """Steuerbare Uhr in Sekunden für deterministische Fenstertests."""
-
-    def __init__(self, now: float = 1000.0) -> None:
-        """Startet die Uhr bei einem festen Zeitpunkt."""
-        self.now = now
-
-    def __call__(self) -> float:
-        """Liefert die aktuelle Fake-Zeit."""
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        """Verschiebt die Uhr um die angegebenen Sekunden."""
-        self.now += seconds
 
 
 def _login_rate_limiter(
@@ -278,6 +268,70 @@ async def test_login_sets_session_and_csrf_cookies_for_valid_credentials() -> No
     assert "path=/" in csrf_cookie
 
 
+@pytest.mark.parametrize("sent", ["ADA", "Ada"])
+async def test_login_finds_user_regardless_of_username_case(sent: str) -> None:
+    """Jede Schreibweise des Namens meldet den vorhandenen Nutzer an."""
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    repository = FakeUserRepository([user])
+    app = _make_app(repository, FakeSessionStore(), FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/login",
+            json={"username": sent, "password": "geheim123"},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"user": {"name": "ada", "role": "admin"}}
+    assert repository.username_calls == ["ada"]
+
+
+async def test_login_sets_secure_cookies_for_forwarded_https() -> None:
+    """``X-Forwarded-Proto: https`` des vertrauenswürdigen Proxys setzt ``Secure``.
+
+    Hinter einer TLS-terminierenden Nginx ist das Request-Scheme ``http``; nur
+    das Proxy-Signal zeigt, dass der Browser über HTTPS spricht.
+    """
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/login",
+            headers={"X-Forwarded-Proto": "https"},
+            json={"username": "ada", "password": "geheim123"},
+        )
+
+    assert response.status_code == 200
+    for name in (_SESSION_COOKIE, _CSRF_COOKIE):
+        attributes = _cookie_attributes(_cookie_header(response, name))
+        assert "path" in attributes, f"Kein Cookie-Attribut geparst für {name}: {attributes}"
+        assert "secure" in attributes, f"Secure fehlt für {name}: {attributes}"
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-Forwarded-Proto": "http"}])
+async def test_login_cookies_stay_insecure_without_forwarded_https(
+    headers: dict[str, str],
+) -> None:
+    """Ohne https-Signal bleibt ``Secure`` weg, damit lokales HTTP weiter funktioniert."""
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/login",
+            headers=headers,
+            json={"username": "ada", "password": "geheim123"},
+        )
+
+    assert response.status_code == 200
+    for name in (_SESSION_COOKIE, _CSRF_COOKIE):
+        attributes = _cookie_attributes(_cookie_header(response, name))
+        assert "path" in attributes, f"Kein Cookie-Attribut geparst für {name}: {attributes}"
+        assert "secure" not in attributes, f"Secure unerwartet für {name}: {attributes}"
+    assert "httponly" in _cookie_attributes(_cookie_header(response, _SESSION_COOKIE))
+
+
 async def test_login_rejects_unknown_wrong_and_disabled_uniformly() -> None:
     """Unbekannter Nutzer, falsches Passwort und deaktivierter Nutzer sind ununterscheidbar."""
     repository = FakeUserRepository(
@@ -322,6 +376,86 @@ async def test_login_rejects_unknown_wrong_and_disabled_uniformly() -> None:
     assert store.created == []
 
 
+async def test_login_unknown_user_runs_password_verification_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unbekannte Nutzer kosten genau eine Passwortprüfung wie bekannte.
+
+    Ohne Dummy-Hash überspringt der Login bei unbekanntem Namen die teure
+    Argon2-Verifikation; die Laufzeit verrät dann, ob der Name existiert.
+    """
+    import services.frontend.app as frontend_app
+
+    real_verify = frontend_app.verify_password
+    calls: list[tuple[str, str]] = []
+
+    def recording_verify(password: str, stored: str) -> bool:
+        """Zeichnet jede Verifikation auf und reicht sie an Argon2 weiter."""
+        calls.append((password, stored))
+        return real_verify(password, stored)
+
+    monkeypatch.setattr(frontend_app, "verify_password", recording_verify)
+
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), FakeLoginRateLimiter())
+
+    async with _client(app) as client:
+        unknown = await client.post(
+            "/api/login",
+            json={"username": "zoe", "password": "geheim123"},
+        )
+        unknown_calls = list(calls)
+        calls.clear()
+        known = await client.post(
+            "/api/login",
+            json={"username": "ada", "password": "falsch"},
+        )
+        known_calls = list(calls)
+
+    assert unknown.status_code == 401
+    assert known.status_code == 401
+    assert len(unknown_calls) == 1, (
+        f"Unbekannter Nutzer verifizierte {len(unknown_calls)}x statt 1x"
+    )
+    assert len(known_calls) == 1, f"Bekannter Nutzer verifizierte {len(known_calls)}x statt 1x"
+    assert unknown_calls[0][0] == "geheim123"
+    # Nur ein echter Argon2id-Hash hat denselben Aufwand wie die reale Prüfung.
+    assert unknown_calls[0][1].startswith("$argon2id$")
+
+
+async def test_login_unknown_user_takes_comparable_time() -> None:
+    """Unbekannte und bekannte Nutzer brauchen vergleichbar lange.
+
+    Gemessen wird je drei Mal die schnellste Laufzeit, damit
+    Scheduler-Ausschläge den Vergleich nicht verfälschen. Die Toleranz ist
+    großzügig: sie belegt nur, dass keine Größenordnung fehlt.
+    """
+    user = _user_record(user_id=7, username="ada", password_hash=_hash_password("geheim123"))
+    app = _make_app(FakeUserRepository([user]), FakeSessionStore(), FakeLoginRateLimiter())
+
+    async def fastest(username: str) -> float:
+        """Liefert die kürzeste gemessene Login-Dauer für einen Nutzernamen."""
+        best = float("inf")
+        async with _client(app) as client:
+            for _ in range(3):
+                started = time.perf_counter()
+                response = await client.post(
+                    "/api/login",
+                    json={"username": username, "password": "falsch"},
+                )
+                best = min(best, time.perf_counter() - started)
+                assert response.status_code == 401
+        return best
+
+    known = await fastest("ada")
+    unknown = await fastest("zoe")
+
+    assert unknown >= known * 0.5, (
+        f"Unbekannter Nutzer war deutlich schneller ({unknown:.4f}s vs {known:.4f}s) - "
+        "das Timing verrät die Existenz des Namens."
+    )
+
+
 @pytest.mark.parametrize(
     ("username", "password"),
     [
@@ -354,7 +488,8 @@ async def test_login_rejects_sql_injection_like_credentials_uniformly(
     assert injected.json() == unknown.json()
     assert _LOGIN_FAILED in str(injected.json())
     assert store.created == []
-    assert repository.username_calls == [username, "zoe"]
+    # Das Repository erhält den kanonisierten Namen als Parameter, nie als SQL-Text.
+    assert repository.username_calls == [username.strip().lower(), "zoe"]
 
 
 @pytest.mark.parametrize(
@@ -635,15 +770,131 @@ def test_login_rate_limiter_isolates_keys() -> None:
     assert limiter.allow("client-a|bob") is None
 
 
+_TRACKED_KEY_CAP = 4096
+
+
+def test_login_rate_limiter_prunes_expired_keys_at_capacity() -> None:
+    """Bei voller Schlüsseltabelle räumt der Limiter abgelaufene Fenster ab."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(clock=clock)
+    for index in range(_TRACKED_KEY_CAP):
+        limiter.allow(f"client-a|user-{index}")
+    assert len(limiter._windows) == _TRACKED_KEY_CAP
+
+    clock.advance(61.0)
+    limiter.allow("client-a|late")
+
+    assert len(limiter._windows) <= 2
+
+
+def test_login_rate_limiter_keeps_live_keys_when_pruning() -> None:
+    """Die Bereinigung entfernt nur abgelaufene, nicht noch gültige Fenster."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(clock=clock)
+    for index in range(_TRACKED_KEY_CAP - 1):
+        limiter.allow(f"client-a|user-{index}")
+    clock.advance(30.0)
+    limiter.allow("client-a|fresh")
+    assert len(limiter._windows) == _TRACKED_KEY_CAP
+
+    clock.advance(40.0)
+    limiter.allow("client-a|late")
+
+    assert "client-a|fresh" in limiter._windows
+    assert len(limiter._windows) <= 2
+
+
+def _next_lockout(limiter: Any, key: str) -> int:
+    """Löst die nächste Sperre für ``key`` aus und liefert ihr Retry-After."""
+    for _ in range(10):
+        retry = limiter.allow(key)
+        if retry is not None:
+            return retry
+    raise AssertionError(f"Für {key} wurde keine Sperre ausgelöst")
+
+
+def test_login_rate_limiter_backoff_doubles_across_lockouts_and_caps() -> None:
+    """Aufeinanderfolgende Sperrperioden verdoppeln das Retry-After bis zur Kappung."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    key = "client-a|ada"
+    assert limiter.allow(key) is None
+
+    retries: list[int] = []
+    for _ in range(5):
+        retry = _next_lockout(limiter, key)
+        retries.append(retry)
+        clock.advance(float(retry))
+
+    assert retries == [60, 120, 240, 480, 900]
+
+
+@pytest.mark.parametrize("rejections", [0, 1, 5, 10])
+def test_login_rate_limiter_rejections_within_lockout_do_not_grow_backoff(
+    rejections: int,
+) -> None:
+    """Abgelehnte Versuche während einer Sperre zählen nur einmal."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    key = "client-a|ada"
+    assert limiter.allow(key) is None
+    assert limiter.allow(key) == 60
+
+    for _ in range(rejections):
+        clock.advance(1.0)
+        assert limiter.allow(key) is not None
+
+    clock.advance(60.0)
+
+    assert _next_lockout(limiter, key) == 120
+
+
+def test_login_rate_limiter_reset_clears_backoff() -> None:
+    """Nach erfolgreichem Login beginnt der Backoff wieder bei 60 Sekunden."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    key = "client-a|ada"
+    assert limiter.allow(key) is None
+    assert limiter.allow(key) == 60
+    clock.advance(60.0)
+    assert _next_lockout(limiter, key) == 120
+
+    limiter.reset(key)
+
+    assert limiter.allow(key) is None
+    assert _next_lockout(limiter, key) == 60
+
+
+def test_login_rate_limiter_prunes_backoff_state_with_expired_keys() -> None:
+    """Die Bereinigung vergisst auch den Backoff abgelaufener Schlüssel."""
+    clock = FakeClock()
+    limiter = _login_rate_limiter(max_attempts=1, clock=clock)
+    repeated = "client-a|repeat"
+    assert limiter.allow(repeated) is None
+    assert limiter.allow(repeated) == 60
+    clock.advance(60.0)
+    assert _next_lockout(limiter, repeated) == 120
+
+    clock.advance(120.0)
+    for index in range(_TRACKED_KEY_CAP):
+        other = f"client-a|user-{index}"
+        limiter.allow(other)
+        limiter.allow(other)
+    limiter.allow("client-a|late")
+
+    assert limiter.allow(repeated) is None
+    assert _next_lockout(limiter, repeated) == 60
+
+
 # ---------------------------------------------------------------------------
 # GET /api/session
 # ---------------------------------------------------------------------------
 
 
 async def test_session_returns_current_identity() -> None:
-    """Eine gültige Session liefert Name und Rolle aus dem Nutzer-Datensatz."""
+    """Eine gültige Session liefert Name und Rolle aus der Session-Abfrage."""
     repository = FakeUserRepository([_user_record(user_id=7, username="ada", role="admin")])
-    store = FakeSessionStore(identity=_identity(user_id=7, role="admin"))
+    store = FakeSessionStore(identity=_identity(user_id=7, username="ada", role="admin"))
     app = _make_app(repository, store)
 
     async with _client(app) as client:
@@ -651,8 +902,9 @@ async def test_session_returns_current_identity() -> None:
 
     assert response.status_code == 200
     assert response.json() == {"user": {"name": "ada", "role": "admin"}}
+    # Eine Session-Abfrage pro Request; kein zusätzliches Nutzer-Laden.
     assert store.get_calls == ["raw-session"]
-    assert repository.id_calls == [7]
+    assert repository.id_calls == []
     assert store.deleted == []
 
 
@@ -682,34 +934,6 @@ async def test_session_with_expired_cookie_is_unauthorized() -> None:
     assert response.status_code == 401
     assert response.headers.get("www-authenticate")
     assert store.get_calls == ["raw-session"]
-
-
-async def test_session_of_disabled_user_is_rejected_and_deleted() -> None:
-    """Ein zwischenzeitlich deaktivierter Nutzer verliert die Session mit 401."""
-    repository = FakeUserRepository([_user_record(user_id=7, username="ada", disabled=True)])
-    store = FakeSessionStore(identity=_identity(user_id=7))
-    app = _make_app(repository, store)
-
-    async with _client(app) as client:
-        response = await client.get("/api/session", cookies={_SESSION_COOKIE: "raw-session"})
-
-    assert response.status_code == 401
-    assert response.headers.get("www-authenticate")
-    assert store.deleted == ["raw-session"]
-
-
-async def test_session_of_deleted_user_is_rejected_and_deleted() -> None:
-    """Ein gelöschter Nutzer verliert die Session mit 401."""
-    repository = FakeUserRepository()
-    store = FakeSessionStore(identity=_identity(user_id=7))
-    app = _make_app(repository, store)
-
-    async with _client(app) as client:
-        response = await client.get("/api/session", cookies={_SESSION_COOKIE: "raw-session"})
-
-    assert response.status_code == 401
-    assert response.headers.get("www-authenticate")
-    assert store.deleted == ["raw-session"]
 
 
 # ---------------------------------------------------------------------------

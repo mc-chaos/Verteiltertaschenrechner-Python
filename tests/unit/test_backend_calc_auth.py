@@ -23,13 +23,14 @@ import httpx
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
 
-from services.backend.app import create_backend_app
+from services.backend.app import CalculatorServicer, create_backend_app
 from services.backend.calc_client import HttpCalculationClient
 from services.backend.config import BackendSettings
 from services.backend.worker import CalculationWorker
 from services.shared.bearer_auth import TokenIdentity
 from services.shared.models import CalculationRecord, Operator, SubmitCalculationCommand
-from services.shared.soap_protocol import build_submit_request_xml
+from services.shared.proto import calculator_pb2
+from tests.unit.support import FakeServicerContext
 
 _CALCULATION_ID = UUID("550e8400-e29b-41d4-a716-446655440000")
 _TOKEN_URL = "http://frontend:8000/auth/token-exchange"
@@ -442,7 +443,7 @@ async def test_worker_exchange_failure_publishes_error_without_calcops_call() ->
 
 
 # ---------------------------------------------------------------------------
-# SOAP-Endpunkt: Weitergabe des geprüften Subjekt-Tokens
+# gRPC-Endpunkt: Weitergabe des geprüften Subjekt-Tokens
 # ---------------------------------------------------------------------------
 
 
@@ -453,7 +454,7 @@ class _StaticValidator:
         """Speichert den erwarteten Authorization-Header."""
         self.expected_authorization = expected_authorization
 
-    def validate(
+    async def validate(
         self,
         authorization: str | None,
         *,
@@ -488,33 +489,34 @@ class _RecordingWorker:
         self.scheduled.append((cmd, subject_token))
 
 
-async def test_soap_endpoint_forwards_subject_token_to_schedule() -> None:
-    """``submit_calculation`` reicht das geprüfte Bearer-Token als Subjekt-Token weiter."""
+async def test_grpc_endpoint_forwards_subject_token_to_schedule() -> None:
+    """``SubmitCalculation`` reicht das geprüfte Bearer-Token als Subjekt-Token weiter."""
     worker = _RecordingWorker()
+    validator = _StaticValidator(f"Bearer {_subject_access}")
     app = create_backend_app(
         settings=BackendSettings(),
         repository=_FakeRepository(),
         publisher=_FakePublisher(),
-        token_validator=cast(
-            Any,
-            _StaticValidator(f"Bearer {_subject_access}"),
-        ),
+        token_validator=cast(Any, validator),
         tracer_provider=TracerProvider(),
     )
     app.state.worker = worker
+    counter = app.state.meter_provider.get_meter("test").create_counter("test")
+    servicer = CalculatorServicer(app, cast(Any, validator), app.state.logger, counter)
+    context = FakeServicerContext((("authorization", f"Bearer {_subject_access}"),))
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://testserver",
-        headers={"Authorization": f"Bearer {_subject_access}"},
-    ) as client:
-        response = await client.post(
-            "/ws/calculator",
-            content=build_submit_request_xml(_command()),
-            headers={"Content-Type": "text/xml; charset=utf-8"},
-        )
+    response = await servicer.SubmitCalculation(  # type: ignore[arg-type]
+        calculator_pb2.SubmitCalculationRequest(
+            calculation_id=str(_CALCULATION_ID),
+            operand_a="1",
+            operator="+",
+            operand_b="2",
+        ),
+        context,
+    )
 
-    assert response.status_code == 202
+    assert context.status_code is None
+    assert response.status == "accepted"
     assert len(worker.scheduled) == 1
     _scheduled_command, subject_token = worker.scheduled[0]
     assert subject_token == _subject_access
