@@ -23,7 +23,8 @@ scripts/backlog.sh task edit TASK-1 -s "Done"
 ```
 
 Der Orchestrator darf den Backlog selbst lesen und pflegen: Aufgaben anlegen,
-bearbeiten und ihren Status setzen. Dafür darf er `backlog/**` ändern.
+bearbeiten und ihren Status setzen – ausschließlich über `backlog` bzw.
+`scripts/backlog.sh`. Direkte Dateibearbeitung unter `backlog/` ist gesperrt.
 
 ## Status
 

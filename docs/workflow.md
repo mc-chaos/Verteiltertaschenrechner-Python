@@ -180,9 +180,10 @@ werden in diesem Abschnitt dokumentiert.
 - Jeder Commit trägt einen `Role:`-Trailer; der Hook
   `.githooks/hooks/commit-msg/060-role-write-scope` prüft ihn.
 - Der `orchestrator` darf `backlog …`, `scripts/backlog.sh …` und `git log`
-  ausführen. Für diese Backlog-Verwaltung umfasst seine Schreibhoheit
-  `AGENTS.md` und `backlog/**`; weitere Projektdateien darf er dafür nicht
-  ändern.
+  ausführen und den Backlog ausschließlich über die CLI pflegen. Direkte
+  `edit`-/`write`-/`apply_patch`-Zugriffe auf `backlog/` sind gesperrt.
+  `backlog/` in Tabelle und Hook bezeichnet die Commit-Pfadmenge für diese
+  CLI-Änderungen; sie umfasst für den `orchestrator` `AGENTS.md` und `backlog/`.
 - Für Backlog-Aufrufe außerhalb der Git-Wurzel und aus der
   Orchestrator-Sitzung ist `scripts/backlog.sh` Pflicht. Der Wrapper wechselt
   in die Git-Wurzel, bevor er die Backlog-CLI aufruft.
@@ -223,7 +224,8 @@ Default-Deny-Struktur in Subagenten-Sitzungen alle Shell-Kommandos; nach dem
 Reload funktionieren die erlaubten Kommandos.
 
 Für den `orchestrator` umfasst die Bash-Allowlist `backlog …`,
-`scripts/backlog.sh …` und `git log`.
+`scripts/backlog.sh …` und `git log`; Backlog-Pflege erfolgt dabei nur über
+die CLI, nicht durch direkte Dateizugriffe auf `backlog/`.
 
 Probes (belegt):
 
