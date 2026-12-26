@@ -92,3 +92,7 @@ bats tests/unit/test_doctor_and_hooks.bats
 
 Aufgaben werden über die `backlog`-CLI in `backlog/tasks/` geführt, nicht in dieser
 Datei. Details: [`docs/task-management.md`](docs/task-management.md).
+
+Der Orchestrator darf `backlog …`, `scripts/backlog.sh …` und `git log`
+selbst ausführen und dafür `backlog/**` schreiben; außerhalb von `backlog/`
+bleibt seine Schreibhoheit auf `AGENTS.md` und den Agent-Bus (`.bus/`) begrenzt.
