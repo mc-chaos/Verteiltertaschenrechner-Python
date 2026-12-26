@@ -169,7 +169,7 @@ werden in diesem Abschnitt dokumentiert.
 
 | Rolle | Schreibrecht | Agent |
 | --- | --- | --- |
-| `orchestrator` | `AGENTS.md` | `orchestrator` |
+| `orchestrator` | `AGENTS.md`, `backlog/` | `orchestrator` |
 | `governance` | `docs/`, `README.md`, `CHANGELOG.md`, `.agents/`, `CLAUDE.md`, `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/CODEOWNERS` | `chronicler`, `documenter` |
 | `smith` | `services/`, `pyproject.toml`, `uv.lock` | `smith` |
 | `prover` | `tests/` | `prover` |
@@ -179,8 +179,16 @@ werden in diesem Abschnitt dokumentiert.
 
 - Jeder Commit trägt einen `Role:`-Trailer; der Hook
   `.githooks/hooks/commit-msg/060-role-write-scope` prüft ihn.
-- Tabelle und Commit-Hook nennen dieselbe Pfadmenge: Die Tabelle ist die Quelle
-  der Wahrheit, der Hook setzt sie durch.
+- Der `orchestrator` darf `backlog …`, `scripts/backlog.sh …` und `git log`
+  ausführen. Für diese Backlog-Verwaltung umfasst seine Schreibhoheit
+  `AGENTS.md` und `backlog/**`; weitere Projektdateien darf er dafür nicht
+  ändern.
+- Für Backlog-Aufrufe außerhalb der Git-Wurzel und aus der
+  Orchestrator-Sitzung ist `scripts/backlog.sh` Pflicht. Der Wrapper wechselt
+  in die Git-Wurzel, bevor er die Backlog-CLI aufruft.
+- Tabelle und Commit-Hook nennen dieselbe Pfadmenge: Für den `orchestrator`
+  führen beide `AGENTS.md` und `backlog/`; die Tabelle ist die Quelle der
+  Wahrheit, der Hook setzt sie durch.
 - Die Beispiel-Vorlage der Umgebungsdatei ist derzeit nicht im Repository
   versioniert (versioniert ist `config/env-template` unter `config/`); deshalb
   führt der Hook sie nicht. Die Laufzeit-Berechtigungen in
@@ -213,6 +221,9 @@ Alle Rollen-Blöcke in `.opencode/oh-my-opencode-slim.json` – `orchestrator`,
 Voraussetzung war ein Host-Reload: Vor dem Reload sperrte die
 Default-Deny-Struktur in Subagenten-Sitzungen alle Shell-Kommandos; nach dem
 Reload funktionieren die erlaubten Kommandos.
+
+Für den `orchestrator` umfasst die Bash-Allowlist `backlog …`,
+`scripts/backlog.sh …` und `git log`.
 
 Probes (belegt):
 
