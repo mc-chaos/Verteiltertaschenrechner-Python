@@ -94,5 +94,7 @@ Aufgaben werden über die `backlog`-CLI in `backlog/tasks/` geführt, nicht in d
 Datei. Details: [`docs/task-management.md`](docs/task-management.md).
 
 Der Orchestrator darf `backlog …`, `scripts/backlog.sh …` und `git log`
-selbst ausführen und dafür `backlog/**` schreiben; außerhalb von `backlog/`
-bleibt seine Schreibhoheit auf `AGENTS.md` und den Agent-Bus (`.bus/`) begrenzt.
+selbst ausführen und den Backlog ausschließlich über die CLI bzw.
+`scripts/backlog.sh` pflegen (der Rollen-Hook erlaubt dafür Commits unter
+`backlog/`). Dateien schreibt er sonst nur `AGENTS.md` und den Agent-Bus
+(`.bus/`); ein direkter `edit`/`write`-Zugriff auf `backlog/` besteht nicht.
