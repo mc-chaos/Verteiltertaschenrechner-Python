@@ -446,7 +446,7 @@
             "variant": "high"
           },
           {
-            "id": "opencode/subq-savant-1.4-free",
+            "id": "opencode/hy4-flash-free",
             "variant": "high"
           }
         ],
@@ -469,12 +469,12 @@
       "oracle": {
         "model": [
           {
-            "id": "opencode/subq-savant-1.4-free",
+            "id": "opencode/muse-ember-1.1-free",
             "variant": "max"
           },
           {
-            "id": "opencode/seaglass-alpha-free",
-            "variant": "max"
+            "id": "opencode/hy4-flash-free",
+            "variant": "high"
           }
         ],
         "skills": [
@@ -508,11 +508,11 @@
       "designer": {
         "model": [
           {
-            "id": "opencode/deepseek-v4.1-flash-free",
+            "id": "opencode/hy4-flash-free",
             "variant": "high"
           },
           {
-            "id": "opencode/hy4-flash-free",
+            "id": "opencode/muse-ember-1.1-free",
             "variant": "high"
           }
         ],
@@ -533,7 +533,7 @@
             "variant": "high"
           },
           {
-            "id": "opencode/subq-savant-1.4-free",
+            "id": "opencode/hy4-flash-free",
             "variant": "high"
           }
         ],
@@ -580,7 +580,7 @@
             "variant": "high"
           },
           {
-            "id": "opencode/seaglass-alpha-free",
+            "id": "opencode/deepseek-v4.1-flash-free",
             "variant": "high"
           }
         ],
@@ -603,12 +603,11 @@
       "documenter": {
         "model": [
           {
-            "id": "opencode/seaglass-alpha-free",
+            "id": "opencode/hy4-flash-free",
             "variant": "high"
           },
           {
-            "id": "opencode/tidepool-alpha-free",
-            "variant": "high"
+            "id": "opencode/flint-v1.1-free"
           }
         ],
         "skills": [
@@ -645,19 +644,19 @@
             "variant": "high"
           },
           {
-            "id": "opencode/seaglass-alpha-free",
-            "variant": "high"
+            "id": "opencode/deepseek-v4.1-flash-free",
+            "variant": "max"
           }
         ]
       },
       "skeptic": {
         "model": [
           {
-            "id": "opencode/subq-savant-1.4-free",
+            "id": "opencode/deepseek-v4.1-flash-free",
             "variant": "high"
           },
           {
-            "id": "opencode/seaglass-alpha-free",
+            "id": "opencode/muse-ember-1.1-free",
             "variant": "high"
           }
         ],
@@ -673,11 +672,11 @@
       "chronicler": {
         "model": [
           {
-            "id": "opencode/seaglass-alpha-free",
+            "id": "opencode/hy4-flash-free",
             "variant": "high"
           },
           {
-            "id": "opencode/tidepool-alpha-free",
+            "id": "opencode/deepseek-v4.1-flash-free",
             "variant": "high"
           }
         ],
@@ -716,7 +715,7 @@
             "variant": "high"
           },
           {
-            "id": "opencode/subq-savant-1.4-free",
+            "id": "opencode/hy4-flash-free",
             "variant": "high"
           }
         ]
@@ -728,7 +727,7 @@
             "variant": "high"
           },
           {
-            "id": "opencode/subq-savant-1.4-free",
+            "id": "opencode/hy4-flash-free",
             "variant": "high"
           }
         ]
@@ -736,12 +735,11 @@
       "warden": {
         "model": [
           {
-            "id": "opencode/tidepool-alpha-free",
+            "id": "opencode/hy4-flash-free",
             "variant": "high"
           },
           {
-            "id": "opencode/seaglass-alpha-free",
-            "variant": "high"
+            "id": "opencode/flint-v1.1-free"
           }
         ]
       },
