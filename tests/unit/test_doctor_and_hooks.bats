@@ -364,3 +364,21 @@ EOF
   [[ "$output" == *taplo* ]]
   [[ "$output" != *"taplo nicht gefunden"* ]]
 }
+
+@test "scripts/backlog.sh wechselt in die Git-Wurzel und reicht Argumente durch" {
+  [ -x scripts/backlog.sh ]
+  fakebin="${TMPDIR}/backlog-wrapper-bin"
+  rm -rf "${fakebin}"
+  mkdir -p "${fakebin}"
+  cat > "${fakebin}/backlog" <<'EOF'
+#!/bin/sh
+printf '%s|%s\n' "$(pwd)" "$*"
+EOF
+  chmod +x "${fakebin}/backlog"
+
+  run env PATH="${fakebin}:${PATH}" bash -c 'cd tmp && ../scripts/backlog.sh task list --plain'
+  rm -rf "${fakebin}"
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git rev-parse --show-toplevel)|task list --plain" ]
+}
