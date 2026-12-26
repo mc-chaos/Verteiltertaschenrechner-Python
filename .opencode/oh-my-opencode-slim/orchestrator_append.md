@@ -6,7 +6,10 @@
 
 ## Schreibzugriffe
 
-- **Die Orchestrator-Sitzung schreibt nur `AGENTS.md` und den Agent-Bus
-  (`.bus/`).** Dateiänderungen, Commits, Push/Merge und Aufräumarbeiten
-  grundsätzlich an eine Lane delegieren. Nach „Permission denied" nicht erneut
-  versuchen, sondern sofort delegieren.
+- **Die Orchestrator-Sitzung schreibt nur `AGENTS.md`, `backlog/**` (über die
+  `backlog`-CLI bzw. `scripts/backlog.sh`) und den Agent-Bus (`.bus/`).**
+  Dateiänderungen, Commits, Push/Merge und Aufräumarbeiten grundsätzlich an
+  eine Lane delegieren. Nach „Permission denied" nicht erneut versuchen,
+  sondern sofort delegieren.
+- **Selbst ausführen darf der Orchestrator `backlog …`,
+  `scripts/backlog.sh …` und `git log`.**

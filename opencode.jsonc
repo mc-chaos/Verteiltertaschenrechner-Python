@@ -18,9 +18,10 @@
     }
   },
 
-  // Der Orchestrator dieses Projekts darf Git-Befehle ausführen. Dateien
-  // schreibt er weiterhin nur über AGENTS.md; eine Git-Ausführung kann den
-  // Schreibschutz dennoch umgehen (checkout, restore, commit). Die
+  // Der Orchestrator dieses Projekts darf Git-Befehle sowie `backlog`,
+  // `scripts/backlog.sh` und `git log` ausführen. Dateien schreibt er nur
+  // über AGENTS.md, backlog/** und den Agent-Bus (.bus/); eine Git-Ausführung
+  // kann den Schreibschutz dennoch umgehen (checkout, restore, commit). Die
   // Schreibhoheit der Rollen setzt deshalb der Rollen-Hook durch, nicht diese
   // Schranke. Ohne diesen Block fällt das Projekt auf die Grundregel des
   // Plugins zurück, die jede nicht abgedeckte Aktion erlaubt.
@@ -39,26 +40,35 @@
           "*": "deny",
           "AGENTS.md": "allow",
           "**/AGENTS.md": "allow",
-          ".bus/**": "allow"
+          ".bus/**": "allow",
+          "backlog/**": "allow"
         },
         "write": {
           "*": "deny",
           "AGENTS.md": "allow",
           "**/AGENTS.md": "allow",
-          ".bus/**": "allow"
+          ".bus/**": "allow",
+          "backlog/**": "allow"
         },
         "apply_patch": {
           "*": "deny",
           "AGENTS.md": "allow",
-          ".bus/**": "allow"
+          ".bus/**": "allow",
+          "backlog/**": "allow"
         },
         "bash": {
           "*": "deny",
-          "*git *": "allow"
+          "*git *": "allow",
+          "backlog *": "allow",
+          "*backlog.sh*": "allow",
+          "git log*": "allow"
         },
         "shell": {
           "*": "deny",
-          "*git *": "allow"
+          "*git *": "allow",
+          "backlog *": "allow",
+          "*backlog.sh*": "allow",
+          "git log*": "allow"
         }
       }
     }

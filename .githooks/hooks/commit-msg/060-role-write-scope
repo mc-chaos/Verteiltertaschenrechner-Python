@@ -87,7 +87,7 @@ fi
 role_paths=()
 case "$role" in
 orchestrator)
-  role_paths=(AGENTS.md)
+  role_paths=(AGENTS.md backlog/)
   ;;
 governance)
   role_paths=(docs/ README.md CHANGELOG.md .agents/ CLAUDE.md LICENSE SECURITY.md CONTRIBUTING.md CODE_OF_CONDUCT.md .github/ISSUE_TEMPLATE/ .github/pull_request_template.md .github/CODEOWNERS)
