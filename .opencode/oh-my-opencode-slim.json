@@ -872,7 +872,7 @@
       }
     },
     "orchestrator": {
-      "description": "Projekt-Leiter. Verteilt Aufgaben, routet Befunde, verwaltet Branches und Worktrees, merged nach gruenen Gates. Schreibt ausschliesslich AGENTS.md, backlog/** und den Agent-Bus (.bus/), sonst keine Datei.",
+      "description": "Projekt-Leiter. Verteilt Aufgaben, routet Befunde, verwaltet Branches und Worktrees, merged nach gruenen Gates. Schreibt ausschliesslich AGENTS.md und den Agent-Bus (.bus/); pflegt den Backlog ausschliesslich ueber die CLI (backlog / scripts/backlog.sh).",
       "permission": {
         "*": "deny",
         "read": {
@@ -893,23 +893,20 @@
           "AGENTS.md": "allow",
           "worktrees/**/AGENTS.md": "allow",
           "**/AGENTS.md": "allow",
-          ".bus/**": "allow",
-          "backlog/**": "allow"
+          ".bus/**": "allow"
         },
         "write": {
           "*": "deny",
           "AGENTS.md": "allow",
           "worktrees/**/AGENTS.md": "allow",
           "**/AGENTS.md": "allow",
-          ".bus/**": "allow",
-          "backlog/**": "allow"
+          ".bus/**": "allow"
         },
         "apply_patch": {
           "*": "deny",
           "AGENTS.md": "allow",
           "worktrees/**/AGENTS.md": "allow",
-          ".bus/**": "allow",
-          "backlog/**": "allow"
+          ".bus/**": "allow"
         },
         "bash": {
           "*": "deny",
