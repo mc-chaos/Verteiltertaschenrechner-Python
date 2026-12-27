@@ -18,59 +18,4454 @@
     }
   },
 
-  // Der Orchestrator dieses Projekts darf Git-Befehle sowie `backlog`,
-  // `scripts/backlog.sh` und `git log` ausführen. Dateien schreibt er nur
-  // über AGENTS.md und den Agent-Bus (.bus/); den Backlog pflegt er
-  // ausschließlich über die CLI (`backlog` / `scripts/backlog.sh`), der
-  // Rollen-Hook erlaubt die dadurch entstehenden Commits unter `backlog/`.
-  // Eine Git-Ausführung kann den Schreibschutz dennoch umgehen (checkout,
-  // restore, commit). Die Schreibhoheit der Rollen setzt deshalb der
-  // Rollen-Hook durch, nicht diese Schranke. Ohne diesen Block fällt das
-  // Projekt auf die Grundregel des Plugins zurück, die jede nicht
-  // abgedeckte Aktion erlaubt.
-  "agent": {
-    "orchestrator": {
-      "permission": {
-        "*": "deny",
-        "read": "allow",
-        "glob": "allow",
-        "grep": "allow",
-        "list": "allow",
-        "skill": "allow",
-        "task": "allow",
-        "bus_*": "allow",
-        "edit": {
-          "*": "deny",
-          "AGENTS.md": "allow",
-          "**/AGENTS.md": "allow",
-          ".bus/**": "allow"
+  // Native Agent-Berechtigungen, 1:1 aus `opencode debug agents` uebernommen.
+  // Die Schreibhoheit der Rollen setzt der Rollen-Hook durch, nicht diese
+  // Schranke.
+  "agents": {
+    "judge": {
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "allow"
         },
-        "write": {
-          "*": "deny",
-          "AGENTS.md": "allow",
-          "**/AGENTS.md": "allow",
-          ".bus/**": "allow"
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "ask"
         },
-        "apply_patch": {
-          "*": "deny",
-          "AGENTS.md": "allow",
-          ".bus/**": "allow"
+        {
+          "action": "read",
+          "resource": "*.env",
+          "effect": "ask"
         },
-        "bash": {
-          "*": "deny",
-          "*git *": "allow",
-          "backlog *": "allow",
-          "*backlog.sh*": "allow",
-          "git log*": "allow"
+        {
+          "action": "read",
+          "resource": "*.env.*",
+          "effect": "ask"
         },
-        "shell": {
-          "*": "deny",
-          "*git *": "allow",
-          "backlog *": "allow",
-          "*backlog.sh*": "allow",
-          "git log*": "allow"
+        {
+          "action": "read",
+          "resource": "*.env.example",
+          "effect": "allow"
+        },
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "read",
+          "resource": "config/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "**/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls-private/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls/server/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*.env",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.example",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "list",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "judge",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "project-manager-backlog",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "ponytail",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "caveman",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "cd *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "cd *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/ruff*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/ruff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "ruff *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "ruff *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "shellcheck *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "shellcheck *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git commit*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git commit*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git push*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git push*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git merge*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git merge*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git rebase*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git rebase*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git reset*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git checkout*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git checkout*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git worktree*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git worktree*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git branch*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git branch*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "review/judge/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/review/judge/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "review/judge/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/review/judge/**",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_report",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_cancel",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_reply",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_status",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "acp_run",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "interview_submit_state",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "wait_for_user",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "marketplace_inspect",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "marketplace_manage",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "context7_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "gh_grep_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "otel_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "browser",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "browser",
+          "effect": "deny"
         }
-      }
+      ]
+    },
+    "orchestrator": {
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.example",
+          "effect": "allow"
+        },
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "read",
+          "resource": "config/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "**/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls-private/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls/server/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "list",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "find-skills",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "using-superpowers",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "subagent-driven-development",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "executing-plans",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "dispatching-parallel-agents",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "using-git-worktrees",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "finishing-a-development-branch",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "diagnosing-superpowers",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "**/AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".bus/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "**/AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".bus/**",
+          "effect": "allow"
+        },
+        {
+          "action": "apply_patch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "apply_patch",
+          "resource": "AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "apply_patch",
+          "resource": "worktrees/**/AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "apply_patch",
+          "resource": ".bus/**",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*git worktree*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git worktree*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git merge*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git merge*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git branch*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git branch*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task list*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task list*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task view*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task view*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog milestone list*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog milestone list*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog.sh*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog.sh*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*git worktree*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git merge*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git branch*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task list*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task view*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog milestone list*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog.sh*",
+          "effect": "allow"
+        },
+        {
+          "action": "task_report",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "task_cancel",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "task_reply",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "task_status",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "interview_submit_state",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "marketplace_inspect",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "marketplace_manage",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "context7_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "gh_grep_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "otel_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "list",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "**/AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".bus/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "**/AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".bus/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "AGENTS.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".bus/**",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*git *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "backlog *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog.sh*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*git *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "backlog *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog.sh*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "browser",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "browser",
+          "effect": "deny"
+        }
+      ]
+    },
+    "prover": {
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.example",
+          "effect": "allow"
+        },
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "read",
+          "resource": "config/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "**/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls-private/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls/server/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "list",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "tdd",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "verification-planning",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "deanchor",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "systematic-debugging",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "python-testing-patterns",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "javascript-testing-patterns",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "bats-testing-patterns",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "e2e-testing-patterns",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "webapp-testing",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "playwright-best-practices",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "web-design-reviewer",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "rf-language",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "rf-python-library",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "rf-browser",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "rf-requests",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "rf-setup",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "project-manager-backlog",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "ponytail",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "caveman",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "**/src/tests/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "**/worktrees/**/src/tests/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "**/worktrees/**/tests/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "tests/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/tests/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "tests/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/tests/**",
+          "effect": "allow"
+        },
+        {
+          "action": "apply_patch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "cd *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "cd *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task list*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task list*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task view*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task view*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task 3*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task 3*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task 4*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task 4*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/ruff*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/ruff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "ruff *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "ruff *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/python*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/python*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "python3*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "python3*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "shellcheck *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "shellcheck *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "bash -n *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "bash -n *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "bats *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "bats *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "yamllint *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "yamllint *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "taplo *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "taplo *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "ls *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "ls *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "find *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "find *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "find * -exec*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "find * -exec*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "find * -delete*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "find * -delete*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "grep *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "grep *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "head *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "head *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "tail *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "tail *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "wc *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "wc *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "sed -i*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "sed -i*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "tee *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "tee *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "cp *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "cp *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git add*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git add*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git commit*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git commit*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git push*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git push*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git merge*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git merge*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git rebase*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git rebase*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git reset*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git restore*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git restore*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git stash*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git stash*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git checkout*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git checkout*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git apply*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git apply*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git worktree*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git worktree*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git branch*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git branch*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_report",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_cancel",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_reply",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_status",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "acp_run",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "interview_submit_state",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "wait_for_user",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "marketplace_inspect",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "marketplace_manage",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "context7_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "gh_grep_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "otel_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "browser",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "browser",
+          "effect": "deny"
+        }
+      ]
+    },
+    "smith": {
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.example",
+          "effect": "allow"
+        },
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "read",
+          "resource": "config/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "**/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls-private/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls/server/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "list",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "systematic-debugging",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "simplify",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "verification-planning",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "step-back",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "rust-best-practices",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "python-code-style",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "python-design-patterns",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "python-performance-optimization",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "python-configuration",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "modern-javascript-patterns",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "typescript-advanced-types",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "bash-defensive-patterns",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "shellcheck-configuration",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "frontend-craft",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "api-design-principles",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "project-manager-backlog",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "ponytail",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "caveman",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "services/backend/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "services/frontend/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "services/webui/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/services/backend/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/services/frontend/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/services/webui/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "src/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "crates/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "services/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "Cargo.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "Cargo.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "package.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "package-lock.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "pyproject.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "uv.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "tsconfig.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "tsconfig.*.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "eslint.config.js",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".prettierrc.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/src/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/crates/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/services/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/Cargo.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/Cargo.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/package.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/package-lock.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/pyproject.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/uv.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/tsconfig.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/tsconfig.*.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/eslint.config.js",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/.prettierrc.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "services/backend/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "services/frontend/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "services/webui/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/services/backend/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/services/frontend/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/services/webui/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "src/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "crates/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "services/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "Cargo.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "Cargo.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "package.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "package-lock.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "pyproject.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "uv.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "tsconfig.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "tsconfig.*.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "eslint.config.js",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".prettierrc.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/src/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/crates/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/services/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/Cargo.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/Cargo.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/package.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/package-lock.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/pyproject.toml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/uv.lock",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/tsconfig.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/tsconfig.*.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/eslint.config.js",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/.prettierrc.json",
+          "effect": "allow"
+        },
+        {
+          "action": "apply_patch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "cd *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "cd *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task list*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task list*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task view*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task view*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task 3*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task 3*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task 4*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task 4*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/ruff*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/ruff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "ruff *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "ruff *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/python*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/python*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "python3*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "python3*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "uv sync*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "uv sync*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "uv run*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "uv run*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "uv lock*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "uv lock*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "shellcheck *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "shellcheck *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "bash -n *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "bash -n *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "bats *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "bats *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "yamllint *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "yamllint *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "taplo *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "taplo *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "ls *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "ls *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "find *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "find *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "find * -exec*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "find * -exec*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "find * -delete*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "find * -delete*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "grep *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "grep *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "rg *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "rg *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "head *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "head *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "tail *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "tail *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "wc *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "wc *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "cat *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "cat *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "sed -i*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "sed -i*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "tee *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "tee *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "cp *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "cp *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git add*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git add*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git commit*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git commit*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git push*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git push*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git merge*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git merge*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git rebase*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git rebase*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git reset*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git restore*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git restore*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git stash*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git stash*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git checkout*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git checkout*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git apply*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git apply*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git worktree*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git worktree*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git branch*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git branch*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_report",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_cancel",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_reply",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_status",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "acp_run",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "interview_submit_state",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "wait_for_user",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "marketplace_inspect",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "marketplace_manage",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "context7_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "gh_grep_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "otel_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "browser",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "browser",
+          "effect": "deny"
+        }
+      ]
+    },
+    "warden": {
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.example",
+          "effect": "allow"
+        },
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "read",
+          "resource": "config/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "**/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls-private/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls/server/**",
+          "effect": "deny"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "list",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "podman",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "podman-fedora-rootless",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "container-hardening",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "container-scanning",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "docker-compose",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "linux-hardening",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "linux-administration",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "bash-linux",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "secret-hygiene",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "secrets-management",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "opentelemetry",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "ai-agent-security",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "mcp-server-security",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "k8s-security-policies",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "gh-cli",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "project-manager-backlog",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "ponytail",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "caveman",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "LICENSE",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "CONTRIBUTING.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "CODE_OF_CONDUCT.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/LICENSE",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/CONTRIBUTING.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/CODE_OF_CONDUCT.md",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "podman-compose.yml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "config/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "services/db/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "services/otel/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "scripts/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".githooks/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".megalinter.yaml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".yamllint",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".markdownlint.yaml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".editorconfig",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".gitignore",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "Makefile",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "VERSION",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*.example",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".tools/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".opencode/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "opencode.jsonc",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "skills-lock.json",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": ".github/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/.github/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/podman-compose.yml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/config/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/services/db/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/services/otel/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/scripts/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/.githooks/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/.megalinter.yaml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/.yamllint",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/.markdownlint.yaml",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/.editorconfig",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/.gitignore",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/Makefile",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/VERSION",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/*.example",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/.tools/**",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/opencode.jsonc",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "worktrees/**/skills-lock.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "LICENSE",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "CONTRIBUTING.md",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "CODE_OF_CONDUCT.md",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/LICENSE",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/CONTRIBUTING.md",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/CODE_OF_CONDUCT.md",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "podman-compose.yml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "config/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "services/db/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "services/otel/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "scripts/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".githooks/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".megalinter.yaml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".yamllint",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".markdownlint.yaml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".editorconfig",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".gitignore",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "Makefile",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "VERSION",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "*.example",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".tools/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".opencode/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "opencode.jsonc",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "skills-lock.json",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": ".github/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/.github/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/podman-compose.yml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/config/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/services/db/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/services/otel/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/scripts/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/.githooks/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/.megalinter.yaml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/.yamllint",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/.markdownlint.yaml",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/.editorconfig",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/.gitignore",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/Makefile",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/VERSION",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/*.example",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/.tools/**",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/opencode.jsonc",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "worktrees/**/skills-lock.json",
+          "effect": "allow"
+        },
+        {
+          "action": "apply_patch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "apply_patch",
+          "resource": ".github/**",
+          "effect": "allow"
+        },
+        {
+          "action": "apply_patch",
+          "resource": "worktrees/**/.github/**",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "cd *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "cd *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git status*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git log*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git diff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git show*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git rev-parse*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*git ls-files*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task list*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task list*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task view*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task view*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task 3*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task 3*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*backlog task 4*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "*backlog task 4*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "pytest*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/ruff*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/ruff*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "ruff *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "ruff *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "pyright*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": ".venv/bin/python*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": ".venv/bin/python*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "python3*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "python3*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "uv sync*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "uv sync*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "uv run*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "uv run*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "uv lock*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "uv lock*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "shellcheck *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "shellcheck *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "bash -n *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "bash -n *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "bats *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "bats *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "yamllint *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "yamllint *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "taplo *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "taplo *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "ls *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "ls *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "find *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "find *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "find * -exec*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "find * -exec*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "find * -delete*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "find * -delete*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "grep *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "grep *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "rg *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "rg *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "head *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "head *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "tail *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "tail *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "wc *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "wc *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "cat *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "cat *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "scripts/*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "scripts/*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "podman *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "podman *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "podman-compose *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "podman-compose *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "curl *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "curl *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "openssl *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "openssl *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "ss *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "ss *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "stat *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "stat *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "jq *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "jq *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "awk *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "awk *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "sed *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "sed *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "sed -i*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "sed -i*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "chmod +x *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "chmod +x *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "mkdir *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "mkdir *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "touch *",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "touch *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "tee *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "tee *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "cp *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "cp *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git add*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git add*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git commit*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git commit*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git push*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git push*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git merge*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git merge*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git rebase*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git rebase*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git reset*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git reset*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git restore*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git restore*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git stash*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git stash*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git checkout*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git checkout*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git apply*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git apply*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git worktree*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git worktree*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "git branch*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "git branch*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_report",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_cancel",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_reply",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task_status",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "acp_run",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "interview_submit_state",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "wait_for_user",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "marketplace_inspect",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "marketplace_manage",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "context7_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "gh_grep_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "otel_*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "browser",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "browser",
+          "effect": "deny"
+        }
+      ]
     }
   }
 }
