@@ -163,8 +163,8 @@ Details und Prüfungen: [`quality.md`](quality.md).
 Die folgende Tabelle ist für dieses Projekt verbindlich und die kanonische
 Rollen-Tabelle: Der Commit-Hook
 `.githooks/hooks/commit-msg/060-role-write-scope` setzt sie technisch durch. Die
-Berechtigungen der Agenten in `.opencode/oh-my-opencode-slim.json` sind die
-Laufzeit-Sicht davon und dürfen bewusst enger oder breiter sein; Abweichungen
+Laufzeit-Sicht liegt in `opencode.jsonc` unter
+`agents.<id>.permissions` und darf bewusst enger oder breiter sein; Abweichungen
 werden in diesem Abschnitt dokumentiert.
 
 | Rolle | Schreibrecht | Agent |
@@ -193,18 +193,18 @@ werden in diesem Abschnitt dokumentiert.
 - Die Beispiel-Vorlage der Umgebungsdatei ist derzeit nicht im Repository
   versioniert (versioniert ist `config/env-template` unter `config/`); deshalb
   führt der Hook sie nicht. Die Laufzeit-Berechtigungen in
-  `.opencode/oh-my-opencode-slim.json` erlauben dem `warden` weiterhin jede
-  `*.example`-Datei; bei künftiger Versionierung wird der Eintrag in Tabelle und
-  Hook ergänzt.
+  `opencode.jsonc` (`agents.warden.permissions`) erlauben dem `warden` weiterhin
+  jede `*.example`-Datei; bei künftiger Versionierung wird der Eintrag in
+  Tabelle und Hook ergänzt.
 - Die echte lokale Secrets-Datei bleibt git-ignoriert und ist für Agenten
   read-denied.
 - `.opencode/` gehört `warden`, weil die projektlokale oh-my-opencode-Konfiguration
   dort versioniert wird.
 - Offene Abweichungen zwischen Hook und Laufzeit-Sicht:
-  - `.opencode`-`warden` darf zusätzlich `.github/**` schreiben (der Hook nur
+  - Der Laufzeit-`warden` darf zusätzlich `.github/**` schreiben (der Hook nur
     `.github/workflows/` und `.github/dependabot.yml`) sowie `services/db/**`
     und `services/otel/**`, die der Hook für `warden` nicht kennt.
-  - `.opencode`-`smith` darf mehr als der Hook: neben `services/`,
+  - Der Laufzeit-`smith` darf mehr als der Hook: neben `services/`,
     `pyproject.toml` und `uv.lock` auch `src/`, `crates/`, `Cargo.toml`,
     `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`,
     `tsconfig.*.json`, `eslint.config.js` und `.prettierrc.json`.
@@ -215,9 +215,9 @@ Die Schreibhoheit wird durch die Werkzeuge `edit`/`write` und den Commit-Hook
 durchgesetzt, nicht durch `bash`. `bash` ist deshalb eine eigene Grenze, die
 separat gehärtet wird.
 
-Alle Rollen-Blöcke in `.opencode/oh-my-opencode-slim.json` – `orchestrator`,
-`judge`, `prover`, `smith` und `warden` – nutzen Default-Deny mit Allowlist
-(`"*": "deny"` plus Allows).
+Die nativen Agenten-Permissions in `opencode.jsonc`
+(`agents.<id>.permissions`) für `orchestrator`, `judge`, `prover`, `smith` und
+`warden` nutzen Default-Deny mit gezielten Allows.
 
 Voraussetzung war ein Host-Reload: Vor dem Reload sperrte die
 Default-Deny-Struktur in Subagenten-Sitzungen alle Shell-Kommandos; nach dem
