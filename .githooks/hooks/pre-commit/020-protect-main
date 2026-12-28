@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Linting: shellcheck .githooks/hooks/pre-commit/020-protect-main
+# Testing: bats tests/unit/test_doctor_and_hooks.bats
+# Frameworks: shellcheck, bats
+#
+# Verhindert direkte Commits auf `main`. Merge-Commits aus `git merge`
+# (MERGE_HEAD) bleiben erlaubt; auf Feature-Branches ist der Hook wirkungslos.
+set -euo pipefail
+
+branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+if [ "${branch}" != "main" ]; then
+  exit 0
+fi
+
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+  exit 0
+fi
+
+printf '[protect-main] Direkte Commits auf "main" sind blockiert.\n' >&2
+printf '[protect-main] Bitte in einem Worktree auf einem Feature-Branch arbeiten\n' >&2
+printf '[protect-main] und die Arbeit lokal mit "git merge --no-ff" oder per\n' >&2
+printf '[protect-main] Pull Request integrieren.\n' >&2
+exit 1

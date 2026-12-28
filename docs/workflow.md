@@ -6,27 +6,48 @@ Der Haupt-Checkout bleibt auf `main`. Jede Aufgabe wird in einem isolierten
 Worktree unter `worktrees/<slug>/` auf einem eigenen Feature-Branch bearbeitet.
 Das Projekt wird zusätzlich als öffentliches GitHub-Repository unter
 `https://github.com/mc-chaos/Verteiltertaschenrechner-Python` veröffentlicht;
-die Integration bleibt lokal.
+die Integration erfolgt über Branch und Pull Request oder lokal per Merge.
 
 ```bash
 # Worktree anlegen (Beispiel)
 git worktree add worktrees/task-02-shared-core -b feature/TASK-02-shared-core
 ```
 
-- `main` ist geschützt. `.githooks/hooks/pre-push/010-prevent-main-push` blockiert
-  jeden Push auf `refs/heads/main` und verweist auf den lokalen Merge. Einzige
-  Ausnahme ist der unten dokumentierte Veröffentlichungs-Push mit `--no-verify`.
-- Feature-Branches folgen dem Muster `feature/TASK-<nr>-<slug>`.
+- `main` ist geschützt. Direkte Pushes auf `refs/heads/main` blockieren die
+  GitHub-Branch-Protection und `.githooks/hooks/pre-push/010-prevent-main-push`.
+  Direkte Commits auf lokalen `main` lehnt
+  `.githooks/hooks/pre-commit/020-protect-main` ab; Merge-Commits aus
+  `git merge` (mit `MERGE_HEAD`) bleiben erlaubt.
+- Push ist Teil des normalen Workflows; eine gesonderte Freigabe des Menschen
+  ist nicht erforderlich. Änderungen gehen trotzdem immer über einen Branch
+  und einen Pull Request gegen `main`.
+- Feature-Branches folgen dem Muster `feature/TASK-<nr>-<slug>`, PR-Zweige
+  `release/<name>`.
 - `worktrees/` ist git-ignoriert und bleibt unter der Git-Wurzel.
+
+## Synchronisation mit origin/main
+
+Der lokale `main` wird regelmäßig mit `origin/main` synchronisiert – spätestens
+zum Abschluss eines Epics oder Meilensteins.
+
+Pflicht-Prüfpunkt vor dem Start eines neuen Meilensteins:
+
+```bash
+git fetch origin
+git rev-list --left-right --count origin/main...main
+```
+
+Die Ausgabe muss `0	0` liefern (zwei durch Tab getrennte Nullen). Andernfalls
+zuerst die ausstehenden lokalen Commits über einen Branch (`release/<name>`) und
+einen Pull Request nach `origin/main` bringen, den PR nach grünen Checks mergen
+und lokal `git pull --ff-only origin main` ausführen, bevor neue Arbeit beginnt.
 
 ## Veröffentlichen (öffentliches GitHub-Remote)
 
-Das öffentliche Remote dient ausschließlich der Veröffentlichung. Die
-Integration bleibt lokal (siehe Merge-Gate). Für `origin/main` gilt
-[ADR-008](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md):
+Das öffentliche Remote ist das Ziel des normalen Branch-und-PR-Workflows. Für
+`origin/main` gilt [ADR-008](adr/ADR-008-github-security-automation-und-pr-veroeffentlichung.md):
 Der Pull-Request-Weg ist der Regelweg. ADR-008 wird nicht umgeschrieben (ADRs
-sind unveränderlich) und gilt für den PR-Weg weiter; die in `AGENTS.md` benannte
-Direkt-Push-Ausnahme wird hier dokumentiert.
+sind unveränderlich).
 
 - Einmalig in der Git-Wurzel das Remote anlegen:
 
@@ -34,23 +55,11 @@ Direkt-Push-Ausnahme wird hier dokumentiert.
   git remote add origin https://github.com/mc-chaos/Verteiltertaschenrechner-Python.git
   ```
 
-- Benannte Ausnahme (AGENTS.md), nur auf ausdrückliche Anweisung des Menschen:
-  Nach grünem Merge nach `main` darf der aktuelle Stand von `main` direkt
-  veröffentlicht werden, wenn der Mensch die Veröffentlichung anordnet:
+- Direkte Pushes auf `main` sind verboten (GitHub-Branch-Protection und
+  `.githooks/hooks/pre-push/010-prevent-main-push`); es gibt keine
+  `--no-verify`-Ausnahme mehr.
 
-  ```bash
-  git push --no-verify origin main
-  ```
-
-  Begründung des Bypasses: `.githooks/hooks/pre-push/010-prevent-main-push`
-  schützt `main` vor versehentlichen Pushes. Die Veröffentlichung ist ein
-  bewusster, vom Menschen angeordneter Vorgang, der in `AGENTS.md` ausdrücklich
-  als Ausnahme zum PR-Weg benannt ist. Ohne ausdrückliche Anweisung des Menschen
-  findet kein Push statt.
-
-- Regelweg per Pull Request (gemäß ADR-008, ebenfalls nur auf Anweisung des
-  Menschen): Branch von `main` anlegen, pushen und einen PR gegen `main` öffnen;
-  nach grünen Checks als Merge-Commit integrieren.
+- Regelweg per Pull Request (Push ist Teil des normalen Workflows):
 
   ```bash
   git switch -c release/<name> main
@@ -89,8 +98,11 @@ Ein Feature wird erst nach folgenden Bedingungen integriert:
 
 1. Alle Tests und Qualitätsschranken sind grün.
 2. Review ist abgeschlossen.
-3. Der Merge erfolgt lokal mit `git merge --no-ff`, damit die Task-Historie
-   sichtbar bleibt.
+3. Die Integration erfolgt lokal mit `git merge --no-ff` auf `main` oder über
+   einen gemergten Pull Request gegen `main`; die Task-Historie bleibt über den
+   Merge-Commit sichtbar. Direkte Commits auf `main` lehnt
+   `.githooks/hooks/pre-commit/020-protect-main` ab; Merge-Commits aus
+   `git merge` bleiben zulässig.
 
 ```bash
 git switch main
