@@ -4,8 +4,9 @@ Diese Datei ergänzt globale Agenten-Anweisungen. Sie gilt für **alle Agenten**
 und Mitwirkende in diesem Repository. Einstieg für Menschen:
 [README.md](README.md).
 
-`AGENTS.md` ist die **Single Source of Truth** für Projektrichtlinien. Die
-vollständigen, thematisch getrennten Regeln liegen unter
+`AGENTS.md` ist die **Single Source of Truth** für Projektrichtlinien.
+[`CLAUDE.md`](CLAUDE.md) ist nur der schlanke Einstieg und dupliziert diese
+Regeln nicht. Die vollständigen, thematisch getrennten Regeln liegen unter
 [`docs/index.md`](docs/index.md).
 
 ## Einstieg (Anker-Kette)
@@ -30,11 +31,13 @@ vollständigen, thematisch getrennten Regeln liegen unter
 
 **Diese Regel steht vor allen anderen. Sie hat Vorrang.**
 
-Der Orchestrator — auch Projekt-Leiter genannt — schreibt **ausschließlich
-`AGENTS.md`**, die Bus-Ablage `.bus/**` und den Backlog (`backlog/**` über die
-`backlog`-CLI). Keine Quelldatei, keinen Test, kein Dokument, keine
-Konfiguration, keinen Hook, kein Votum. Ein Codemap-Werkzeug wie in der Vorlage
-gibt es in diesem Projekt nicht.
+Der Orchestrator — auch Projekt-Leiter genannt — schreibt **direkt
+ausschließlich `AGENTS.md`** und die Bus-Ablage `.bus/**`
+(Laufzeitzustand). Den Backlog (`backlog/**`) pflegt er ausschließlich über
+die `backlog`-CLI beziehungsweise `scripts/backlog.sh`; die dadurch
+entstehenden Commits unter `backlog/` erlaubt der Rollen-Hook. Keine
+Quelldatei, keinen Test, kein Dokument, keine Konfiguration, keinen Hook,
+kein Votum.
 
 Für jede andere Änderung gibt es einen Subagenten. Der Orchestrator verteilt,
 routet, prüft den Status und integriert. Er implementiert nicht, er korrigiert
@@ -58,28 +61,41 @@ bleiben gesperrt, und der Hook prüft zusätzlich den `Role:`-Trailer.
 | Backlog lesen und pflegen (Task anlegen, bearbeiten, Status setzen) | `backlog`, `scripts/backlog.sh` |
 | Den Menschen fragen | — |
 
-Das ist die vollständige Liste.
+Das ist die vollständige Liste. Direkt schreibt der Orchestrator nur
+`AGENTS.md` und die Bus-Ablage `.bus/**` (Laufzeitzustand); `backlog/` pflegt
+er ausschließlich über die CLI (`backlog` beziehungsweise `scripts/backlog.sh`).
+Alle anderen Dateien gehören Lanes.
 
 ### Der Orchestrator führt nur Git und Backlog aus
 
-Der Orchestrator hat **keine freie Shell**. Seine native Allowlist umfasst
-Git-Befehle für Status, Diff, Log, Branches, Worktrees und Merge sowie die
-Backlog-CLI (`backlog …`, `scripts/backlog.sh …`). Alles andere geht an
-`fast-generic`, der `bash` hat, aber kein `edit` und kein `write` — er kann
-also Befehle ausführen, aber keine Datei schreiben. Prüfläufe beauftragt der
+Der Orchestrator hat **keine freie Shell**. Seine native Allowlist im Block
+`orchestrator` von `opencode.jsonc` umfasst:
+
+- **Git:** `git worktree`, `git merge`, `git branch`, `git status`,
+  `git log`, `git diff`, `git show`, `git rev-parse`, `git ls-files`.
+- **Backlog-CLI:** `backlog task list`, `backlog task view`,
+  `backlog milestone list`, `backlog …` und `scripts/backlog.sh …`.
+
+Alles andere geht an `fast-generic`, der `bash` hat, aber kein `edit` und kein
+`write` — er kann also Befehle ausführen, aber keine Datei schreiben.
+Dateiänderungen, Commits, Pushes und Aufräumarbeiten nach dem Merge (Worktree
+entfernen/prunen, Branch löschen) delegiert der Orchestrator an die zuständige
+Lane; direkt nutzt er nur die freigegebenen Befehle. Prüfläufe beauftragt der
 Orchestrator bei `fast-generic` oder `validator` und liest deren Antwort.
 
 | Tätigkeit | Wer |
 | --- | --- |
-| Git: Status, Diff, Log, Branches, Worktrees, Merge | Orchestrator |
+| Git: Status, Diff, Log, Show, Rev-parse, Ls-files, Worktree, Branch, Merge | Orchestrator (nur freigegebene Befehle) |
 | Status abfragen (`backlog task list --plain`) | Orchestrator |
 | Backlog pflegen (`backlog`, `scripts/backlog.sh`) | Orchestrator |
 | Prüfläufe (`pytest`, `bats`, Linter) | `fast-generic`, `validator` |
+| Dateiänderungen, Commits, Pushes, Merge-Aufräumarbeiten | zuständige Lane |
 | Datei schreiben | die zuständige Rolle, nie der Orchestrator |
 
-Der Orchestrator führt Git und die Backlog-CLI aus; für alles andere ist er auf
-die Rückmeldung angewiesen. Das ist kein Mangel, sondern die Rolle: Der
-Orchestrator verteilt und routet, die Ausführung ist eine eigene Rolle.
+Der Orchestrator führt die freigegebenen Git-Befehle und die Backlog-CLI aus;
+für alles andere ist er auf die Rückmeldung angewiesen. Das ist kein Mangel,
+sondern die Rolle: Der Orchestrator verteilt und routet, die Ausführung ist
+eine eigene Rolle.
 
 **Warum nur Git und Backlog-CLI:** Eine pauschale Freigabe würde dem
 Orchestrator erlauben, mit `echo > datei` oder `sed -i` Dateien zu schreiben
@@ -131,9 +147,11 @@ einer neu gestarteten Sitzung (Hintergrund und Beispiele in
 
 ### Worktrees und Git
 
-Der Orchestrator schreibt Inhalte nur in `AGENTS.md` und `.bus/**`; die
-Git-Verwaltung (Worktree, Branch, Merge) darf er selbst ausführen. Commits und
-Prüfläufe erfolgen nach dem Workflow in [docs/workflow.md](docs/workflow.md).
+Der Orchestrator schreibt Inhalte direkt nur in `AGENTS.md` und `.bus/**`;
+den Backlog pflegt er über die CLI. Git-Befehle nutzt er nur im Rahmen der
+Allowlist; Dateiänderungen, Commits, Pushes und Aufräumarbeiten nach dem Merge
+delegiert er an die zuständige Lane. Prüfläufe erfolgen nach dem Workflow in
+[docs/workflow.md](docs/workflow.md).
 
 Für eine Änderung an `AGENTS.md` gilt:
 
@@ -141,11 +159,12 @@ Für eine Änderung an `AGENTS.md` gilt:
    Muster `feature/TASK-<nr>-<slug>` unter `worktrees/<slug>/`.
 2. Er schreibt `AGENTS.md` **in diesem Worktree**.
 3. Er prüft den Diff, lässt mit `Role: orchestrator` committen und integriert
-   mit `git merge --no-ff` oder über einen Pull Request.
+   mit `git merge --no-ff` oder über einen Pull Request; die Aufräumarbeiten
+   nach dem Merge delegiert er an die zuständige Lane.
 
 Kann er `AGENTS.md` im Worktree nicht schreiben (zum Beispiel wegen einer
 Pfad-Berechtigung), ändert er die Datei im Haupt-Checkout, legt dort einen
-Branch an, committet und mergt `--no-ff`; er meldet die Abweichung im
+Branch an, lässt committen und mergt `--no-ff`; er meldet die Abweichung im
 Abschlussbericht.
 
 Für jede andere Datei gilt unverändert: Worktree und Branch gehören zur Rolle,
@@ -239,8 +258,9 @@ Deshalb wird sie an drei Stellen erzwungen:
    `agents.orchestrator.permissions` `deny` auf Schreibwerkzeuge außer `edit`
    und `write` auf `AGENTS.md` und `.bus/**`, `deny` auf `backlog/` für
    direkte Dateizugriffe und eine eingeschränkte Bash-Allowlist (Git-Befehle
-   für die Verwaltung, `backlog`-CLI). Das ist die einzige nicht umgehbare
-   Schranke und muss in der Umgebung eingerichtet werden, nicht im Projekt.
+   für Status/Diff/Log/Show/Rev-parse/Ls-files, Worktree/Branch/Merge sowie
+   `backlog`-CLI). Das ist die einzige nicht umgehbare Schranke und muss in
+   der Umgebung eingerichtet werden, nicht im Projekt.
 
 ### Kontext sparsam halten
 
@@ -319,7 +339,7 @@ selbst steht immer im Task.
 Der Orchestrator transkribiert kein Votum in den Chat. Er prüft über die
 Backlog-CLI, ob alle Voten vorliegen, und routet.
 
-## Rules for This Agent
+## Regeln für diesen Agenten (Rules for This Agent)
 
 - Verbindliche Grundprinzipien: [docs/principles.md](docs/principles.md).
 - **Ablage von Quellcode:** Source-Code wird grundsätzlich unter `services/**`
@@ -384,18 +404,24 @@ Backlog-CLI, ob alle Voten vorliegen, und routet.
   Orchestrator-Sitzung ein `/compact` per Bus bestellen: `bus_send` an
   `opencode-slim-test` mit `kind: task`, `subject: "Bestellung: /compact"`,
   `state: submitted`, `refs: {"project": "<eigene Projekt-ID>"}` und einem kurzen
-  Grund im Text. Der Bus-Watcher im Workroot erkennt dieses Muster und löst die
-  Kompression aus; ein eigenes Werkzeug gibt es nicht. Die Antwort ist ein Event
-  (`completed` heißt gesendet, nicht ausgeführt).
+  Grund im Text. Der Bus-Watcher (`.opencode/plugins/bus-watcher/`) beobachtet
+  das eigene Bus-Postfach, stellt neue Nachrichten als Prompt in die Sitzung zu
+  und erkennt `/compact`-Bestellungen am Muster; für eine Bestellung ruft er
+  die Sitzungs-API auf. Ein eigenes Werkzeug gibt es nicht. Die Antwort ist ein
+  Event (`completed` heißt angefordert, nicht bestätigt ausgeführt); Marker
+  unter `.bus/delivered/` verhindern Doppelzustellung, der Bus-Cursor bleibt
+  beim Empfänger.
 - **Council:** Abstimmungen des Council (Rundruf über den Agent-Bus an alle
   Projekte) führe ich vollständig autonom durch: Voten einsammeln, nach Mehrheit
   entscheiden, Ergebnis dokumentieren. Dafür brauche ich keine Rückfrage beim
   Menschen; das Ergebnis bleibt im Backlog nachvollziehbar.
 - **Qualitätsschranken:** `shellcheck`, `taplo`, `yamllint`, `ruff`, `pyright`,
-  `pytest`, `bats`, `bash scripts/doctor.sh` (Exit `0`) und
-  `bash scripts/check-docs.sh --strict` müssen vor dem Merge grün sein.
+  `pytest`, `bats`, `bash scripts/doctor.sh` (Exit `0`),
+  `bash scripts/check-docs.sh --strict` und
+  `bash scripts/skills-review-check.sh --strict` müssen vor dem Merge grün
+  sein.
 
-## 1. Goldene Regel: Änderungen nur über Feature-Branch und Pull Request
+## 1. Goldene Regel: Änderungen nur über Branch; Pull Request für origin/main
 
 - **Direkte Pushes auf `main` sind nicht erlaubt.**
 - Jede Arbeit — auch die kleinste — in einem eigenen **Feature-Branch** auf
@@ -412,14 +438,15 @@ git worktree add worktrees/<slug> -b feature/TASK-<nr>-<slug>
   `-m "Role: <rolle>" -m "Task: <id>"` abgeschlossen. Bricht der Hook den
   Merge-Commit ab, wird der Merge mit `git commit` samt Trailern nachgezogen
   statt erneut zu mergen.
-- **Remote:** Das Projekt liegt auf GitHub
+- **Lokale Integration:** Nach grünen Checks ist die Integration lokal mit
+  `git merge --no-ff` auf `main` zulässig; die Task-Historie bleibt über den
+  Merge-Commit sichtbar. Ein lokaler Merge ersetzt keinen Pull Request zum
+  Remote.
+- **Pull Request für das Remote:** Das Projekt liegt auf GitHub
   (`https://github.com/mc-chaos/Verteiltertaschenrechner-Python`). `origin` ist
   das GitHub-Repository, `main` liegt dort, und ein Push nach `origin/main`
   läuft ausschließlich über einen Pull Request gegen `main` (`gh pr create` /
-  `gh pr merge`). Ein lokaler Merge ersetzt keinen Pull Request zum Remote.
-- **Lokale Integration:** Nach grünen Checks ist die Integration lokal mit
-  `git merge --no-ff` auf `main` oder über einen gemergten Pull Request gegen
-  `main` zulässig; die Task-Historie bleibt über den Merge-Commit sichtbar.
+  `gh pr merge`).
 - **Synchronisation mit `origin/main`:** Lokaler `main` wird regelmäßig mit
   `origin/main` synchronisiert – spätestens zum Abschluss eines Epics oder
   Meilensteins. Pflichtprüfung vor dem Start eines neuen Meilensteins:
@@ -522,14 +549,21 @@ Details: [docs/security.md](docs/security.md).
   `.github/copilot/` versionieren. Lokale LLM-Konfiguration ist **nicht
   portabel**: Sie steht in `.gitignore` und bleibt auf dem jeweiligen Rechner.
 - **Ausnahmen in `.opencode/`:** Versioniert werden ausschließlich
-  `.opencode/oh-my-opencode-slim.json` und das Verzeichnis
-  `.opencode/oh-my-opencode-slim/` (projektlokale oh-my-opencode-Konfiguration).
-  Alle übrigen Inhalte unter `.opencode/` bleiben ignoriert; die Ausnahmen
-  stehen in `.gitignore` als Negationen hinter dem Muster `.opencode/*`, damit
-  sie greifen. `.opencode/` gehört schreibrechtlich zu `warden`.
-- Versioniert werden nur portable Dateien: `AGENTS.md`, `.agents/`, die
-  projektlokale oh-my-opencode-Konfiguration unter `.opencode/`,
-  `opencode.jsonc` und `skills-lock.json`.
+  `.opencode/oh-my-opencode-slim.json`, das Verzeichnis
+  `.opencode/oh-my-opencode-slim/` (projektlokale oh-my-opencode-Konfiguration)
+  und `.opencode/plugins/` (OpenCode-Plugins, darunter der Bus-Watcher
+  `.opencode/plugins/bus-watcher/`). Alle übrigen Inhalte unter `.opencode/`
+  bleiben ignoriert; die Ausnahmen stehen in `.gitignore` als Negationen hinter
+  dem Muster `.opencode/*`, damit sie greifen. `.opencode/` gehört
+  schreibrechtlich zu `warden`.
+- Der **Bus-Watcher** (`.opencode/plugins/bus-watcher/`) beobachtet das eigene
+  Bus-Postfach, stellt neue Nachrichten als Prompt in die Sitzung zu (Queue)
+  und erkennt `/compact`-Bestellungen am Muster; diese führt er über die
+  Sitzungs-API aus. Marker unter `.bus/delivered/` verhindern
+  Doppelzustellung, der Bus-Cursor bleibt beim Empfänger.
+- Versioniert werden nur portable Dateien: `AGENTS.md`, `CLAUDE.md`,
+  `.agents/`, die projektlokale oh-my-opencode-Konfiguration und
+  `.opencode/plugins/`, `opencode.jsonc` sowie `skills-lock.json`.
 - Die OpenCode-Konfiguration des Projekts liegt in `opencode.jsonc` im
   Wurzelverzeichnis und wird versioniert. Sie enthält keine Zugangsdaten.
   Details: [docs/lsp.md](docs/lsp.md). Die native Sicht der Berechtigungen
@@ -540,10 +574,14 @@ Details: [docs/security.md](docs/security.md).
   verwenden, damit die Ausnahmen greifen: Ein ignoriertes Verzeichnis betritt
   Git nicht, Negationen darin wären wirkungslos.
 - **Skills pflegen:** Jeder Skill ist in `skills-lock.json` mit Quelle und
-  Commit gepinnt und wird vor der Nutzung einem Security-Review unterzogen.
-  Ein Review-Register und ein automatischer Abgleich werden mit TASK-50
-  nachgezogen; bis dahin gilt: keine neuen Fremd-Skills ohne Review-Nachweis,
-  und kein Skill darf Gates, Hooks oder Schreibhoheit aushebeln.
+  Commit gepinnt (lokale Skills ohne Upstream-Eintrag sind dort gesondert
+  geführt). Jeder Fremd-Skill unter `.agents/skills/` hat einen Eintrag im
+  Review-Register [docs/skills-review.md](docs/skills-review.md) mit Herkunft,
+  Lizenz, Hash und Status; ein Skill ohne Eintrag wird nicht genutzt. Ändert
+  sich der Hash, ist ein neuer Review nötig.
+  `scripts/skills-review-check.sh --strict` prüft das Register gegen
+  `skills-lock.json`. Kein Skill darf Gates, Hooks oder Schreibhoheit
+  aushebeln.
 - Unvermeidbare Ausnahmen im Pull Request begründen.
 
 ## 4. Sprache und Dokumentation
@@ -648,7 +686,9 @@ Details: [docs/security.md](docs/security.md).
   `.venv/bin/ruff check .`, `.venv/bin/ruff format --check .`,
   `.venv/bin/pyright`, `.venv/bin/pytest tests/unit -q`, `shellcheck`,
   `taplo check pyproject.toml uv.toml`, `yamllint .`, `bats`,
-  `bash scripts/check-docs.sh --strict` und `bash scripts/doctor.sh` (Exit `0`).
+  `bash scripts/check-docs.sh --strict`,
+  `bash scripts/skills-review-check.sh --strict` und `bash scripts/doctor.sh`
+  (Exit `0`).
 - **Aufgabenverwaltung:** [docs/task-management.md](docs/task-management.md).
   Aufgaben werden über die `backlog`-CLI in `backlog/tasks/` geführt, nicht in
   dieser Datei.
@@ -707,41 +747,43 @@ Details: [docs/security.md](docs/security.md).
 Aufgaben werden über die `backlog`-CLI in `backlog/tasks/` geführt, nicht in
 dieser Datei. Details: [docs/task-management.md](docs/task-management.md).
 
-Der Orchestrator darf `backlog …`, `scripts/backlog.sh …` und `git log`
-selbst ausführen und den Backlog ausschließlich über die CLI bzw.
-`scripts/backlog.sh` pflegen (der Rollen-Hook erlaubt dafür Commits unter
-`backlog/`). Im Haupt-Checkout gilt der tägliche Branch `backlog/<YYYY-MM-DD>`
-mit dem Trailer `Role: backlog`; in verknüpften Worktrees ist `backlog/` durch
-`.githooks/hooks/pre-commit/080-backlog-worktree` gesperrt. Dateien schreibt
-der Orchestrator sonst nur `AGENTS.md` und den Agent-Bus (`.bus/`); ein
-direkter `edit`/`write`-Zugriff auf `backlog/` besteht nicht.
+Der Orchestrator darf die freigegebenen Git-Befehle und die Backlog-CLI
+(`backlog …`, `scripts/backlog.sh …`) selbst ausführen und den Backlog
+ausschließlich über die CLI bzw. `scripts/backlog.sh` pflegen (der Rollen-Hook
+erlaubt dafür Commits unter `backlog/`). Im Haupt-Checkout gilt der tägliche
+Branch `backlog/<YYYY-MM-DD>` mit dem Trailer `Role: backlog`; in verknüpften
+Worktrees ist `backlog/` durch
+`.githooks/hooks/pre-commit/080-backlog-worktree` gesperrt. Direkt schreibt der
+Orchestrator nur `AGENTS.md` und den Agent-Bus (`.bus/`); ein direkter
+`edit`/`write`-Zugriff auf `backlog/` besteht nicht.
 
 ### Code-Stil (verbindlich)
 
-**Code style**
+**Codestil**
 
-- Functions: 4-20 lines. Split if longer.
-- Files: under 500 lines. Split by responsibility.
-- One thing per function, one responsibility per module (SRP).
-- Names: specific and unique. Avoid `data`, `handler`, `Manager`.
-  Prefer names that return <5 grep hits in the codebase.
-- Types: explicit. No `Any`, no untyped functions (Pyright `strict` in
-  `pyproject.toml`).
-- No code duplication. Extract shared logic into a function/module; gemeinsame
-  Logik lebt in `services/shared/`.
-- Early returns over nested ifs. Max 2 levels of indentation.
-- Exception messages must include the offending value and expected shape;
+- Funktionen: 4–20 Zeilen. Länger aufteilen.
+- Dateien: unter 500 Zeilen. Nach Verantwortlichkeit aufteilen.
+- Eine Sache je Funktion, eine Verantwortlichkeit je Modul (SRP).
+- Namen: spezifisch und eindeutig. `data`, `handler`, `Manager` vermeiden.
+  Bevorzuge Namen mit weniger als 5 Treffern im Repository.
+- Typen: explizit. Kein `Any`, keine untypisierten Funktionen (Pyright
+  `strict` in `pyproject.toml`).
+- Keine Code-Duplizierung. Gemeinsame Logik in eine Funktion bzw. ein Modul
+  auslagern; gemeinsame Logik lebt in `services/shared/`.
+- Frühe Returns statt verschachtelter `if`s. Höchstens 2
+  Verschachtelungsebenen.
+- Fehlermeldungen nennen den fehlerhaften Wert und die erwartete Form;
   Meldungen auf Deutsch.
 
-**Comments**
+**Kommentare**
 
-- Keep your own comments. Don't strip them on refactor - they carry intent
-  and provenance.
-- Write WHY, not WHAT. Skip `# increment counter` above `i += 1`.
+- Eigene Kommentare behalten. Beim Refactoring nicht entfernen – sie tragen
+  Absicht und Herkunft.
+- Warum schreiben, nicht was. Kein `# Zähler erhöhen` über `i += 1`.
 - Docstrings auf öffentlichen Funktionen im Google-Stil: Zweck plus ein
   Anwendungsbeispiel (siehe [docs/principles.md](docs/principles.md)).
-- Reference issue numbers or commit SHAs when a line exists because of a
-  specific bug or upstream constraint.
+- Issue-Nummern oder Commit-SHAs referenzieren, wenn eine Zeile wegen eines
+  konkreten Bugs oder einer Upstream-Beschränkung existiert.
 
 **Tests**
 
@@ -749,37 +791,41 @@ direkter `edit`/`write`-Zugriff auf `backlog/` besteht nicht.
   Ebenen: `.venv/bin/pytest tests/integration`, `tests/e2e` über
   `scripts/run-e2e.sh`, `tests/robot` optional; siehe
   [docs/testing.md](docs/testing.md)).
-- Every new function gets a test. Bug fixes get a regression test.
-- Mock external I/O (API, DB, filesystem) with named fake classes, not
-  inline stubs.
-- Tests must be F.I.R.S.T: fast, independent, repeatable, self-validating,
-  timely.
+- Jede neue Funktion bekommt einen Test. Bugfixes bekommen einen
+  Regressionstest.
+- Externe Ein-/Ausgaben (API, DB, Dateisystem) mit benannten Fake-Klassen
+  mocken, nicht mit Inline-Stubs.
+- Tests sind F.I.R.S.T.: schnell, unabhängig, wiederholbar, selbstprüfend,
+  rechtzeitig.
 
-**Dependencies**
+**Abhängigkeiten**
 
-- Inject dependencies through constructor/parameter, not global/import.
-- Wrap third-party libs behind a thin interface owned by this project.
+- Abhängigkeiten über Konstruktor/Parameter injizieren, nicht über globale
+  Zustände oder Importe.
+- Drittbibliotheken hinter einer schlanken, projekteigenen Schnittstelle
+  kapseln.
 
-**Structure**
+**Struktur**
 
-- Follow the framework's convention (FastAPI/Python 3.12, `services/`,
+- Der Konvention des Frameworks folgen (FastAPI/Python 3.12, `services/`,
   `tests/`).
-- Prefer small focused modules over god files.
-- Predictable paths: `services/<komponente>/`, `tests/unit`, `tests/integration`.
+- Kleine, fokussierte Module statt großer Dateien bevorzugen.
+- Vorhersehbare Pfade: `services/<komponente>/`, `tests/unit`,
+  `tests/integration`.
 
-**Formatting**
+**Formatierung**
 
-- Use the language default formatter: `.venv/bin/ruff format .` und
-  `.venv/bin/ruff check .`; Konfiguration in `pyproject.toml`. Don't discuss
-  style beyond that.
+- Den Standard-Formatter der Sprache verwenden: `.venv/bin/ruff format .` und
+  `.venv/bin/ruff check .`; Konfiguration in `pyproject.toml`. Über Stil
+  darüber hinaus nicht diskutieren.
 
-**Logging**
+**Protokollierung**
 
-- Structured JSON / OpenTelemetry when logging for debugging / observability
-  (siehe [docs/observability.md](docs/observability.md)).
-- Plain text only for user-facing CLI output.
+- Strukturiertes JSON bzw. OpenTelemetry beim Logging für Debugging und
+  Observability (siehe [docs/observability.md](docs/observability.md)).
+- Klartext nur für nutzerseitige CLI-Ausgaben.
 
-## 6. Definition of Done
+## 6. Abschlusskriterien (Definition of Done)
 
 Eine Aufgabe ist erst abgeschlossen, wenn:
 
@@ -796,10 +842,10 @@ Eine Aufgabe ist erst abgeschlossen, wenn:
       `main` oder lokaler `git merge --no-ff` mit Trailern,
 - [ ] der Backlog-Task auf `Done` gesetzt ist (Epic/Story erst, wenn alle
       Kinder `Done` oder `Cancelled` sind),
-- [ ] der Feature-Branch (lokal und remote) sowie der Worktree aufgeräumt
-      sind.
+- [ ] der Feature-Branch (lokal und remote) sowie der Worktree durch die
+      zuständige Lane aufgeräumt sind.
 
-## Done means
+## Maschinell prüfbare Abschlusskriterien (Done means)
 
 Jede Zeile ist maschinell entscheidbar:
 
@@ -815,15 +861,16 @@ Jede Zeile ist maschinell entscheidbar:
   tests/unit/test_doctor_and_hooks.bats tests/unit/test_stack_up_secrets.bats`
   grün.
 - `python3 -m json.tool` für jede geänderte JSON-Konfiguration.
-- `bash scripts/doctor.sh` endet mit Exit `0` (keine Fehler) und
-  `bash scripts/check-docs.sh --strict` ohne Befund.
+- `bash scripts/doctor.sh` endet mit Exit `0` (keine Fehler),
+  `bash scripts/check-docs.sh --strict` ohne Befund und
+  `bash scripts/skills-review-check.sh --strict` ohne Warnung.
 - Ein Verhaltenswechsel liefert einen Test, der ohne die Änderung
   fehlschlägt.
 - Jede Verhaltensänderung hat eine Spezifikation oder ein Spec-Delta in den
   Spezifikationen beziehungsweise in [docs/SPECS.md](docs/SPECS.md), auf die
   der Task verweist.
 
-## Never merges without green gates
+## Kein Merge ohne grüne Gates (Never merges without green gates)
 
 - Der Merge erfolgt erst, wenn alle fünf Gate-Voten (Test, Judge, Devil,
   Review, Dokumentation) vorliegen und grün sind. Der Orchestrator prüft das
@@ -842,17 +889,17 @@ Jede Zeile ist maschinell entscheidbar:
 - Kein Merge mit ungeklärtem Widerspruch zur Spezifikation, kein Merge mit
   roten Qualitätsschranken, kein direkter Commit auf `main`, kein Push auf
   `main`, kein Force-Push und kein `--no-verify`.
-- Nach dem Merge: Worktree entfernen, `git worktree prune` ausführen,
-  Feature-Branch löschen.
+- Nach dem Merge erledigt die zuständige Lane die Aufräumarbeiten: Worktree
+  entfernen, `git worktree prune` ausführen, Feature-Branch löschen.
 
-## Maintenance matrix
+## Pflege-Matrix (Maintenance matrix)
 
 | Bereich | Pfade | Bei Änderung mitziehen |
 | --- | --- | --- |
-| Regeln | `AGENTS.md` | `docs/*.md`, `docs/agents.md`, `docs/index.md` |
+| Regeln | `AGENTS.md` | `docs/*.md`, `docs/agents.md`, `docs/index.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursorrules` |
 | Rollen/Rechte | `.githooks/`, `opencode.jsonc` | `docs/agents.md`, `docs/workflow.md`, `docs/quality.md` |
 | Dokumentation | `docs/` | `docs/index.md`, Anker-Kette, `CHANGELOG.md` |
-| Skills | `.agents/skills/` | `skills-lock.json`, `docs/suggested_skills.md`; Review-Register folgt mit TASK-50 |
+| Skills | `.agents/skills/` | `skills-lock.json`, `docs/skills-review.md`, `docs/suggested_skills.md` |
 | Skripte | `scripts/` | `docs/quality.md`, `CHANGELOG.md` |
 | Backlog | `backlog/` | `docs/task-management.md` |
 | Betrieb | `podman-compose.yml`, `services/` | `docs/architecture.md`, `docs/security.md`, `docs/observability.md` |
@@ -882,6 +929,7 @@ taplo check pyproject.toml uv.toml
 yamllint .
 bats tests/unit/test_doctor_and_hooks.bats
 bash scripts/check-docs.sh --strict
+bash scripts/skills-review-check.sh --strict
 ```
 
 ## Referenzen
@@ -906,6 +954,8 @@ bash scripts/check-docs.sh --strict
 - [docs/templates/review.md](docs/templates/review.md) — Review-Methode
 - [docs/SPECS.md](docs/SPECS.md) — Spezifikationsüberblick
 - [docs/suggested_skills.md](docs/suggested_skills.md) — installierte Skills und Herkunft
+- [docs/skills-review.md](docs/skills-review.md) — Skill-Review-Register
+- [CLAUDE.md](CLAUDE.md) — schlanker Einstieg für Claude
 
 ---
 
