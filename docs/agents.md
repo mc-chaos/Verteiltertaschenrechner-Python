@@ -52,8 +52,8 @@ Abweichungen werden in
 [workflow.md, Abschnitt Schreibhoheit](workflow.md#schreibhoheit) dokumentiert.
 
 - Der Orchestrator schreibt `AGENTS.md` und — über die `backlog`-CLI —
-  `backlog/`; sonst keine Datei. Direkte `edit`- und `write`-Zugriffe auf
-  `backlog/` sind gesperrt.
+  `backlog/`; sonst keine Datei. Direkte `edit`-, `write`- und
+  `apply_patch`-Zugriffe auf `backlog/` sind gesperrt.
 - **Smith und Prover schreiben nicht ineinander.** Der Prover kommt nicht an
   `services/`, der Smith nicht an `tests/`. Das ist die technische Absicherung
   von TDD: Wer implementiert, kann keinen Test abschwächen.
@@ -134,7 +134,7 @@ hinterlegt.
 | `validator` | Prüft Formatter, Linter und Tests; liefert Befehle, Exit-Codes und Logs. Prüft nicht, ob die Abnahmekriterien erfüllt sind | Test-Gate als erstes Gate | Votum selbst im Backlog-Task; Antwort an den Orchestrator mit höchstens 150 Wörtern |
 | `paladin` | Security-Agent; prüft Security und Review-Befunde mit der Review-Methode | Devil bei fertigen Änderungen und Review-Gate | Voten `pass`, `fail`, `fail-mit-Auflagen`; Votum selbst im Backlog-Task |
 | `skeptic` | Versucht vor der Umsetzung, den Vorschlag gezielt zu brechen | Devil vor der Umsetzung | Votum selbst im Backlog-Task |
-| `chronicler` | Pflegt als Rolle `governance` `CHANGELOG.md`, `README.md` und `docs/*.md` (künftig auch `SECURITY.md`) | Dokumentations-Gate | Votum selbst im Backlog-Task |
+| `chronicler` | Pflegt als Rolle `governance` `CHANGELOG.md`, `README.md`, `SECURITY.md` und `docs/*.md` | Dokumentations-Gate | Votum selbst im Backlog-Task |
 | `documenter` | Agent der Rolle `governance`; pflegt mit `chronicler` die Dokumentation | Rolle `governance` | — |
 | `fast-generic` | Führt Befehle aus, die der Orchestrator nicht ausführen darf; hat `bash`, aber kein `edit` und kein `write` | Prüfläufe und Befehle, die der Orchestrator nicht ausführen darf; Backlog-Pflege | — |
 | `fixer` | Begrenzte mehrdateiige oder mechanische Änderungen | Nicht für Untersuchung, Designentscheidungen, kleine klare Fixes oder kontextreiche Schreibaufgaben | — |

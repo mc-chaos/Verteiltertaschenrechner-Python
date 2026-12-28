@@ -141,6 +141,7 @@ yamllint .
 bats tests/unit/pre-commit-main-guard.bats tests/unit/autohook.bats \
   tests/unit/test_doctor_and_hooks.bats tests/unit/test_stack_up_secrets.bats
 scripts/check-docs.sh --strict
+scripts/skills-review-check.sh --strict
 scripts/doctor.sh
 ```
 

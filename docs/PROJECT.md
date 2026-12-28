@@ -18,7 +18,8 @@ Komponenten in getrennten Containern laufen.
    `mq` plus Observability (`otel-collector`, `oteltui`), jeweils im eigenen
    Container.
 3. **Minimale Angriffsfläche:** Nur die WebUI exponiert einen Loopback-Port
-   (`http://localhost:8080`). Interne Netze sind strikt getrennt.
+   (`https://localhost:8110`, `WEBUI_PORT`, Standard `8110`, TLS). Interne
+   Netze sind strikt getrennt.
 4. **Zweigeteilte WebUI:** Eingabe und aktuelles Ergebnis oben, die Historie mit
    Zeitstempel unten. Die Historie ist rollenabhängig: `user` sieht die neuesten
    10 eigenen Einträge, `admin` die Union der neuesten 10 je Nutzer (max. 30)

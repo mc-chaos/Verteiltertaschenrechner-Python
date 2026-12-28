@@ -7,7 +7,7 @@ durchgängige OpenTelemetry-Instrumentierung mit Traces, Metriken und Logs.
 Die Anwendung besteht aus neun Fachkomponenten (`webui`, `frontend`, `backend`,
 `calc-add`, `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`) sowie einem
 Observability-Stack (`otel-collector`, `oteltui`). Einziger zum Host exponierter
-Port ist die WebUI auf `http://localhost:8080`.
+Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, TLS).
 
 Öffentliches Repository: <https://github.com/mc-chaos/Verteiltertaschenrechner-Python>
 
@@ -50,7 +50,7 @@ bats tests/unit/test_stack_up_secrets.bats
 # 1. Stack starten; fehlende lokale Secrets werden ergänzt.
 scripts/stack-up.sh --init-local-secrets
 
-# 2. Oberflaeche im Browser: http://localhost:8080
+# 2. Oberflaeche im Browser: https://localhost:8110 (WEBUI_PORT, Default 8110; TLS)
 #    Telemetrie live verfolgen:
 podman attach calc-oteltui
 
@@ -68,7 +68,7 @@ fehlt oder noch Platzhalter enthaelt. Die Datei ist git-ignoriert und wird mit
 danach ein Pflicht-Key, bricht der Start ab. TLS-Zertifikate unter
 `tmp/otlp-tls` erneuert das Skript, wenn ihnen weniger als 48 h Restlaufzeit
 bleiben (neu erzeugte Zertifikate gelten 30 Tage). `scripts/run-e2e.sh` startet
-den Stack frisch, fuehrt die Playwright-Suite gegen `http://localhost:8080`
+den Stack frisch, fuehrt die Playwright-Suite gegen `https://localhost:8110`
 aus und baut ihn per `trap` wieder ab (mit `--keep-up` bleibt er stehen).
 
 Der Stack besteht aus elf Containern. `edge_net` enthält `webui`, `frontend`
