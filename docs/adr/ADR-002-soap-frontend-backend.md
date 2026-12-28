@@ -7,7 +7,7 @@
 > Backends (HTTP `401`/`403` oder Fault mit Token-/Scope-Bezug) von fachlichen
 > Client-Faults: Auth-Faults werden auf `HTTP 502` mit sprechendem `detail`
 > abgebildet, echte Client-Faults bleiben `HTTP 422`. Der umgesetzte Stand steht
-> im [SOAP-Abschnitt der Architektur](../architecture.md#soap-11-intern)
+> im [Abschnitt gRPC (intern) der Architektur](../architecture.md#grpc-intern)
 > (`services/frontend/soap_client.py`, `services/frontend/app.py`).
 
 > **Fortschreibung (HTTP-Status der SOAP-Faults):** Das HTTP-Binding von SOAP 1.1
