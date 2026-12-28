@@ -13,6 +13,7 @@ das Minting-Rate-Limit (30/60 s pro Nutzer) und die 404/405-Ränder. Alles
 
 from __future__ import annotations
 
+import gzip
 from typing import Final
 
 import pytest
@@ -131,14 +132,17 @@ async def test_otel_payload_genau_am_limit_erlaubt() -> None:
 
 async def test_otel_reicht_status_body_encoding_durch() -> None:
     """Status, Body und Content-Encoding des Gateways werden unverändert durchgereicht."""
+    # Der Body muss echt gzip-komprimiert sein: httpx dekodiert Content-Encoding gzip.
     umg = BerechnungsUmgebung(
-        gateway=FakeOtelGateway(ergebnis=OtelForwardResult(202, b"teil", "gzip"))
+        gateway=FakeOtelGateway(ergebnis=OtelForwardResult(202, gzip.compress(b"teil"), "gzip"))
     )
     async with umg.client as client:
         antwort = await client.post("/otel/v1/logs", content=OTLP_BODY, headers=JSON_KOPF)
     assert antwort.status_code == 202
     assert antwort.content == b"teil"
     assert antwort.headers["content-encoding"] == "gzip"
+    assert umg.gateway.aufrufe[0].body == OTLP_BODY
+    assert umg.gateway.aufrufe[0].content_type == "application/json"
 
 
 async def test_otel_gateway_fehler_502_ohne_interne_details() -> None:
