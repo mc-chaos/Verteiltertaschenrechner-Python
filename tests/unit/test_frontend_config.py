@@ -15,10 +15,14 @@ TEST-NET-1/TEST-NET-3 und sind keine echten Adressen.
 from __future__ import annotations
 
 import os
+from contextlib import AbstractAsyncContextManager
+from types import TracebackType
 from typing import Final
 
+import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import pytest
 
+from services.frontend.app import create_frontend_app
 from services.frontend.client_address import resolve_client_address
 from services.frontend.config import FrontendSettings, SeedAccount, seed_accounts
 from services.frontend.rate_limit import LoginRateLimiter, MintRateLimiter, WindowRateLimiter
@@ -279,3 +283,97 @@ def test_limiter_retry_after_schrumpft_mit_fenster() -> None:
     retry = limiter.allow("k")
     assert retry is not None
     assert 1 <= retry <= 30
+
+
+class FakePoolTransaktion:
+    """Benannter Transaktions-Kontext ohne Seiteneffekte."""
+
+    async def __aenter__(self) -> None:
+        """Beginnt die Schein-Transaktion."""
+        return None
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> bool:
+        """Beendet die Schein-Transaktion; Ausnahmen werden nicht verschluckt."""
+        return False
+
+
+class FakePoolVerbindung:
+    """Benannte Migrations-Verbindung: beantwortet Historien-Abfragen mit None."""
+
+    async def fetchval(self, query: str, *args: object) -> object:
+        """Keine gespeicherte Checksumme: jede Migration gilt als ausstehend."""
+        return None
+
+    async def execute(self, query: str, *args: object) -> object:
+        """Führt Schein-SQL ohne Seiteneffekte aus."""
+        return None
+
+    def transaction(self) -> AbstractAsyncContextManager[None]:
+        """Liefert den benannten Transaktions-Kontext."""
+        return FakePoolTransaktion()
+
+
+class FakePoolKontext:
+    """Benannter Pool-Kontext: leiht die Schein-Verbindung."""
+
+    async def __aenter__(self) -> FakePoolVerbindung:
+        """Leiht die Schein-Verbindung aus."""
+        return FakePoolVerbindung()
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> bool:
+        """Gibt die Verbindung zurück; Ausnahmen werden nicht verschluckt."""
+        return False
+
+
+class FakeDbPool:
+    """Benannter DB-Pool: leiht Schein-Verbindungen und protokolliert close."""
+
+    def __init__(self) -> None:
+        """Initialisiert den Pool."""
+        self.geschlossen = False
+
+    def acquire(self) -> AbstractAsyncContextManager[object]:
+        """Entleiht eine Schein-Verbindung."""
+        return FakePoolKontext()
+
+    async def close(self) -> None:
+        """Protokolliert das Schließen."""
+        self.geschlossen = True
+
+
+class FakeCreatePool:
+    """Benannte Attrappe für ``asyncpg.create_pool``: zeichnet die Kwargs auf."""
+
+    def __init__(self) -> None:
+        """Initialisiert das Aufrufprotokoll und den Schein-Pool."""
+        self.aufrufe: list[dict[str, object]] = []
+        self.pool = FakeDbPool()
+
+    async def __call__(self, **kwargs: object) -> FakeDbPool:
+        """Protokolliert die Kwargs und liefert den Schein-Pool."""
+        self.aufrufe.append(kwargs)
+        return self.pool
+
+
+async def test_pool_bau_nutzt_vollstaendige_dsn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """F2: bei gesetzter ``db_dsn`` reicht der Pool-Aufbau die DSN an create_pool."""
+    dsn = "postgresql://" + "dsnuser:pw@dbhost:5432/dsnbase"
+    settings = FrontendSettings(db_dsn=dsn)
+    fake = FakeCreatePool()
+    monkeypatch.setattr(asyncpg, "create_pool", fake)
+    app = create_frontend_app(settings)
+    async with app.router.lifespan_context(app):
+        pass
+    assert len(fake.aufrufe) == 1
+    assert fake.aufrufe[0].get("dsn") == settings.database_dsn()
+    assert fake.pool.geschlossen is True

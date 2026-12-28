@@ -271,6 +271,17 @@ async def test_workload_token_falsche_credentials_401() -> None:
     _pruefe_no_store(antwort)
 
 
+async def test_workload_token_nicht_ascii_secret_401() -> None:
+    """F4b: Nicht-ASCII im Client-Secret liefert 401 invalid_client statt 500."""
+    async with _client(_baue_app()) as client:
+        antwort = await client.post("/auth/workload-token", data=_workload_form(geheim="ä"))
+    assert antwort.status_code == 401
+    body = cast("dict[str, object]", antwort.json())
+    assert body["error"] == "invalid_client"
+    assert antwort.headers["www-authenticate"] == "Bearer"
+    _pruefe_no_store(antwort)
+
+
 async def test_workload_token_nicht_konfiguriert_503() -> None:
     """Ohne OTLP-Konfiguration antwortet der Endpunkt mit temporarily_unavailable."""
     async with _client(_baue_app(FrontendSettings())) as client:
