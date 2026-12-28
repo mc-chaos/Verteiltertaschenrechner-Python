@@ -6,9 +6,9 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-12-28T14:44:42Z'
-updated_date: '2026-12-28T20:10:41Z'
+updated_date: '2026-12-28T22:05:24Z'
 field_updated_at:
-  content: '2026-12-28T20:10:41.507Z'
+  content: '2026-12-28T22:05:24.062Z'
 labels: []
 dependencies: []
 priority: high
@@ -58,4 +58,6 @@ Phase 2e: TASK-58 (Backend-App/gRPC-Server/Worker/OTel) umgesetzt und gemergt: C
 Phase 2f erledigt (2026-12-28): TASK-59 (Backend Bearer-Auth/JWKS) gemergt PR #43, Merge cc84aa9. Naechste Inkremente: Frontend/WebUI (TASK-60...) und Observability/Stack; Abschluss TASK-52 AC4/AC5 danach.
 
 Phase 2g geplant (2026-12-28): Naechste Frontend-/Stack-Inkremente als TASK-60 (Auth-BFF/Session/Token-Aussteller/Admin), TASK-61 (Berechnungs-API/gRPC/Redis/OTel-Gateway), TASK-62 (WebUI/Nginx), TASK-63 (Compose/Container/Collector/E2E) angelegt.
+
+Phase 2h erledigt (2026-12-28): TASK-60 (Frontend Auth-BFF/Session/Token-Aussteller/Admin) gemergt PR #48, Merge e836bfd (Commits 446bd29..9847870); 159 neue Tests, gesamt 479 passed; 13/13 Gates; RED-Nachweis docs/nachweise/task-60-red.txt; Validator gruen ohne Befund (F1-F5 behoben). Naechster Task: TASK-61 (Frontend Berechnungs-API, gRPC-Client, Redis-XREAD und OTel-Gateway), danach TASK-62 (WebUI/Nginx), TASK-63 (Compose/Collector/E2E).
 <!-- SECTION:NOTES:END -->
