@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: Rootless Podman mit podman-compose; Start/Abbau ueber scripts/stack-up.sh, scripts/stack-down.sh und scripts/run-e2e.sh.
+Source: podman-compose.yml, scripts/, docs/PROJECT.md

@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: Python-Pakete kommen ueber uv/PyPI (pyproject.toml, uv.lock); Systemwerkzeuge sind in docs/quality.md gelistet.
+Source: pyproject.toml, uv.lock, docs/quality.md

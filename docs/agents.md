@@ -30,7 +30,7 @@ werden per Task angefordert.
 | Rolle | Schreibrecht | Agent |
 | --- | --- | --- |
 | `orchestrator` | `AGENTS.md`, `backlog/` | `orchestrator` |
-| `governance` | `docs/`, `README.md`, `CHANGELOG.md`, `.agents/`, `CLAUDE.md`, `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/CODEOWNERS` | `chronicler`, `documenter` |
+| `governance` | `docs/`, `README.md`, `CHANGELOG.md`, `.agents/`, `CLAUDE.md`, `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/copilot-instructions.md`, `.github/CODEOWNERS`, `.cursorrules` | `chronicler`, `documenter` |
 | `smith` | `services/`, `pyproject.toml`, `uv.lock` | `smith` |
 | `prover` | `tests/` | `prover` |
 | `judge` | `review/judge/` (nur Vote-Files) | `judge` |
@@ -98,7 +98,8 @@ Validierungsmatrix stehen in
   nativer Berechtigungen braucht vorab die Freigabe des Menschen (siehe
   Abschnitt 6).
 - Der `orchestrator` darf den Backlog ausschließlich über die CLI pflegen;
-  der Wrapper `scripts/backlog.sh` wechselt in die Git-Wurzel.
+  der Wrapper `scripts/backlog.sh` wechselt über `--git-common-dir` in den
+  Haupt-Checkout (Git-Wurzel).
 
 **Bekannte Lücke:** Eine Ausgabeumleitung wie `pytest > datei` ist weiterhin
 möglich. Sie kann eine Datei erzeugen, die ohne `git add` nicht in den Index

@@ -1,50 +1,155 @@
-#!/usr/bin/env bash
-# Linting: shellcheck .githooks/hooks/pre-push/010-prevent-main-push
-# Testing: bats tests/unit/test_doctor_and_hooks.bats
-# Frameworks: shellcheck, bats
+#!/bin/bash
+# Linting: shellcheck -x .githooks/hooks/pre-push/010-prevent-main-push
+# Testing: bash -n; manuell mit Push auf main/Default-Branch und Task-Branch
+# Frameworks: git, shellcheck
 #
-# Blockiert direkte Pushes auf den geschützten Branch 'main'. Feature-Arbeit
-# erfolgt in Worktrees und wird lokal via 'git merge --no-ff' integriert.
+# Schuetzt `main` sowie den dynamisch ermittelten Default-Branch von
+# origin/HEAD. Zusaetzliche geschuetzte Branches koennen kommasepariert
+# ueber die Umgebungsvariable PROTECTED_BRANCHES gesetzt werden
+# (z. B. PROTECTED_BRANCHES=main,develop).
+#
+# Existiert backlog/ im Repo-Root (Projektstart), muss jeder gepushte,
+# nicht geschuetzte Branch dem Branch-Muster des Projekts (feature/TASK-*,
+# release/*, backlog/<JJJJ-MM-TT>) entsprechen. BRANCH_PATTERN ersetzt das
+# Muster (POSIX-ERE), BRANCH_CHECK=off deaktiviert die Branch-Pruefung.
+# Die main-Sperre bleibt davon unberuehrt.
+#
+# Fuer einen Branch M<n>/task-... wird zusaetzlich geprueft, ob M<n> der
+# aktive Meilenstein ist. Ist genau ein anderer Meilenstein aktiv, wird der
+# Push blockiert; ist mehr als einer aktiv oder die Abfrage nicht moeglich,
+# wird nur gewarnt.
+
 set -euo pipefail
 
-GIT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-if [ -n "${GIT_ROOT}" ]; then
-  export TMPDIR="${GIT_ROOT}/tmp"
-  mkdir -p "${TMPDIR}"
+repo_root="$(git rev-parse --show-toplevel)"
+default_pattern='^(feature/TASK-[0-9]+(\.[0-9]+)?(-[a-z0-9-]+)?|release/[A-Za-z0-9._-]+|backlog/[0-9]{4}-[0-9]{2}-[0-9]{2})$'
+
+has_backlog=0
+if [ -d "$repo_root/backlog" ]; then
+  has_backlog=1
 fi
 
-blocked=0
-saw_input=0
-refspec=""
-
-while IFS= read -r line || [ -n "${line}" ]; do
-  [ -z "${line}" ] && continue
-  saw_input=1
-  read -r _local_ref _local_sha remote_ref _remote_sha <<<"${line}"
-  if [ "${remote_ref:-}" = "refs/heads/main" ]; then
-    blocked=1
-    refspec="${line}"
-  fi
-done
-
-if [ "${saw_input}" -eq 0 ] && [ -n "${GIT_ROOT}" ]; then
-  current_branch="$(git -C "${GIT_ROOT}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-  if [ "${current_branch}" = "main" ]; then
-    blocked=1
-  fi
+branch_check_enabled=1
+if [ "${BRANCH_CHECK:-}" = "off" ]; then
+  branch_check_enabled=0
 fi
 
-if [ "${blocked}" -eq 1 ]; then
-  {
-    printf 'FEHLER: Direkter Push auf den geschützten Branch "main" ist blockiert.\n'
-    if [ -n "${refspec}" ]; then
-      printf 'Betroffene Referenz: %s\n' "${refspec}"
+branch_pattern="${BRANCH_PATTERN:-$default_pattern}"
+
+# Namen der aktiven Meilensteine aus `backlog milestone list --plain`.
+active_milestone_names() {
+  awk '
+    /^Active milestones/ { active = 1; next }
+    active && /^[[:space:]]*$/ { next }
+    active && /^[^[:space:]]/ { active = 0 }
+    active && /\([0-9]+\/[0-9]+ done\)/ {
+      line = $0
+      sub(/^[[:space:]]*[^:]+:[[:space:]]*/, "", line)
+      sub(/[[:space:]]*\([0-9]+\/[0-9]+ done\).*$/, "", line)
+      print line
+    }
+  '
+}
+
+# Prueft einen M<n>/task-... Branch gegen die aktiven Meilensteine.
+# $1 Branch, $2 Ausgabe von `backlog milestone list --plain`.
+# Exit 1 nur bei genau einem aktiven Meilenstein, der nicht M<n> ist.
+check_milestone() {
+  local branch="$1" list="$2" milestone active count name
+  if [[ ! "$branch" =~ ^M([0-9]+(\.[0-9]+)?)/task- ]]; then
+    return 0
+  fi
+  milestone="M${BASH_REMATCH[1]}"
+  if ! printf '%s\n' "$list" | grep -q '^Active milestones'; then
+    echo "[pre-push] WARNUNG: Meilenstein-Format unbekannt - Pruefung uebersprungen." >&2
+    return 0
+  fi
+  active="$(printf '%s\n' "$list" | active_milestone_names)"
+  count="$(printf '%s\n' "$active" | grep -c . || true)"
+  if [ "$count" -gt 1 ]; then
+    echo "[pre-push] WARNUNG: Mehr als ein aktiver Meilenstein (${count}) - Push wird nicht blockiert." >&2
+    return 0
+  fi
+  if [ "$count" -eq 0 ]; then
+    echo "[pre-push] WARNUNG: Kein aktiver Meilenstein gefunden - '$milestone' nicht pruefbar." >&2
+    return 0
+  fi
+  name="$(printf '%s' "$active" | head -n1)"
+  if printf '%s\n' "$name" | grep -Eq "^${milestone//./\\.}([[:space:]]|$)"; then
+    return 0
+  fi
+  echo "[pre-push] FEHLER: Branch '$branch' gehoert zu Meilenstein '$milestone', aktiv ist aber '$name'." >&2
+  echo "[pre-push] Es ist immer nur ein Meilenstein aktiv." >&2
+  return 1
+}
+
+protected_branches=(main)
+
+default_branch=""
+if default_ref="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"; then
+  default_branch="${default_ref#origin/}"
+fi
+if [ -n "$default_branch" ] && [ "$default_branch" != "main" ]; then
+  protected_branches+=("$default_branch")
+fi
+
+if [ -n "${PROTECTED_BRANCHES:-}" ]; then
+  IFS=',' read -r -a extra_branches <<< "${PROTECTED_BRANCHES}"
+  for extra in "${extra_branches[@]}"; do
+    extra="${extra//[[:space:]]/}"
+    if [ -n "$extra" ]; then
+      protected_branches+=("$extra")
     fi
-    printf 'Bitte pushe einen Feature-Branch und integriere die Arbeit lokal mit\n'
-    printf '  git merge --no-ff feature/<TASK>-<slug>\n'
-    printf 'nach gruenen Checks und Review in "main".\n'
-  } >&2
-  exit 1
+  done
 fi
+
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  if [ -z "${remote_ref:-}" ]; then
+    continue
+  fi
+  for branch in "${protected_branches[@]}"; do
+    if [ "$remote_ref" = "refs/heads/$branch" ]; then
+      echo "[pre-push] FEHLER: Direkter Push auf '$branch' ist nicht erlaubt." >&2
+      echo "[pre-push] Bitte erstelle einen Feature-Branch und einen Pull Request." >&2
+      exit 1
+    fi
+  done
+
+  if [ "$has_backlog" -eq 0 ] || [ "$branch_check_enabled" -eq 0 ]; then
+    continue
+  fi
+
+  case "$remote_ref" in
+    refs/heads/*) ;;
+    *) continue ;;
+  esac
+
+  # Tag- und Branch-Loeschung (Null-SHA) nicht pruefen.
+  case "$local_sha" in
+    *[!0]*) ;;
+    *) continue ;;
+  esac
+
+  branch="${remote_ref#refs/heads/}"
+  if [[ "$branch" =~ $branch_pattern ]]; then
+    if [[ "$branch" =~ ^M[0-9] ]]; then
+      if [ ! -x "$repo_root/scripts/backlog.sh" ]; then
+        echo "[pre-push] WARNUNG: scripts/backlog.sh nicht ausfuehrbar - Meilenstein-Pruefung uebersprungen." >&2
+      elif milestone_output="$("$repo_root/scripts/backlog.sh" milestone list --plain 2> /dev/null)"; then
+        check_milestone "$branch" "$milestone_output" || exit 1
+      else
+        echo "[pre-push] WARNUNG: Meilenstein-Abfrage fehlgeschlagen - Push wird fortgesetzt." >&2
+      fi
+    fi
+    continue
+  fi
+
+  echo "[pre-push] FEHLER: Branch '$branch' passt nicht zum Branch-Muster." >&2
+  echo "[pre-push] Erwartetes Muster: $branch_pattern" >&2
+  echo "[pre-push] Overrides: BRANCH_PATTERN='<POSIX-ERE>' ersetzt das Muster;" >&2
+  echo "[pre-push] BRANCH_CHECK=off deaktiviert die Branch-Pruefung." >&2
+  echo "[pre-push] Beispiel: feature/TASK-12, release/1.0.0 oder backlog/2026-12-09." >&2
+  exit 1
+done
 
 exit 0

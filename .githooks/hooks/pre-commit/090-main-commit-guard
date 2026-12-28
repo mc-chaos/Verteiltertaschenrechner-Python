@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Linting: shellcheck .githooks/hooks/pre-commit/090-main-commit-guard
+# Testing: bash -n; tests/unit/pre-commit-main-guard.bats
+# Frameworks: git, bash
+#
+# Lehnt direkte Commits auf `main` ab. Entwicklung läuft ausschließlich
+# über Feature-Branches in Worktrees und erreicht `main` nur über einen
+# Pull Request (docs/quality.md, docs/workflow.md).
+#
+# Merge-Commits aus `git merge` bleiben erlaubt: Ist MERGE_HEAD vorhanden,
+# wird nicht blockiert. Der Pfad wird worktree-sicher über `git rev-parse
+# --git-path MERGE_HEAD` bestimmt (in einem Worktree ist `.git` eine Datei).
+
+set -euo pipefail
+
+branch="$(git symbolic-ref --quiet --short HEAD || true)"
+# Detached HEAD oder ungeborener HEAD: kein benannter Branch, nichts zu prüfen.
+if [ -z "$branch" ]; then
+  exit 0
+fi
+
+# Nur direkte Commits auf `main` sind betroffen.
+if [ "$branch" != "main" ]; then
+  exit 0
+fi
+
+# Merge-Commits aus `git merge` erlauben: MERGE_HEAD existiert genau dann,
+# wenn gerade ein Merge abgeschlossen wird.
+merge_head="$(git rev-parse --path-format=absolute --git-path MERGE_HEAD)"
+if [ -e "$merge_head" ]; then
+  exit 0
+fi
+
+echo "[main-commit-guard] FEHLER: Direkte Commits auf 'main' sind nicht erlaubt." >&2
+echo "[main-commit-guard]   Entwicklung läuft über Feature-Branches in Worktrees;" >&2
+echo "[main-commit-guard]   nach 'main' gelangt Code ausschließlich über einen Pull Request." >&2
+echo "[main-commit-guard]   Lege einen Feature-Branch an (z. B. in einem Worktree)" >&2
+echo "[main-commit-guard]   und eröffne anschließend einen PR gegen 'main'." >&2
+echo "[main-commit-guard]   '--no-verify' nur auf ausdrückliche Anweisung des Menschen." >&2
+echo "[main-commit-guard]   Details: docs/quality.md, docs/workflow.md." >&2
+exit 1

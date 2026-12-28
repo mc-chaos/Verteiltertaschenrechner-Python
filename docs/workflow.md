@@ -16,13 +16,18 @@ git worktree add worktrees/task-02-shared-core -b feature/TASK-02-shared-core
 - `main` ist geschützt. Direkte Pushes auf `refs/heads/main` blockieren die
   GitHub-Branch-Protection und `.githooks/hooks/pre-push/010-prevent-main-push`.
   Direkte Commits auf lokalen `main` lehnt
-  `.githooks/hooks/pre-commit/020-protect-main` ab; Merge-Commits aus
+  `.githooks/hooks/pre-commit/090-main-commit-guard` ab; Merge-Commits aus
   `git merge` (mit `MERGE_HEAD`) bleiben erlaubt.
 - Push ist Teil des normalen Workflows; eine gesonderte Freigabe des Menschen
   ist nicht erforderlich. Änderungen gehen trotzdem immer über einen Branch
   und einen Pull Request gegen `main`.
 - Feature-Branches folgen dem Muster `feature/TASK-<nr>-<slug>`, PR-Zweige
   `release/<name>`.
+- Backlog-Änderungen erfolgen ausschließlich im Haupt-Checkout auf dem
+  täglichen Branch `backlog/<JJJJ-MM-TT>` (mit `Role: backlog`) über die
+  `backlog`-CLI; `scripts/backlog.sh` löst dafür den Haupt-Checkout über
+  `--git-common-dir` auf. Der Hook `080-backlog-worktree` verhindert
+  Backlog-Commits aus verknüpften Worktrees.
 - `worktrees/` ist git-ignoriert und bleibt unter der Git-Wurzel.
 
 ## Synchronisation mit origin/main
@@ -101,7 +106,7 @@ Ein Feature wird erst nach folgenden Bedingungen integriert:
 3. Die Integration erfolgt lokal mit `git merge --no-ff` auf `main` oder über
    einen gemergten Pull Request gegen `main`; die Task-Historie bleibt über den
    Merge-Commit sichtbar. Direkte Commits auf `main` lehnt
-   `.githooks/hooks/pre-commit/020-protect-main` ab; Merge-Commits aus
+   `.githooks/hooks/pre-commit/090-main-commit-guard` ab; Merge-Commits aus
    `git merge` bleiben zulässig.
 
 ```bash
@@ -182,7 +187,7 @@ werden in diesem Abschnitt dokumentiert.
 | Rolle | Schreibrecht | Agent |
 | --- | --- | --- |
 | `orchestrator` | `AGENTS.md`, `backlog/` | `orchestrator` |
-| `governance` | `docs/`, `README.md`, `CHANGELOG.md`, `.agents/`, `CLAUDE.md`, `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/CODEOWNERS` | `chronicler`, `documenter` |
+| `governance` | `docs/`, `README.md`, `CHANGELOG.md`, `.agents/`, `CLAUDE.md`, `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/copilot-instructions.md`, `.github/CODEOWNERS`, `.cursorrules` | `chronicler`, `documenter` |
 | `smith` | `services/`, `pyproject.toml`, `uv.lock` | `smith` |
 | `prover` | `tests/` | `prover` |
 | `judge` | `review/judge/` (nur Vote-Files) | `judge` |
@@ -196,9 +201,11 @@ werden in diesem Abschnitt dokumentiert.
   `edit`-/`write`-/`apply_patch`-Zugriffe auf `backlog/` sind gesperrt.
   `backlog/` in Tabelle und Hook bezeichnet die Commit-Pfadmenge für diese
   CLI-Änderungen; sie umfasst für den `orchestrator` `AGENTS.md` und `backlog/`.
-- Für Backlog-Aufrufe außerhalb der Git-Wurzel und aus der
+- Für Backlog-Aufrufe außerhalb des Haupt-Checkouts und aus der
   Orchestrator-Sitzung ist `scripts/backlog.sh` Pflicht. Der Wrapper wechselt
-  in die Git-Wurzel, bevor er die Backlog-CLI aufruft.
+  in den Haupt-Checkout (Git-Wurzel) über `--git-common-dir`, bevor er die
+  Backlog-CLI aufruft; `080-backlog-worktree` verhindert Backlog-Commits aus
+  verknüpften Worktrees.
 - Tabelle und Commit-Hook nennen dieselbe Pfadmenge: Für den `orchestrator`
   führen beide `AGENTS.md` und `backlog/`; die Tabelle ist die Quelle der
   Wahrheit, der Hook setzt sie durch.

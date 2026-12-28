@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: WebUI ist ein unprivilegiertes Nginx mit TLS; Host-Loopback-Port 8110 (WEBUI_PORT, Standard 8110), intern Nginx 8080 und stub_status 8081, selbstsigniertes Zertifikat unter tmp/webui-tls.
+Source: config/env-template, podman-compose.yml, scripts/stack-up.sh, scripts/run-e2e.sh, tests/unit/test_webui_port.py

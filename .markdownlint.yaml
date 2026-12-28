@@ -1,0 +1,38 @@
+---
+# Markdown-Lint-Konfiguration (markdownlint-cli)
+# https://github.com/DavidAnson/markdownlint
+
+default: true
+
+# Von backlog.md erzeugte Dateien (Task- und Milestone-Markdown) werden nicht
+# gelintet: Die CLI erzeugt Zeilenlängen und Formatierungen, die das Projekt
+# nicht beeinflussen kann. Ebenso die Berichte, die MegaLinter bei einem Lauf
+# erzeugt.
+ignores:
+  - "backlog/**"
+  - "megalinter-reports/**"
+
+# Zeilenlänge: 80 Zeichen für Fließtext. Tabellen und Codeblöcke sind
+# ausgenommen, weil ihre Zeilen strukturell länger sind.
+MD013:
+  line_length: 80
+  tables: false
+  code_blocks: false
+
+# Nummerierte Listen: Standardverhalten (entweder durchgehend 1 oder
+# fortlaufend ab 1). Fortgesetzte Nummerierungen über einen eingeschobenen
+# Absatz hinweg sind nicht erlaubt; Listen werden stattdessen neu begonnen.
+MD029:
+  style: one_or_ordered
+
+# Doppelte Überschriften: nur unter Geschwistern prüfen. Dokumente, die über
+# mehrere Runden hinweg ergänzt werden (etwa Gate-Voten mit den Abschnitten
+# „Befunde" und „Auflagen" je Runde), wiederholen ihre Überschriften bewusst
+# in getrennten Abschnitten.
+MD024:
+  siblings_only: true
+
+# Tabellenstil ist im Dokumentbestand nicht einheitlich (compact und aligned
+# gemischt). Die Regel ist deaktiviert, damit bestehende Tabellen nicht
+# umformatiert werden müssen.
+MD060: false

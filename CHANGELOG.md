@@ -9,6 +9,19 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Abgleich mit `_tpl_Project` (TASK-49): neue `pre-commit`-Hooks
+  `020-hygiene`, `030-secret-scan`, `040-typos`, `050-markdown-links`,
+  `070-project-start`, `080-backlog-worktree` und `090-main-commit-guard`,
+  `pre-push`-Hooks `020-tag-version-consistency`, `030-uv-lock-check` und
+  `040-conventional-commits-range` sowie `post-checkout`/`post-merge`
+  `010-uv-sync`. Neue Skripte `scripts/check-docs.sh`,
+  `scripts/backlog-hygiene.sh`, `scripts/normalize-markdown.sh` und
+  `scripts/lib/project-start-checks.sh`; Projektstart-Marker unter
+  `docs/projekt-start/` (13 Punkte plus `milestone-m1`-Waiver). Neue
+  Tool- und GitHub-Dateien `.markdownlint.yaml`, `.megalinter.yaml`,
+  `.github/PULL_REQUEST_TEMPLATE.md`, `.github/copilot-instructions.md`,
+  `.cursorrules` und `SECURITY.md`.
+
 - Abgleich mit `_tpl_Project` (TASK-48): die zwölf fehlenden Doku-Dateien
   (`agents.md`, `best-practices-code-dokumentation.md`, `communication.md`,
   `lsp.md`, `post-finish.md`, `project-start.md`, `robotframework-atdd.md`,
@@ -17,8 +30,8 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   Python/Podman angepasst und in `docs/index.md` verlinkt.
   `docs/skills-review.md` folgt mit TASK-50.
 
-- Neuer `pre-commit`-Hook `020-protect-main` blockiert direkte Commits auf
-  lokalem `main`; Merge-Commits aus `git merge` bleiben erlaubt.
+- Neuer `pre-commit`-Hook `090-main-commit-guard` blockiert direkte Commits
+  auf lokalem `main`; Merge-Commits aus `git merge` bleiben erlaubt.
 
 - Authentifizierungs-Spezifikation für Multi-User-Betrieb (Session-BFF,
   lokaler RS256-Token-Aussteller, Rollen `admin`/`user`, per-User-Historie)
@@ -78,6 +91,14 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Changed
 
+- Abgleich mit `_tpl_Project` (TASK-49): `090-main-commit-guard` ersetzt
+  `020-protect-main`; `010-prevent-main-push` verwendet das Branch-Muster
+  `feature/TASK-*`, `release/*` und `backlog/<JJJJ-MM-TT>`. `scripts/backlog.sh`
+  löst den Haupt-Checkout über `--git-common-dir` auf; Backlog-Änderungen
+  laufen ausschließlich im Haupt-Checkout auf `backlog/<datum>` und werden
+  durch `080-backlog-worktree` geschützt. `scripts/doctor.sh` vereint die
+  Template-Prüfungen mit den Python-3.12- und Werkzeugprüfungen des Projekts;
+  die Schreibhoheit für `governance` umfasst die neuen GitHub-/Cursor-Dateien.
 - Neues Sync- und Push-Verfahren (Ticket `E2-2026-12-28-SYNC-REGEL`): Der lokale
   `main` wird spätestens zum Abschluss eines Epics oder Meilensteins mit
   `origin/main` synchronisiert; vor dem Start eines neuen Meilensteins liefert

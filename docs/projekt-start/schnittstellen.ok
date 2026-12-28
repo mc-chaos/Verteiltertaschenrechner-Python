@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: Oeffentlich HTTP/REST ueber die WebUI; intern gRPC/protobuf zwischen frontend und backend (Port 50051, ADR-013), HTTP/JSON zu den calcops-Diensten, OTLP/OpenTelemetry an den Collector.
+Source: docs/architecture.md, docs/adr/ADR-013-grpc-statt-soap.md, docs/observability.md

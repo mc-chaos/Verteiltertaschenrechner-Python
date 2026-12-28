@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: In opencode.jsonc ist ein lokaler MCP-Server "bus" unter mcp.servers.bus konfiguriert (Befehl python3 ../scripts/bus_mcp.py).
+Source: opencode.jsonc

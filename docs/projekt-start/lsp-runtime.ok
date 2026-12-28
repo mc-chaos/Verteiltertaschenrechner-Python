@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: In opencode.jsonc ist "lsp": true gesetzt (Language Server aktiviert; siehe docs/lsp.md).
+Source: opencode.jsonc, docs/lsp.md
