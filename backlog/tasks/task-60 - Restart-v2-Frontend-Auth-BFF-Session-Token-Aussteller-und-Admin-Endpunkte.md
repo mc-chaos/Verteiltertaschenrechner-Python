@@ -1,9 +1,13 @@
 ---
 id: TASK-60
 title: 'Restart v2: Frontend Auth-BFF, Session, Token-Aussteller und Admin-Endpunkte'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-28T20:10:13Z'
+updated_date: '2026-12-28T22:05:21Z'
+field_updated_at:
+  content: '2026-12-28T22:05:19.797Z'
+  status: '2026-12-28T22:05:21.469Z'
 labels: []
 dependencies:
   - TASK-59
@@ -17,6 +21,11 @@ ordinal: 221000
 workflow_history:
   - at: '2026-12-28T20:10:13Z'
     status: To Do
+  - at: '2026-12-28T22:05:17Z'
+    checked: {ac: [1, 2, 3, 4]}
+  - at: '2026-12-28T22:05:21Z'
+    from: To Do
+    status: Done
 ---
 
 ## Description
@@ -27,8 +36,27 @@ Workroot TASK-2 (Restart v2), Frontend-Inkrement 1 (abhaengig von TASK-59). Basi
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Prover legt zuerst Unit-Tests fuer Sessions/CSRF/Rate-Limit/Seed/Token-Aussteller/JWKS/Token-Exchange/Admin-Endpunkte an; RED-Nachweis vor Implementierung versioniert
-- [ ] #2 Smith implementiert Auth-BFF, Migrationen, Seed und Token-Aussteller bis GREEN, ohne Prover-Tests zu veraendern
-- [ ] #3 Doku/CHANGELOG nachgezogen; alle Pflichtgates gruen (ruff/format, pyright 0, pytest, shellcheck, taplo, yamllint, bats, check-docs --strict, skills-review-check --strict, doctor.sh)
-- [ ] #4 Worktree/Branch, unabhaengige Validierung, PR/CI/Merge, Sync 0/0, Backlog-Status
+- [x] #1 Prover legt zuerst Unit-Tests fuer Sessions/CSRF/Rate-Limit/Seed/Token-Aussteller/JWKS/Token-Exchange/Admin-Endpunkte an; RED-Nachweis vor Implementierung versioniert
+- [x] #2 Smith implementiert Auth-BFF, Migrationen, Seed und Token-Aussteller bis GREEN, ohne Prover-Tests zu veraendern
+- [x] #3 Doku/CHANGELOG nachgezogen; alle Pflichtgates gruen (ruff/format, pyright 0, pytest, shellcheck, taplo, yamllint, bats, check-docs --strict, skills-review-check --strict, doctor.sh)
+- [x] #4 Worktree/Branch, unabhaengige Validierung, PR/CI/Merge, Sync 0/0, Backlog-Status
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Commits 446bd29..9847870; PR #48, Merge e836bfd; 159 neue Tests (479 gesamt); 13/13 Gates Exit 0; Validator gruen ohne Befund; F1-F5 behoben (leeres/Whitespace-Passwort+Name 422, DSN im Pool genutzt, Byte-Vergleich CSRF/Client-Secret, URL-Encoding DSN-Userinfo); RED-Nachweis docs/nachweise/task-60-red.txt; Doku CHANGELOG/README/docs/auth.md.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: validator
+created: 2026-12-28T22:05:15Z
+
+---
+
+Validator-Votum: gruen ohne Befund; 13/13 Pflichtgates Exit 0; 479 Tests passed (159 neue); F1-F5 behoben (leeres/Whitespace-Passwort+Name 422, DSN im Pool genutzt, Byte-Vergleich CSRF/Client-Secret, URL-Encoding DSN-Userinfo); RED-Nachweis docs/nachweise/task-60-red.txt.
+
+---
+<!-- COMMENTS:END -->
