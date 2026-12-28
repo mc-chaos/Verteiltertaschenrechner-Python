@@ -6,9 +6,9 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-12-28T14:44:42Z'
-updated_date: '2026-12-28T17:37:09Z'
+updated_date: '2026-12-28T19:07:47Z'
 field_updated_at:
-  content: '2026-12-28T17:37:09.549Z'
+  content: '2026-12-28T19:07:47.939Z'
 labels: []
 dependencies: []
 priority: high
@@ -52,4 +52,6 @@ Phase 2b: TASK-55 (Backend-CalcClient/Dispatch) umgesetzt und gemergt: Commits b
 Phase 2c: TASK-56 (Shared-Modelle und gRPC-Proto-Vertrag) umgesetzt und gemergt: Commits 2e7802e..32817ea, PR #37, Merge cb4cc40. services/shared/proto/calculator.proto + eingecheckte Stubs (calculator_pb2.py, calculator_pb2_grpc.py), services/shared/models.py (SubmitCalculationCommand), Abhaengigkeiten grpcio/protobuf/pydantic + grpcio-tools (dev); 48 neue Tests, gesamt 187 passed; 13/13 Gates; RED-Nachweis docs/nachweise/task-56-red.txt. Naechste Backend-Tasks: TASK-57 (DB/MQ), TASK-58 (App/gRPC/Worker/OTel), TASK-59 (Auth/JWKS). Danach Frontend/WebUI, Observability/Stack.
 
 Phase 2d: TASK-57 (Backend-DB/MQ) umgesetzt und gemergt: Commits 3fc9881..2544f82, PR #39, Merge da33545. SQL-Migrationen 000/001/003/004 (calculations, Owner/Status, owner NOT NULL, Index-Drop), apply_migrations (schema_migrations, SHA-256-Checksummen, Advisory-Lock), SQLCommenter-traceparent, reset_stateless_pg_connection, CalculationRecord + CalculationRepository.insert_calculation, ResultStreamPublisher (calc:result:<id>, MAXLEN 1, TTL 60); 40 neue Tests, gesamt 227 passed; 13/13 Gates; RED-Nachweis docs/nachweise/task-57-red.txt. Naechste Backend-Tasks: TASK-58 (App/gRPC/Worker/OTel), TASK-59 (Auth/JWKS); danach Frontend/WebUI, Observability/Stack.
+
+Phase 2e: TASK-58 (Backend-App/gRPC-Server/Worker/OTel) umgesetzt und gemergt: Commits 23f45da..247b088, PR #41, Merge 7fdbc79. services/backend/app.py (create_backend_app, FastAPI /healthz DB+MQ 200/503, CalculatorServicer mit Fehlerabbildung INVALID_ARGUMENT/UNAUTHENTICATED/PERMISSION_DENIED/UNAVAILABLE+RetryInfo 5 s/INTERNAL, gRPC-Lifespan Grace 5 s), worker.py (CalculationWorker: asyncio-Tasks, Semaphore 16, Pending 128, OTel-Kontext, Dispatch->DB-Insert->MQ-Publish, Fehlerpfad publish_error Berechnung fehlgeschlagen), telemetry.py (Span calculator.dispatch mit calculation.id/operator/service, Counter calculator.backend.calculations, Histogramm calculator.backend.compute.duration, HTTPXClientInstrumentor), auth.py (TokenIdentity, AuthValidatorProtocol, FailClosedAuthValidator bis TASK-59), config.py (BackendSettings.from_env inkl. BACKEND_GRPC_PORT 50051, Worker-/DB-/MQ-/OTel-Variablen); Abhaengigkeit opentelemetry-instrumentation-httpx; 40 neue Tests, gesamt 267 passed; 13/13 Gates; RED-Nachweis docs/nachweise/task-58-red.txt. Naechster Task: TASK-59 (Bearer-Auth/JWKS); danach Frontend/WebUI, Observability/Stack.
 <!-- SECTION:NOTES:END -->
