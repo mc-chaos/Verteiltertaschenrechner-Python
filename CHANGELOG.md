@@ -195,6 +195,9 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Changed
 
+- `project-manager-backlog`-Skill auf Backlog-CLI 2.0.4 aktualisiert
+  (Workroot TASK-5).
+
 - Restart v2 (TASK-52): Projektbasis auf Governance- und Dokumentationsstand
   zurückgesetzt. `pyproject.toml` enthält nur noch Metadaten, leere
   Laufzeit-Abhängigkeiten und die Dev-Werkzeuge `pytest`, `ruff` und `pyright`;
