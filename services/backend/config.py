@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 
 from services.shared.decimal_math import Operator
@@ -36,6 +36,57 @@ _ENDPOINT_VARIABLES: Final[dict[Operator, str]] = {
 }
 
 _ATTEMPTS_ERROR: Final = "CALC_CLIENT_MAX_ATTEMPTS muss eine Ganzzahl von 1 bis 3 sein."
+
+
+def _parse_port(raw: str | None, variable: str, default: int) -> int:
+    """Parst eine Port-Umgebungsvariable und prüft den Bereich ``1`` bis ``65535``.
+
+    Args:
+        raw: Der rohe Wert; ``None`` oder leer bedeutet ``default``.
+        variable: Der Name der Umgebungsvariable für die Fehlermeldung.
+        default: Der Standardwert, wenn die Variable fehlt oder leer ist.
+
+    Returns:
+        Der geprüfte Port.
+
+    Raises:
+        ValueError: Wenn der Wert nicht ganzzahlig ist oder außerhalb von
+            ``1`` bis ``65535`` liegt.
+    """
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{variable} muss eine Ganzzahl von 1 bis 65535 sein.") from exc
+    if not 1 <= value <= 65535:
+        raise ValueError(f"{variable} muss eine Ganzzahl von 1 bis 65535 sein.")
+    return value
+
+
+def _parse_positive_int(raw: str | None, variable: str, default: int) -> int:
+    """Parst eine Ganzzahl-Umgebungsvariable und prüft ``größer oder gleich 1``.
+
+    Args:
+        raw: Der rohe Wert; ``None`` oder leer bedeutet ``default``.
+        variable: Der Name der Umgebungsvariable für die Fehlermeldung.
+        default: Der Standardwert, wenn die Variable fehlt oder leer ist.
+
+    Returns:
+        Die geprüfte positive Ganzzahl.
+
+    Raises:
+        ValueError: Wenn der Wert nicht ganzzahlig ist oder kleiner als ``1``.
+    """
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{variable} muss eine Ganzzahl größer oder gleich 1 sein.") from exc
+    if value < 1:
+        raise ValueError(f"{variable} muss eine Ganzzahl größer oder gleich 1 sein.")
+    return value
 
 
 def _parse_max_attempts(raw: str | None) -> int:
@@ -113,3 +164,135 @@ class CalcDispatchSettings:
         }
         max_attempts = _parse_max_attempts(os.environ.get("CALC_CLIENT_MAX_ATTEMPTS"))
         return cls(endpoints=endpoints, max_attempts=max_attempts)
+
+
+@dataclass(frozen=True)
+class BackendSettings:
+    """Unveränderliche Prozesskonfiguration des Backends.
+
+    Bündelt alle Betriebsparameter des Backend-Dispatchs: OpenTelemetry,
+    gRPC-Port, Worker-Limits sowie die Verbindungsdaten für PostgreSQL und
+    Redis. Die Dispatch-Konfiguration (calcops-Endpunkte und Retry) steckt in
+    ``CalcDispatchSettings``.
+
+    Attributes:
+        service_name: OpenTelemetry-Dienstname aus ``OTEL_SERVICE_NAME``.
+        otlp_endpoint: OTLP-Endpunkt aus ``OTEL_EXPORTER_OTLP_ENDPOINT``;
+            ``None`` oder leer bedeutet ``None``.
+        grpc_port: Port des gRPC-Servers (``BACKEND_GRPC_PORT``, ``1`` bis
+            ``65535``).
+        worker_max_concurrency: Gleichzeitige Berechnungen
+            (``WORKER_MAX_CONCURRENCY``, größer oder gleich ``1``).
+        worker_max_pending: Maximale Anzahl wartender Aufträge
+            (``WORKER_MAX_PENDING``, größer oder gleich ``1``).
+        postgres_host: Hostname der PostgreSQL-Datenbank (``POSTGRES_HOST``).
+        postgres_port: Port der PostgreSQL-Datenbank (``POSTGRES_PORT``).
+        postgres_user: Benutzer der PostgreSQL-Datenbank (``POSTGRES_USER``).
+        postgres_password: Legt das Passwort der PostgreSQL-Datenbank fest
+            (``POSTGRES_PASSWORD``).
+        postgres_database: Datenbankname (``POSTGRES_DB``).
+        postgres_min_pool_size: Mindestgröße des Verbindungspools
+            (``POSTGRES_MIN_POOL_SIZE``).
+        postgres_max_pool_size: Höchstgröße des Verbindungspools
+            (``POSTGRES_MAX_POOL_SIZE``).
+        redis_host: Hostname des Redis-Servers (``REDIS_HOST``).
+        redis_port: Port des Redis-Servers (``REDIS_PORT``).
+        redis_password: Legt das Passwort des Redis-Servers fest (``REDIS_PASSWORD``).
+        calc_dispatch: Dispatch-Konfiguration für die calcops-Services.
+
+    Beispiel:
+        >>> settings = BackendSettings(grpc_port=50051)
+        >>> settings.service_name
+        'calculator-backend'
+    """
+
+    service_name: str = "calculator-backend"
+    otlp_endpoint: str | None = None
+    grpc_port: int = 50051
+    worker_max_concurrency: int = 16
+    worker_max_pending: int = 128
+    postgres_host: str = "db"
+    postgres_port: int = 5432
+    postgres_user: str = "postgres"
+    postgres_password: str = ""
+    postgres_database: str = "calculator"
+    postgres_min_pool_size: int = 1
+    postgres_max_pool_size: int = 10
+    redis_host: str = "mq"
+    redis_port: int = 6379
+    redis_password: str = ""
+    calc_dispatch: CalcDispatchSettings = field(
+        default_factory=lambda: CalcDispatchSettings(
+            endpoints=dict(DEFAULT_ENDPOINTS), max_attempts=DEFAULT_MAX_ATTEMPTS
+        )
+    )
+
+    @classmethod
+    def from_env(cls) -> BackendSettings:
+        """Liest die Backend-Konfiguration aus den Umgebungsvariablen.
+
+        Gelesen werden ``OTEL_SERVICE_NAME`` (Standard ``calculator-backend``),
+        ``OTEL_EXPORTER_OTLP_ENDPOINT`` (leer oder fehlend ergibt ``None``),
+        ``BACKEND_GRPC_PORT`` (Standard ``50051``),
+        ``WORKER_MAX_CONCURRENCY`` (Standard ``16``),
+        ``WORKER_MAX_PENDING`` (Standard ``128``), ``POSTGRES_HOST``,
+        ``POSTGRES_PORT``, ``POSTGRES_USER``, ``POSTGRES_PASSWORD``,
+        ``POSTGRES_DB``, ``POSTGRES_MIN_POOL_SIZE``,
+        ``POSTGRES_MAX_POOL_SIZE``, ``REDIS_HOST``, ``REDIS_PORT`` und
+        ``REDIS_PASSWORD``. Leere Strings werden wie fehlende Werte behandelt.
+        Die Dispatch-Konfiguration wird über ``CalcDispatchSettings.from_env()``
+        gelesen. Ungültige Ganzzahlen oder Werte außerhalb des Bereichs lösen
+        einen ``ValueError`` mit einer deutschen Meldung aus, die den
+        Variablennamen nennt (zum Beispiel ``BACKEND_GRPC_PORT muss eine
+        Ganzzahl von 1 bis 65535 sein.`` oder ``WORKER_MAX_CONCURRENCY muss
+        eine Ganzzahl größer oder gleich 1 sein.``).
+
+        Returns:
+            Eine ``BackendSettings``-Instanz aus den Umgebungsvariablen.
+
+        Raises:
+            ValueError: Wenn ein ganzzahliger Parameter nicht ganzzahlig ist
+                oder außerhalb seines erlaubten Bereichs liegt.
+        """
+        service_name = os.environ.get("OTEL_SERVICE_NAME") or "calculator-backend"
+        otlp_endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or None
+        grpc_port = _parse_port(os.environ.get("BACKEND_GRPC_PORT"), "BACKEND_GRPC_PORT", 50051)
+        worker_max_concurrency = _parse_positive_int(
+            os.environ.get("WORKER_MAX_CONCURRENCY"), "WORKER_MAX_CONCURRENCY", 16
+        )
+        worker_max_pending = _parse_positive_int(
+            os.environ.get("WORKER_MAX_PENDING"), "WORKER_MAX_PENDING", 128
+        )
+        postgres_host = os.environ.get("POSTGRES_HOST") or "db"
+        postgres_port = _parse_port(os.environ.get("POSTGRES_PORT"), "POSTGRES_PORT", 5432)
+        postgres_user = os.environ.get("POSTGRES_USER") or "postgres"
+        pg_pw = os.environ.get("POSTGRES_PASSWORD") or ""
+        postgres_database = os.environ.get("POSTGRES_DB") or "calculator"
+        postgres_min_pool_size = _parse_positive_int(
+            os.environ.get("POSTGRES_MIN_POOL_SIZE"), "POSTGRES_MIN_POOL_SIZE", 1
+        )
+        postgres_max_pool_size = _parse_positive_int(
+            os.environ.get("POSTGRES_MAX_POOL_SIZE"), "POSTGRES_MAX_POOL_SIZE", 10
+        )
+        redis_host = os.environ.get("REDIS_HOST") or "mq"
+        redis_port = _parse_port(os.environ.get("REDIS_PORT"), "REDIS_PORT", 6379)
+        mq_pw = os.environ.get("REDIS_PASSWORD") or ""
+        calc_dispatch = CalcDispatchSettings.from_env()
+        return cls(
+            service_name=service_name,
+            otlp_endpoint=otlp_endpoint,
+            grpc_port=grpc_port,
+            worker_max_concurrency=worker_max_concurrency,
+            worker_max_pending=worker_max_pending,
+            postgres_host=postgres_host,
+            postgres_port=postgres_port,
+            postgres_user=postgres_user,
+            postgres_password=pg_pw,
+            postgres_database=postgres_database,
+            postgres_min_pool_size=postgres_min_pool_size,
+            postgres_max_pool_size=postgres_max_pool_size,
+            redis_host=redis_host,
+            redis_port=redis_port,
+            redis_password=mq_pw,
+            calc_dispatch=calc_dispatch,
+        )

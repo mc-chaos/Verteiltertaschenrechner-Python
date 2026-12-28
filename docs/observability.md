@@ -278,7 +278,8 @@ gilt tatsächlich:
 |---|---|---|---|---|
 | `webui` (Nginx) | ja | nein | nein | Das Nginx-OTel-Modul ist nur für Traces konfiguriert (`otel_trace on` in `services/webui/nginx.conf`, Ziel `otlp/nginx`). Nginx-Performance-Metriken holt der Collector per Scrape vom internen `stub_status`. |
 | Browser-JavaScript | ja | ja | ja | `services/webui/static/otel-browser.js` sendet an `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs`; Nginx reicht diese Pfade an das Frontend-Gateway weiter. |
-| `frontend`, `backend`, `calc-add`, `calc-sub`, `calc-mul`, `calc-div` | ja | ja | ja | Alle drei SDK-Provider werden mit OTLP/gRPC-Exportern an `otel-collector:4317` konfiguriert (`configure_otel`, `configure_otel_metrics`, `configure_otel_logs` in `services/shared/otel.py`). |
+| `backend` | ja | ja | kein OTLP-Log-Provider im Backend-Telemetrie-Setup | `create_backend_app` instrumentiert FastAPI und aktiviert `HTTPXClientInstrumentor`; `services/backend/telemetry.py` baut Tracer und Meter Provider mit optionalen OTLP/gRPC-Exportern. Der Worker erzeugt `calculator.dispatch` sowie `calculator.backend.calculations` und `calculator.backend.compute.duration`. |
+| `calc-add`, `calc-sub`, `calc-mul`, `calc-div` | ja | ja | kein OTLP-Log-Provider in `services/calcops/app.py` | `services/calcops/app.py` baut je Anwendung Tracer und Meter Provider mit optionalen OTLP/gRPC-Exportern und instrumentiert FastAPI. |
 | `db` (PostgreSQL mit `pg_otel`) | ja | nein (kein OTLP) | ja | `pg_otel` exportiert Traces und Logs (`otel.export_traces=on`, `otel.export_logs=on` in `podman-compose.yml`); einen Metrik-Export gibt es dort nicht. PostgreSQL-Metriken erfasst der Collector über den `postgresql`-Receiver per Scrape. |
 | `mq` (Redis) | nein | nein (kein OTLP) | nein | Redis exportiert selbst keine Signale. Der Collector holt Redis-Metriken über den `redis`-Receiver per Scrape. |
 | `oteltui` | – | – | – | Reine Senke: empfängt OTLP auf `4317` und sendet selbst nichts. |
