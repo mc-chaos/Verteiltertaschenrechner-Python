@@ -25,13 +25,23 @@ unter [`docs/index.md`](docs/index.md).
 - **Lokale Integration, öffentliche Veröffentlichung:** `main` ist geschützt.
   Feature-Arbeit erfolgt in `worktrees/<slug>/` auf
   `feature/TASK-<nr>-<slug>` und wird nach grünen Checks lokal mit
-  `git merge --no-ff` integriert. Direkte Pushes auf `main` sind für den
-  normalen Workflow blockiert. Das Projekt wird zusätzlich als öffentliches
+  `git merge --no-ff` oder über einen Pull Request integriert. Push ist Teil
+  des normalen Workflows. Direkte Pushes auf `main` sind verboten
+  (GitHub-Branch-Protection und
+  `.githooks/hooks/pre-push/010-prevent-main-push`); Änderungen gehen über
+  einen Branch (`feature/TASK-<nr>-<slug>` oder `release/<name>`) und einen
+  Pull Request. Direkte Commits auf lokalen `main` blockiert
+  `.githooks/hooks/pre-commit/020-protect-main`; Merge-Commits aus
+  `git merge` bleiben erlaubt. Das Projekt wird als öffentliches
   GitHub-Repository `https://github.com/mc-chaos/Verteiltertaschenrechner-Python`
-  veröffentlicht; veröffentlicht wird ausschließlich `main` per bewusstem Push
-  auf Anweisung des Menschen. Der dokumentierte Veröffentlichungs-Push ist die
-  ausdrücklich benannte Ausnahme (siehe
-  [`docs/workflow.md`](docs/workflow.md)).
+  veröffentlicht (siehe [`docs/workflow.md`](docs/workflow.md)).
+- **Synchronisation vor Meilensteinen:** Der lokale `main` wird regelmäßig mit
+  `origin/main` synchronisiert – spätestens zum Abschluss eines Epics oder
+  Meilensteins. Pflicht-Prüfpunkt vor dem Start eines neuen Meilensteins:
+  `git fetch origin` und `git rev-list --left-right --count origin/main...main`
+  müssen `0\t0` liefern. Andernfalls zuerst ausstehende Commits über Branch und
+  Pull Request nach `origin/main` bringen und lokal mit
+  `git pull --ff-only origin main` nachziehen, bevor neue Arbeit beginnt.
 - **Merge-Trailer:** Merge-Commits werden immer mit
   `-m "Role: <rolle>" -m "Task: <id>"` abgeschlossen. Bricht der Hook den
   Merge-Commit ab, wird der Merge mit `git commit` samt Trailern nachgezogen
@@ -74,6 +84,9 @@ unter [`docs/index.md`](docs/index.md).
 ```bash
 # Umgebung prüfen
 scripts/doctor.sh
+
+# Sync-Stand prüfen (vor neuem Meilenstein: 0 0 erwartet)
+git fetch origin && git rev-list --left-right --count origin/main...main
 
 # Hooks installieren (einmalig pro Repository)
 bash .githooks/autohook.sh install
