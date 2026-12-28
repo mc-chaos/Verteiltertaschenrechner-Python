@@ -79,6 +79,17 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   `FailClosedAuthValidator` weist bis TASK-59 jede Anfrage ab.
   `opentelemetry-instrumentation-httpx` ist Laufzeitabhängigkeit.
 
+- Backend-JWKS-Authentifizierung (TASK-59): `create_backend_app` verwendet
+  standardmäßig `JwksAuthValidator` statt des fail-closed-Platzhalters. Der
+  Validator prüft RS256-Signatur, Pflicht-Claims, Issuer, Audience,
+  `typ=at+jwt` und die Rollen `admin`/`user` gegen die JWKS; Schlüssel werden
+  nach `kid` gecacht und bei unbekanntem `kid` höchstens einmal je
+  30-Sekunden-Cooldown nachgeladen. `AUTH_JWKS_URL` (Standard
+  `http://frontend:8000/auth/jwks`) und `AUTH_ISSUER` (Standard
+  `http://frontend:8000`) konfigurieren den Abruf und erwarteten Issuer. Die
+  App lädt die JWKS nicht beim Start vor; der erste Abruf erfolgt bei der
+  ersten Token-Prüfung.
+
 - Abgleich mit `_tpl_Project` (TASK-51): `AGENTS.md` an die Template-Struktur
   angeglichen (Abschnitte 0–6 mit deutschen Abschnittsüberschriften,
   Rechte- und Schreibhoheitsregeln, Backlog- und Worktree-Regeln,

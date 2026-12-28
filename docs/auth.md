@@ -165,9 +165,14 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
 - **Selbstprüfung der Empfänger:** Backend und calcops prüfen
   Signatur über JWKS, `iss`, `exp`, `aud`, `typ` und gegebenenfalls
   `scope` selbst und schlagen bei fehlender Konfiguration fehl (**fail
-  closed**), statt offen zu werden. Das Backend lädt die JWKS bei unbekanntem
-  `kid` einmalig neu; ist der Aussteller nicht erreichbar, wird das Token
-  abgewiesen.
+  closed**), statt offen zu werden. Das Backend verwendet standardmäßig
+  `JwksAuthValidator`; `AUTH_JWKS_URL` konfiguriert die JWKS-URL (Standard
+  `http://frontend:8000/auth/jwks`) und `AUTH_ISSUER` den erwarteten Issuer
+  (Standard `http://frontend:8000`). Die JWKS wird nicht beim App-Start
+  geladen, sondern erst bei der ersten Token-Prüfung. Schlüssel werden nach
+  `kid` gecacht; bei unbekanntem `kid` ist höchstens ein Reload innerhalb des
+  30-Sekunden-Cooldowns möglich. Ist der Aussteller beim Abruf nicht erreichbar,
+  wird das Token abgewiesen.
 - **Kein Passthrough:** Ein Token gilt nur für seine eine Audience; ein
   `aud=backend`-Token ist für calcops oder den OTLP-Eingang ungültig. Der
   Aufruf Backend → calcops tauscht das Backend-Subjekt-Token per
@@ -424,10 +429,14 @@ OTLP-Proxy) stehen in [Architektur](architecture.md).
 - **Backend-Bearer-Prüfung:** Der gRPC-Service
   `calculator.CalculatorService/SubmitCalculation` (Port `50051`) verlangt ein
   `aud=backend`-Token in der Metadata `authorization`, prüft Signatur/Claims
-  selbst (JWKS-Abruf mit einmaligem Reload bei unbekanntem `kid`, fail closed),
+  selbst (JWKS-Abruf mit Reload-Cooldown bei unbekanntem `kid`, fail closed),
   verlangt eine Rolle `admin` oder `user` und leitet `owner_sub`/`owner_name`
-  aus dem verifizierten Token ab. Fehler werden als gRPC-Status
-  `UNAUTHENTICATED` bzw. `PERMISSION_DENIED` gemeldet.
+  aus dem verifizierten Token ab. `create_backend_app` verwendet dafür
+  standardmäßig `JwksAuthValidator`; der JWKS-Abruf erfolgt nicht beim
+  Lifespan-Start, sondern erst bei der ersten Token-Prüfung. `AUTH_JWKS_URL`
+  (Standard `http://frontend:8000/auth/jwks`) und `AUTH_ISSUER` (Standard
+  `http://frontend:8000`) konfigurieren Endpunkt und erwarteten Issuer. Fehler
+  werden als gRPC-Status `UNAUTHENTICATED` bzw. `PERMISSION_DENIED` gemeldet.
 - **Browser-API-Schutz:** `POST /api/calculate` erfordert Session + CSRF,
   lehnt unbekannte/deaktivierte Nutzer ab und mintet ein
   `aud=backend`-Token für den gRPC-Aufruf. `GET /api/history` liefert die

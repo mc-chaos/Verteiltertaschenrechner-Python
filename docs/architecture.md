@@ -224,8 +224,12 @@ sequenceDiagram
   Strings
 - Response: `calculation_id` und `status` (`accepted`)
 - Auth: Bearer-Token in der gRPC-Metadata `authorization` (`aud=backend`,
-  Rollen `admin`/`user`); der Default `FailClosedAuthValidator` weist bis
-  TASK-59 jede Anfrage ab. Ein Auth-Validator kann injiziert werden.
+  Rollen `admin`/`user`); standardmäßig prüft `JwksAuthValidator` das Token
+  gegen die JWKS. `AUTH_JWKS_URL` und `AUTH_ISSUER` konfigurieren JWKS-Endpunkt
+  und erwarteten Issuer (Defaults: `http://frontend:8000/auth/jwks` und
+  `http://frontend:8000`). Die App lädt die JWKS nicht beim Start vor; der
+  Abruf erfolgt bei der ersten Token-Prüfung. Ein Auth-Validator kann injiziert
+  werden.
 - Health: `GET http://backend:8001/healthz` (HTTP, getrennt vom gRPC-Port).
   `create_backend_app` prüft PostgreSQL und Redis parallel und antwortet mit
   HTTP `200`, wenn beide erreichbar sind, sonst mit `503`.
