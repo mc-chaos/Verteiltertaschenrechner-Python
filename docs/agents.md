@@ -52,8 +52,8 @@ Abweichungen werden in
 [workflow.md, Abschnitt Schreibhoheit](workflow.md#schreibhoheit) dokumentiert.
 
 - Der Orchestrator schreibt `AGENTS.md` und — über die `backlog`-CLI —
-  `backlog/`; sonst keine Datei. Direkte `edit`- und `write`-Zugriffe auf
-  `backlog/` sind gesperrt.
+  `backlog/`; sonst keine Datei. Direkte `edit`-, `write`- und
+  `apply_patch`-Zugriffe auf `backlog/` sind gesperrt.
 - **Smith und Prover schreiben nicht ineinander.** Der Prover kommt nicht an
   `services/`, der Smith nicht an `tests/`. Das ist die technische Absicherung
   von TDD: Wer implementiert, kann keinen Test abschwächen.
@@ -81,9 +81,13 @@ Default-Deny mit gezielten Allows; die Details, Proben und die
 Validierungsmatrix stehen in
 [workflow.md, Abschnitt Bash als Grenze der Schreibhoheit](workflow.md#bash-als-grenze-der-schreibhoheit).
 
-- Der Orchestrator hat eine eingeschränkte Shell: Erlaubt sind `backlog …`,
-  `scripts/backlog.sh …` und `git log`; für `backlog/` ist die CLI der einzige
-  Schreibweg.
+- Der Orchestrator hat eine eingeschränkte Shell: Erlaubt sind die
+  Git-Befehle `git worktree`, `git merge`, `git branch`, `git status`,
+  `git log`, `git diff`, `git show`, `git rev-parse` und `git ls-files` sowie
+  die Backlog-CLI (`backlog …`, `scripts/backlog.sh …`); für `backlog/` ist
+  die CLI der einzige Schreibweg. Dateiänderungen, Commits, Pushes und
+  Merge-Aufräumarbeiten delegiert er an die zuständige Lane (Details:
+  [workflow.md](workflow.md)).
 - Prüfende Rollen wie `judge` und `prover` dürfen lesen und prüfen, aber nicht
   committen; `smith` darf weder stagen noch committen.
 - Die Schreibhoheit wird durch die Werkzeuge `edit`/`write` und den
@@ -117,7 +121,8 @@ Quellen dieses Katalogs sind die Konfiguration in
 [workflow.md](workflow.md). Die pro-Agent-Permissions stehen nicht in dieser
 Datei, sondern nativ in `opencode.jsonc` unter `agents.<id>.permissions`.
 Vollständige native Permission-Blöcke sind dort derzeit für `judge`,
-`orchestrator`, `prover`, `smith` und `warden` hinterlegt.
+`orchestrator`, `prover`, `smith`, `warden`, `documenter` und `chronicler`
+hinterlegt.
 
 | Agent | Aufgabe | Einsatz | Rückgabe/Votum |
 | --- | --- | --- | --- |
@@ -129,7 +134,7 @@ Vollständige native Permission-Blöcke sind dort derzeit für `judge`,
 | `validator` | Prüft Formatter, Linter und Tests; liefert Befehle, Exit-Codes und Logs. Prüft nicht, ob die Abnahmekriterien erfüllt sind | Test-Gate als erstes Gate | Votum selbst im Backlog-Task; Antwort an den Orchestrator mit höchstens 150 Wörtern |
 | `paladin` | Security-Agent; prüft Security und Review-Befunde mit der Review-Methode | Devil bei fertigen Änderungen und Review-Gate | Voten `pass`, `fail`, `fail-mit-Auflagen`; Votum selbst im Backlog-Task |
 | `skeptic` | Versucht vor der Umsetzung, den Vorschlag gezielt zu brechen | Devil vor der Umsetzung | Votum selbst im Backlog-Task |
-| `chronicler` | Pflegt als Rolle `governance` `CHANGELOG.md`, `README.md` und `docs/*.md` (künftig auch `SECURITY.md`) | Dokumentations-Gate | Votum selbst im Backlog-Task |
+| `chronicler` | Pflegt als Rolle `governance` `CHANGELOG.md`, `README.md`, `SECURITY.md` und `docs/*.md` | Dokumentations-Gate | Votum selbst im Backlog-Task |
 | `documenter` | Agent der Rolle `governance`; pflegt mit `chronicler` die Dokumentation | Rolle `governance` | — |
 | `fast-generic` | Führt Befehle aus, die der Orchestrator nicht ausführen darf; hat `bash`, aber kein `edit` und kein `write` | Prüfläufe und Befehle, die der Orchestrator nicht ausführen darf; Backlog-Pflege | — |
 | `fixer` | Begrenzte mehrdateiige oder mechanische Änderungen | Nicht für Untersuchung, Designentscheidungen, kleine klare Fixes oder kontextreiche Schreibaufgaben | — |
