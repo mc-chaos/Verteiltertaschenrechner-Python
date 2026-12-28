@@ -6,7 +6,7 @@
 |---|---|---|
 | Python-Stil & Lint | `ruff` | `pyproject.toml` (`[tool.ruff]`) |
 | Python-Typen | `pyright` | `pyproject.toml` (`[tool.pyright]`) |
-| Python-Tests | `pytest` | calcops-API, Dispatch-Client und übrige Tests; `pyproject.toml` |
+| Python-Tests | `pytest` | Baseline- und Workflow-Tests; `pyproject.toml` |
 | Shell | `shellcheck` | Hook + CI-Skripte |
 | Shell-Tests | `bats` | `tests/unit/*.bats` |
 | TOML | `taplo` | `taplo check pyproject.toml uv.toml` |
@@ -25,23 +25,11 @@ Alle Caches liegen projektlokal unter `tmp/` (`TMPDIR`, `UV_CACHE_DIR`,
 
 ## Testpyramide
 
-1. **Unit-Tests** (`tests/unit/`): Decimal-Arithmetik, calcops-HTTP-Vertrag,
-   Konfiguration, Berechnung und OTel, Backend-Dispatch und Retry,
-   Validierung, gRPC-Vertrag und Fehlerabbildung, Trace-Helfer, Hooks und
-   `doctor.sh`.
-2. **Integrationstests** (`tests/integration/`): echter gRPC-Pfad zwischen
-   `frontend` und `backend` mit vier in-process calcops-Apps und HTTP-Dispatch,
-   DB-before-MQ-Reihenfolge, Top-10-Verlauf, durchgängiger Trace samt Span-Link,
-   OTLP-Weiterleitung und Readiness-Zähler für alle drei Signale.
-3. **E2E-Tests** (`tests/e2e/`): Playwright gegen `http://localhost:8080`,
-   horizontale Zweiteilung, Division durch `0`, OTLP-Signalzähler und
-   gebündelter Browser-Trace-Export.
-
-Die Observability-E2E-Prüfung wartet auf angenommene Traces, Metrikpunkte und
-LogRecords und verlangt, dass keine Trace-Exporte fehlgeschlagen sind. Ein
-Browser-Test prüft pro Interaktion einen Trace-POST mit den zugehörigen drei
-Spans. Unit- und Integrationstests decken zusätzlich SQLCommenter-Kontext,
-trace-korrelierte Logs, die OTLP-Gateway-Routen und die Anwendungsmetriken ab.
+Nach dem Restart-v2-Reset (TASK-52) enthält `tests/unit/` die Workflow- und
+Baseline-Tests (`test_docs_baseline.py` und die `bats`-Dateien für Hooks,
+`doctor.sh`, `clean-tmp.sh` und Backlog-Wrapper). Die früheren Software- und
+Container-Testebenen entfallen mit den entfernten Diensten und werden beim
+Neuaufbau ergänzt.
 
 ## Git-Hooks (Autohook)
 
@@ -122,8 +110,8 @@ Hooks sowohl im Haupt-Checkout als auch in verlinkten Worktrees.
 - Projektstart-Marker: `docs/projekt-start/<key>.ok` für die 13 Punkte aus
   `070-project-start`; `docs/projekt-start/<key>-entfaellt.ok` dokumentiert
   begründete Waiver.
-- `scripts/doctor.sh`: Startprobe, Hook-Wrapper, Python-3.12-`.venv` samt
-  Kernimporten, Projektdateien, Versionsquelle, Branch-Muster,
+- `scripts/doctor.sh`: Startprobe, Hook-Wrapper, Python-3.12-`.venv`,
+  Projektdateien, Versionsquelle, Branch-Muster,
   `skills-lock.json`, Worktrees, Backlog, Projektstart-Marker sowie
   Werkzeugauflösung über `PATH`, `~/.local/bin` und `~/.cargo/bin`. Hinweise
   aus `check-docs.sh` und `backlog-hygiene.sh` sind keine Fehler.
@@ -139,7 +127,7 @@ shellcheck scripts/*.sh scripts/lib/*.sh .githooks/autohook.sh .githooks/hooks/*
 taplo check pyproject.toml uv.toml
 yamllint .
 bats tests/unit/pre-commit-main-guard.bats tests/unit/autohook.bats \
-  tests/unit/test_doctor_and_hooks.bats tests/unit/test_stack_up_secrets.bats
+  tests/unit/test_doctor_and_hooks.bats tests/unit/test_clean_tmp.bats
 scripts/check-docs.sh --strict
 scripts/skills-review-check.sh --strict
 scripts/doctor.sh

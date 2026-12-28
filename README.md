@@ -11,6 +11,12 @@ Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, 
 
 Öffentliches Repository: <https://github.com/mc-chaos/Verteiltertaschenrechner-Python>
 
+> **Restart v2 (TASK-52):** Die Software-Artefakte des bisherigen
+> Taschenrechners (`services/`, Stack und Software-Tests) wurden entfernt. Die
+> folgenden Abschnitte beschreiben den bisherigen Stand als Historie; die
+> Neuentwicklung erfolgt auf Basis der Spezifikationen unter
+> [`docs/superpowers/specs/`](docs/superpowers/specs/).
+
 ## Architektur in einem Satz
 
 Die WebUI reicht JSON per HTTP an das `frontend` weiter; das `frontend` übergibt die
@@ -39,9 +45,9 @@ bash .githooks/autohook.sh install
 uv sync
 
 # 4. Tests der Basis (ohne Container, ohne Netzwerk)
-.venv/bin/pytest tests/unit tests/integration -v
-bats tests/unit/test_doctor_and_hooks.bats
-bats tests/unit/test_stack_up_secrets.bats
+.venv/bin/pytest tests/unit -v
+bats tests/unit/pre-commit-main-guard.bats tests/unit/autohook.bats \
+  tests/unit/test_doctor_and_hooks.bats tests/unit/test_clean_tmp.bats
 ```
 
 ## Kompletter Container-Stack
@@ -121,11 +127,8 @@ Bedrohungsmodell und Umsetzungsstand stehen in
 ├── CHANGELOG.md      # Keep a Changelog
 ├── config/           # env-template (versioniert) + lokale Secrets (ignoriert)
 ├── docs/             # Dokumentations-Index und Themen-Shards
-├── services/
-│   └── calcops/      # Gemeinsame Anwendung der Berechnungs-Microservices
-├── scripts/          # doctor.sh, stack-up.sh, stack-down.sh, run-e2e.sh
-│                     # reload-otel-collector.sh, toggle-otel-debug.sh
-├── tests/            # Unit-, Integrations- und E2E-Tests
+├── scripts/          # doctor.sh und Governance-Skripte
+├── tests/            # Workflow- und Baseline-Tests
 ├── backlog/          # Aufgabenverwaltung
 ├── pyproject.toml    # Projektmetadaten, ruff, pyright, pytest
 └── uv.lock           # Reproduzierbare Python-3.12-Umgebung

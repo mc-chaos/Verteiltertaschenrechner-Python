@@ -114,6 +114,14 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Changed
 
+- Restart v2 (TASK-52): Projektbasis auf Governance- und Dokumentationsstand
+  zurückgesetzt. `pyproject.toml` enthält nur noch Metadaten, leere
+  Laufzeit-Abhängigkeiten und die Dev-Werkzeuge `pytest`, `ruff` und `pyright`;
+  `uv.lock` ist entsprechend neu erzeugt. `scripts/doctor.sh` prüft die
+  Python-3.12-`.venv` ohne alte Kernimporte und ohne Compose-Pflichtdatei.
+  Dokumentation ist von gelöschten Service-Pfaden entkoppelt; `docs/quality.md`,
+  `docs/testing.md` und `README.md` nennen die verbliebenen Workflow-Tests.
+
 - Abgleich mit `_tpl_Project` (TASK-49): `090-main-commit-guard` ersetzt
   `020-protect-main`; `010-prevent-main-push` verwendet das Branch-Muster
   `feature/TASK-*`, `release/*` und `backlog/<JJJJ-MM-TT>`. `scripts/backlog.sh`
@@ -155,6 +163,19 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   danach ein Pflicht-Key fehlt. Beim Stack-Start werden TLS-Zertifikate nur bei
   mindestens 48 h Restlaufzeit wiederverwendet, sonst erneuert; neu erzeugte
   Zertifikate gelten 30 Tage.
+
+### Removed
+
+- Restart v2 (TASK-52): Software-Artefakte des bisherigen Taschenrechners
+  entfernt: `services/**`, `podman-compose.yml`, `.dockerignore`, die
+  Betriebsskripte `scripts/stack-up.sh`, `scripts/stack-down.sh`,
+  `scripts/db-test.sh`, `scripts/run-e2e.sh`, `scripts/run-robot.sh`,
+  `scripts/toggle-otel-debug.sh`, `scripts/reload-otel-collector.sh` sowie die
+  Software-Tests unter `tests/integration/`, `tests/e2e/`, `tests/robot/`,
+  `tests/unit/test_*.py` und `tests/unit/test_stack_up_secrets.bats`; die
+  OTel-/Toggle-Tests in `tests/unit/test_doctor_and_hooks.bats` sind entfernt.
+  Spezifikationen, ADRs/PDRs, Backlog und Workflow-Infrastruktur bleiben
+  erhalten; die neue Baseline prüft `tests/unit/test_docs_baseline.py`.
 
 ## [0.1.0] - 2026-12-06 — Milestone 1
 
