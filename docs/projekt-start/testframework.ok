@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: pytest (tests/unit, tests/integration, tests/e2e), bats fuer Shell/Hooks und Playwright fuer E2E; Robot Framework optional.
+Source: docs/testing.md, pyproject.toml, tests/

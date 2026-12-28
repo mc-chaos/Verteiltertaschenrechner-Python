@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: Conventional Commits; Dokumentation und Fehlermeldungen auf Deutsch, Code-Bezeichner auf Englisch; Branches feature/TASK-<nr>-<slug>, release/<name> und backlog/YYYY-MM-DD.
+Source: AGENTS.md, docs/workflow.md

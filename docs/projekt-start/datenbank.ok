@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: PostgreSQL 16.6 (Image postgres:16.6-bookworm mit pg_otel), Dienst db in podman-compose.yml.
+Source: services/db/Containerfile, podman-compose.yml, docs/architecture.md

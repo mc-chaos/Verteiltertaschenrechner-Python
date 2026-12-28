@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: Python 3.12 (System-.venv und Container).
+Source: pyproject.toml (requires-python = ">=3.12,<3.13"), .venv

@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: Der direkte Check milestone-m1 entfaellt: Die abgeschlossenen Meilensteine backlog/milestones/m-0 und m-1 werden von 'backlog milestone list --plain' nur collapsed ausgegeben, und dieses Projekt nutzt feature/TASK-* statt M1/task-*.
+Source: backlog/milestones/, AGENTS.md, scripts/lib/project-start-checks.sh

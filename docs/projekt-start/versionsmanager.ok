@@ -1,0 +1,3 @@
+Checked: 2026-12-28
+Decision: uv verwaltet die Python-Umgebung und das Lockfile (uv sync, uv.lock).
+Source: uv.lock, pyproject.toml, docs/PROJECT.md

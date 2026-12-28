@@ -3,7 +3,8 @@
 Aufgaben leben in `backlog/tasks/` und werden ausschließlich über die
 `backlog`-CLI gepflegt. `AGENTS.md` verweist nur auf diese Dokumentation.
 Für Aufrufe außerhalb der Git-Wurzel und aus der Orchestrator-Sitzung ist der
-Wrapper `scripts/backlog.sh` Pflicht; er wechselt in die Git-Wurzel.
+Wrapper `scripts/backlog.sh` Pflicht; er wechselt in den Haupt-Checkout
+(Git-Wurzel).
 
 ## Grundbefehle
 
@@ -81,3 +82,16 @@ historisch: Die ursprüngliche SOAP-Schnittstelle zwischen `frontend` und
 
 Die Backlog-Konfiguration liegt unter `backlog/config.yml`. Sie ist versioniert,
 damit alle Beteiligten denselben Aufgaben-Workflow nutzen.
+
+## 8. Backlog im Haupt-Checkout
+
+Backlog-Änderungen laufen nicht über einen Feature-Worktree, sondern
+ausschließlich im Haupt-Checkout (Git-Wurzel) auf dem täglichen Branch
+`backlog/<JJJJ-MM-TT>` mit dem Trailer `Role: backlog`. Tagsüber werden Tasks
+über `scripts/backlog.sh` gepflegt; der Wrapper löst den Haupt-Checkout über
+`git rev-parse --path-format=absolute --git-common-dir` auf und reicht alle
+Argumente an `backlog` durch. Der `pre-commit`-Hook
+`.githooks/hooks/pre-commit/080-backlog-worktree` lehnt Commits ab, die in
+einem verknüpften Worktree Pfade unter `backlog/` stagen. Der
+`backlog/<datum>`-Branch enthält ausschließlich Pfade unter `backlog/` und
+wird per `git merge --no-ff` oder Pull Request nach `main` integriert.
