@@ -12,6 +12,7 @@ pinnen die Grenzen der Spezifikation.
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from typing import Final
@@ -19,7 +20,6 @@ from typing import Final
 _LOGIN_MAX_ATTEMPTS: Final[int] = 5
 _MINT_MAX_ATTEMPTS: Final[int] = 30
 _WINDOW_SECONDS: Final[float] = 60.0
-_TASK_MARKER: Final[str] = "TASK-60: noch nicht implementiert"
 
 
 class WindowRateLimiter:
@@ -41,6 +41,7 @@ class WindowRateLimiter:
         self._max_attempts = max_attempts
         self._window_seconds = window_seconds
         self._clock = clock
+        self._versuche: dict[str, list[float]] = {}
 
     def allow(self, key: str) -> int | None:
         """Erlaubt oder verweigert einen Versuch für ``key``.
@@ -52,7 +53,16 @@ class WindowRateLimiter:
             ``None`` bei Erlaubnis, sonst die Retry-After-Sekunden (mindestens
             ``1``).
         """
-        raise NotImplementedError(_TASK_MARKER)
+        jetzt = self._clock()
+        fenster_beginn = jetzt - self._window_seconds
+        zeiten = [t for t in self._versuche.get(key, []) if t > fenster_beginn]
+        if len(zeiten) >= self._max_attempts:
+            rest = zeiten[0] + self._window_seconds - jetzt
+            self._versuche[key] = zeiten
+            return max(1, math.ceil(rest))
+        zeiten.append(jetzt)
+        self._versuche[key] = zeiten
+        return None
 
     def reset(self, key: str) -> None:
         """Setzt den Zähler für ``key`` zurück.
@@ -60,7 +70,7 @@ class WindowRateLimiter:
         Args:
             key: Der Begrenzungsschlüssel.
         """
-        raise NotImplementedError(_TASK_MARKER)
+        self._versuche.pop(key, None)
 
 
 class LoginRateLimiter(WindowRateLimiter):

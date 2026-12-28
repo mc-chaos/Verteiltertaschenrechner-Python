@@ -44,7 +44,6 @@ def hash_password(password: str) -> str:
 
     Raises:
         ValueError: Wenn das Passwort leer ist.
-        NotImplementedError: Solange TASK-60 die Hash-Logik nicht umsetzt.
 
     Beispiel:
         >>> hash_password("")
@@ -54,7 +53,7 @@ def hash_password(password: str) -> str:
     """
     if not password:
         raise ValueError(_EMPTY_PASSWORD_ERROR)
-    raise NotImplementedError("TASK-60: noch nicht implementiert")
+    return _HASHER.hash(password)
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -72,7 +71,10 @@ def verify_password(password: str, stored: str) -> bool:
     """
     if not password or not stored:
         return False
-    raise NotImplementedError("TASK-60: noch nicht implementiert")
+    try:
+        return _HASHER.verify(stored, password)
+    except Exception:
+        return False
 
 
 @lru_cache(maxsize=1)

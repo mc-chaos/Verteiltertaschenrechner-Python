@@ -14,13 +14,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import Final
 
+from services.frontend.auth.passwords import hash_password
 from services.frontend.auth.users import AdminUserRepositoryProtocol
 from services.frontend.config import SeedAccount
-from services.shared.migrations import MigrationConnection
-
-_TASK_MARKER: Final[str] = "TASK-60: noch nicht implementiert"
+from services.shared.migrations import MigrationConnection, apply_migrations
 
 
 async def seed_users(
@@ -45,7 +43,20 @@ async def seed_users(
         >>> await seed_users(repository, accounts)
         ['admin', 'user1', 'user2']
     """
-    raise NotImplementedError(_TASK_MARKER)
+    angelegt: list[str] = []
+    for account in accounts:
+        try:
+            hashed = hash_password(account.password)
+            record = await repository.create(account.username, hashed, account.role)
+        except Exception as exc:
+            if logger is not None:
+                logger.info(
+                    "Startnutzer %s konnte nicht angelegt werden: %s", account.username, exc
+                )
+            continue
+        if record is not None:
+            angelegt.append(account.username)
+    return angelegt
 
 
 async def ensure_schema_and_seed(
@@ -71,4 +82,5 @@ async def ensure_schema_and_seed(
         >>> await ensure_schema_and_seed(connection, repository, accounts)
         ['admin', 'user1', 'user2']
     """
-    raise NotImplementedError(_TASK_MARKER)
+    await apply_migrations(connection)
+    return await seed_users(repository, accounts, logger)

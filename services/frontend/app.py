@@ -16,23 +16,26 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncGenerator, Awaitable
 from contextlib import asynccontextmanager
-from typing import Final, Protocol, cast
+from typing import Protocol, cast
 
+import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from services.frontend.auth.seed import ensure_schema_and_seed
 from services.frontend.auth.sessions import PostgresSessionStore, SessionStoreProtocol
 from services.frontend.auth.tokens import TokenIssuer, TokenIssuerProtocol
 from services.frontend.auth.users import (
     AdminUserRepositoryProtocol,
+    DatabaseConnection,
     DatabasePool,
     PostgresUserRepository,
     UserRepositoryProtocol,
 )
 from services.frontend.auth_api import AuthServices, build_auth_router
-from services.frontend.config import FrontendSettings
-
-_TASK_MARKER: Final[str] = "TASK-60: noch nicht implementiert"
+from services.frontend.config import FrontendSettings, seed_accounts
+from services.shared.db_pool import reset_stateless_pg_connection
+from services.shared.migrations import MigrationConnection
 
 
 class FrontendHealthProbe(Protocol):
@@ -48,6 +51,31 @@ class FrontendHealthProbe(Protocol):
         ...
 
 
+class _DefaultHealthProbe:
+    """Standard-Zustandsprüfung über den Datenbank-Pool (``SELECT 1``)."""
+
+    def __init__(self, pool: DatabasePool) -> None:
+        """Initialisiert die Probe mit dem Connection-Pool.
+
+        Args:
+            pool: Der ``asyncpg``-Connection-Pool.
+        """
+        self._pool = pool
+
+    async def is_healthy(self) -> bool:
+        """Prüft die Datenbank mit einem ``SELECT 1``.
+
+        Returns:
+            ``True`` bei Erfolg, ``False`` bei jeder Ausnahme.
+        """
+        try:
+            async with self._pool.acquire() as connection:
+                await cast("DatabaseConnection", connection).fetchval("SELECT 1")
+            return True
+        except Exception:
+            return False
+
+
 async def _probe_sicher(pruefung: Awaitable[bool]) -> bool:
     """Führt eine Zustandsprüfung aus und bildet Ausnahmen auf ``False`` ab.
 
@@ -61,6 +89,21 @@ async def _probe_sicher(pruefung: Awaitable[bool]) -> bool:
         return await pruefung
     except Exception:
         return False
+
+
+async def _erstelle_pool(settings: FrontendSettings) -> asyncpg.Pool:
+    """Baut den ``asyncpg``-Pool aus den Frontend-Einstellungen."""
+    pg_pw = settings.db_password or None
+    return await asyncpg.create_pool(  # pyright: ignore[reportUnknownMemberType]
+        host=settings.db_host,
+        port=settings.db_port,
+        user=settings.db_user,
+        password=pg_pw,
+        database=settings.db_name,
+        min_size=settings.db_min_pool_size,
+        max_size=settings.db_max_pool_size,
+        reset=reset_stateless_pg_connection,
+    )
 
 
 def create_frontend_app(
@@ -93,27 +136,21 @@ def create_frontend_app(
         Die konfigurierte ``FastAPI``-Anwendung.
     """
     resolved_settings = settings or FrontendSettings.from_env()
+    resolved_logger = logger or logging.getLogger(__name__)
+
     resolved_issuer: TokenIssuerProtocol = token_issuer or TokenIssuer(
         issuer=resolved_settings.auth_issuer,
         ttl_seconds=resolved_settings.token_ttl_seconds,
     )
 
-    # Stand-in-Pool: Die DB-abhängigen Repos/Stores werden erst mit der
-    # TASK-60-Implementierung an einen echten Pool gebunden; die Handler sind
-    # Gerüste und greifen noch nicht auf sie zu.
     placeholder_pool = cast("DatabasePool", None)
-    repository_placeholder = PostgresUserRepository(placeholder_pool)
-    resolved_users: UserRepositoryProtocol = user_repository or repository_placeholder
-    resolved_admin: AdminUserRepositoryProtocol = admin_repository or repository_placeholder
-    resolved_sessions: SessionStoreProtocol = session_store or PostgresSessionStore(
-        placeholder_pool
-    )
+    placeholder_repo = PostgresUserRepository(placeholder_pool)
 
     services = AuthServices(
         settings=resolved_settings,
-        users=resolved_users,
-        admin_users=resolved_admin,
-        sessions=resolved_sessions,
+        users=user_repository or placeholder_repo,
+        admin_users=admin_repository or placeholder_repo,
+        sessions=session_store or PostgresSessionStore(placeholder_pool),
         issuer=resolved_issuer,
     )
 
@@ -121,17 +158,36 @@ def create_frontend_app(
 
     @asynccontextmanager
     async def _lifespan(_: FastAPI) -> AsyncGenerator[None]:
-        # Der Aufbau der fehlenden DB-Abhängigkeiten (Pool, Migrationen,
-        # Seed, Repos/Store sowie Default-Probe mit SELECT 1) folgt mit
-        # TASK-60.
-        if (
+        pool: asyncpg.Pool | None = None
+        needs_db = (
             user_repository is None
             or admin_repository is None
             or session_store is None
             or health_probe is None
-        ):
-            raise NotImplementedError(_TASK_MARKER)
-        yield
+        )
+        if needs_db:
+            pool = await _erstelle_pool(resolved_settings)
+            repo = PostgresUserRepository(cast("DatabasePool", pool))
+            async with pool.acquire() as connection:  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                await ensure_schema_and_seed(
+                    cast("MigrationConnection", connection),
+                    repo,
+                    seed_accounts(resolved_settings),
+                    logger=resolved_logger,
+                )
+            if user_repository is None:
+                services.users = repo
+            if admin_repository is None:
+                services.admin_users = repo
+            if session_store is None:
+                services.sessions = PostgresSessionStore(cast("DatabasePool", pool))
+            if health_probe is None:
+                probe_slot[0] = _DefaultHealthProbe(cast("DatabasePool", pool))
+        try:
+            yield
+        finally:
+            if pool is not None:
+                await pool.close()
 
     app = FastAPI(lifespan=_lifespan)
     app.include_router(build_auth_router(services))

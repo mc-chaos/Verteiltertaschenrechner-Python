@@ -12,9 +12,27 @@ In allen anderen Fällen bleibt die Peer-Adresse maßgeblich.
 
 from __future__ import annotations
 
-from typing import Final
+import ipaddress
 
-_TASK_MARKER: Final[str] = "TASK-60: noch nicht implementiert"
+
+def _einzige_gueltige_ip(forwarded_for: str) -> str | None:
+    """Liefert die einzige gültige IP des Headers oder ``None``.
+
+    Args:
+        forwarded_for: Der rohe ``X-Forwarded-For``-Header.
+
+    Returns:
+        Die IP, wenn der Header genau eine gültige IP enthält, sonst ``None``.
+    """
+    teile = [teil.strip() for teil in forwarded_for.split(",")]
+    if len(teile) != 1:
+        return None
+    kandidat = teile[0]
+    try:
+        ipaddress.ip_address(kandidat)
+    except ValueError:
+        return None
+    return kandidat
 
 
 def resolve_client_address(
@@ -38,4 +56,8 @@ def resolve_client_address(
         >>> resolve_client_address(None, None, trusted_proxy_host="webui")
         'unknown'
     """
-    raise NotImplementedError(_TASK_MARKER)
+    if peer_host == trusted_proxy_host and forwarded_for:
+        ip = _einzige_gueltige_ip(forwarded_for)
+        if ip is not None:
+            return ip
+    return peer_host or "unknown"
