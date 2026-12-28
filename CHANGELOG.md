@@ -9,6 +9,14 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Abgleich mit `_tpl_Project` (TASK-48): die zwölf fehlenden Doku-Dateien
+  (`agents.md`, `best-practices-code-dokumentation.md`, `communication.md`,
+  `lsp.md`, `post-finish.md`, `project-start.md`, `robotframework-atdd.md`,
+  `SPECS.md`, `suggested_skills.md`, `testing.md`, `threat-model.md`,
+  `tools.md`) sowie die 21 Vorlagen unter `docs/templates/` übernommen, an
+  Python/Podman angepasst und in `docs/index.md` verlinkt.
+  `docs/skills-review.md` folgt mit TASK-50.
+
 - Neuer `pre-commit`-Hook `020-protect-main` blockiert direkte Commits auf
   lokalem `main`; Merge-Commits aus `git merge` bleiben erlaubt.
 
