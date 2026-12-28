@@ -9,6 +9,14 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Restart v2, Frontend Auth-BFF (TASK-60): Login/Logout und Session-Endpunkte
+  mit CSRF-Schutz, Admin-Nutzerverwaltung, Argon2id-Passwort-Hashing und
+  idempotentem Startnutzer-Seed. Migration `002_users_and_sessions.sql` legt
+  Nutzer und Sessions mit Constraints an. Das Frontend stellt RS256/JWKS-
+  Signaturen, Workload-Tokens per Client-Credentials und RFC-8693-Token-
+  Exchange für calcops bereit. Rate-Limits begrenzen Login auf 5 Versuche je
+  60 Sekunden und Token-Exchange-Minting auf 30 je 60 Sekunden pro Subjekt.
+
 - Restart v2, erster Neuentwicklungs-Increment (TASK-54): gemeinsamer
   Decimal-Kern in `services/shared/decimal_math.py` (`parse_operand`,
   `compute_result`, `format_decimal_fixed`, `format_utc_timestamp`) und
