@@ -1,0 +1,11 @@
+Datum: 2026-12-28
+Git-HEAD: a33f3b1 (Branch: feature/TASK-60-restart-frontend-auth-bff; Geruest: 446bd29; Prover-Tests: a33f3b1)
+Befehl: .venv/bin/pytest tests/unit/test_frontend_config.py tests/unit/test_frontend_passwords.py tests/unit/test_frontend_users_sessions.py tests/unit/test_frontend_seed.py tests/unit/test_frontend_tokens.py tests/unit/test_frontend_auth_api.py tests/unit/test_frontend_token_api.py -q
+Exit-Code: 1
+Erwarteter Zustand: fehlgeschlagen (RED gegen das Geruest mit NotImplementedError; 33 Vertrags-/Geruesttests bereits gruen, 117 rot)
+Beispiel-Test/Auszug:
+
+--- AUSGABE (Auszug) ---
+NotImplementedError: TASK-60: noch nicht implementiert
+=========================== short test summary info ============================
+117 failed, 33 passed
