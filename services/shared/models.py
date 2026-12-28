@@ -5,10 +5,10 @@
 
 """Typisiertes Pydantic-Modell für den gRPC-Berechnungsauftrag.
 
-Dieses Modul deklariert ``SubmitCalculationCommand`` als RED-fähiges Gerüst
-für TASK-56: Die Klasse ist importierbar und konstruierbar deklariert, jede
-Instanziierung scheitert jedoch zunächst mit ``NotImplementedError``, bis die
-Validierung implementiert ist.
+``SubmitCalculationCommand`` validiert den Request des ``CalculatorService``:
+eine ``calculation_id`` als UUID, zwei Operanden als ``Decimal`` und einen der
+vier Operatoren ``+``, ``-``, ``*`` oder ``/``. Ungültige Eingaben — darunter
+eine Division durch null — werfen einen ``ValidationError``.
 """
 
 from decimal import Decimal
@@ -16,7 +16,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-from services.shared.decimal_math import Operator
+from services.shared.decimal_math import Operator, parse_operand
 
 
 class SubmitCalculationCommand(BaseModel):
@@ -43,25 +43,15 @@ class SubmitCalculationCommand(BaseModel):
     operator: Operator
     operand_b: Decimal
 
-    @field_validator("calculation_id", mode="before")
-    @classmethod
-    def _validate_calculation_id(cls, value: object) -> UUID:
-        """Prüft, dass ``calculation_id`` eine gültige UUID ist."""
-        raise NotImplementedError("TASK-56: noch nicht implementiert")
-
     @field_validator("operand_a", "operand_b", mode="before")
     @classmethod
     def _validate_operand(cls, value: object) -> Decimal:
-        """Prüft einen Operanden-String über ``parse_operand``."""
-        raise NotImplementedError("TASK-56: noch nicht implementiert")
-
-    @field_validator("operator", mode="before")
-    @classmethod
-    def _validate_operator(cls, value: object) -> Operator:
-        """Prüft, dass ``operator`` einer der Werte ``+``, ``-``, ``*``, ``/`` ist."""
-        raise NotImplementedError("TASK-56: noch nicht implementiert")
+        """Prüft einen Operanden-String über ``parse_operand`` (nur ``str``)."""
+        return parse_operand(value)
 
     @model_validator(mode="after")
     def _reject_division_by_zero(self) -> "SubmitCalculationCommand":
         """Lehnt eine Division durch null (``/`` und ``operand_b == 0``) ab."""
-        raise NotImplementedError("TASK-56: noch nicht implementiert")
+        if self.operator == "/" and self.operand_b == 0:
+            raise ValueError("Division durch Null ist nicht erlaubt.")
+        return self
