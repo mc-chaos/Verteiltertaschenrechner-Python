@@ -13,8 +13,6 @@ Collector-Antwort. httpx läuft über eine benannte Attrappe ohne Netzwerk.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from types import TracebackType
 from typing import Final, cast
 
 import httpx
@@ -32,109 +30,16 @@ from services.frontend.otel_gateway import (
     is_valid_content_length,
 )
 from tests.unit.frontend_calc_fakes import CSRF_W, FakeProtokollIssuer
+from tests.unit.frontend_io_fakes import (
+    FakeHttpxAntwort,
+    FakeHttpxClientFactory,
+    HttpxProtokoll,
+)
 
 TRACES_URL: Final[str] = "https://collector.test:4318/v1/traces"
 METRICS_URL: Final[str] = "https://collector.test:4318/v1/metrics"
 LOGS_URL: Final[str] = "https://collector.test:4318/v1/logs"
 SITZUNG: Final[SessionIdentity] = SessionIdentity(2, "user1", "user", CSRF_W)
-
-
-@dataclass(frozen=True)
-class HttpxAufruf:
-    """Ein protokollierter httpx-Aufruf der Gateway-Tests."""
-
-    methode: str
-    url: str
-    body: bytes | None
-    headers: dict[str, str]
-
-
-class FakeHttpxAntwort:
-    """Benannte httpx-Antwort ohne Netzwerk."""
-
-    def __init__(self, status_code: int, content: bytes, headers: dict[str, str]) -> None:
-        """Initialisiert die Antwort mit Status, Body und Headern."""
-        self.status_code = status_code
-        self.content = content
-        self.headers = httpx.Headers(headers)
-
-
-class HttpxProtokoll:
-    """Gemeinsames Aufrufprotokoll und Antwortvorgabe der httpx-Attrappen."""
-
-    def __init__(
-        self, antwort: FakeHttpxAntwort | None = None, fehler: Exception | None = None
-    ) -> None:
-        """Initialisiert das Protokoll mit Antwort und optionalem Fehler."""
-        self.antwort = antwort if antwort is not None else FakeHttpxAntwort(200, b"{}", {})
-        self.fehler = fehler
-        self.aufrufe: list[HttpxAufruf] = []
-        self.konstruktor_aufrufe: list[dict[str, object]] = []
-
-
-class FakeHttpxClient:
-    """Benannter httpx.AsyncClient-Ersatz: protokolliert post/request."""
-
-    def __init__(self, protokoll: HttpxProtokoll) -> None:
-        """Initialisiert den Client mit dem gemeinsamen Protokoll."""
-        self._protokoll = protokoll
-        self.geschlossen = 0
-
-    async def __aenter__(self) -> FakeHttpxClient:
-        """Betreten des Kontexts liefert den Client."""
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> bool:
-        """Verlassen des Kontexts verschluckt keine Ausnahme."""
-        return False
-
-    async def aclose(self) -> None:
-        """Zählt das Schließen des Clients."""
-        self.geschlossen += 1
-
-    async def post(self, url: str, **kwargs: object) -> FakeHttpxAntwort:
-        """Protokolliert einen POST-Aufruf."""
-        return self._protokolliere("POST", url, kwargs)
-
-    async def request(self, methode: str, url: str, **kwargs: object) -> FakeHttpxAntwort:
-        """Protokolliert einen Aufruf mit expliziter Methode."""
-        return self._protokolliere(methode, url, kwargs)
-
-    def _protokolliere(self, methode: str, url: str, kwargs: dict[str, object]) -> FakeHttpxAntwort:
-        """Zeichnet Methode, URL, Body und Header auf und antwortet."""
-        inhalt = kwargs.get("content")
-        if inhalt is None:
-            inhalt = kwargs.get("data")
-        headers = cast("dict[str, str] | None", kwargs.get("headers"))
-        self._protokoll.aufrufe.append(
-            HttpxAufruf(
-                methode,
-                url,
-                cast("bytes | None", inhalt),
-                {name.lower(): wert for name, wert in (headers or {}).items()},
-            )
-        )
-        if self._protokoll.fehler is not None:
-            raise self._protokoll.fehler
-        return self._protokoll.antwort
-
-
-class FakeHttpxClientFactory:
-    """Benannte Factory: ersetzt ``httpx.AsyncClient`` protokollierend."""
-
-    def __init__(self, protokoll: HttpxProtokoll) -> None:
-        """Initialisiert die Factory mit dem gemeinsamen Protokoll."""
-        self._protokoll = protokoll
-
-    def __call__(self, *args: object, **kwargs: object) -> FakeHttpxClient:
-        """Protokolliert die Konstruktor-Argumente und liefert den Client."""
-        self._protokoll.konstruktor_aufrufe.append(kwargs)
-        return FakeHttpxClient(self._protokoll)
 
 
 def _patche_httpx(monkeypatch: pytest.MonkeyPatch, protokoll: HttpxProtokoll) -> None:
