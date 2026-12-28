@@ -18,8 +18,8 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fc7e6f358b0>
 >           app = create_calcops_app(settings=_make_settings(monkeypatch, "+"), meter_provider=provider)
                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/unit/test_calcops_api.py:464: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/unit/test_calcops_api.py:464:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 tests/unit/test_calcops_api.py:51: in _make_settings
     return CalcopsSettings.from_env()
            ^^^^^^^^^^^^^^^^^^^^^^^^^^
