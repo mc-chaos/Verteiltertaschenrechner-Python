@@ -17,6 +17,47 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`session-log.md`](session-log.md) — Sitzungsprotokoll (S-001 ff.).
 - [`abnahme.md`](abnahme.md) — Checkliste für die menschliche Abnahme (TASK-26).
 
+## Weitere Themen
+
+- [`agents.md`](agents.md) — Rollen, Schreibhoheit und Agenten-Katalog.
+- [`testing.md`](testing.md) — Testkonzept, Testebenen, Werkzeuge und Nachweise.
+- [`threat-model.md`](threat-model.md) — STRIDE-Threat-Model für die Komponenten der Architektur.
+- [`SPECS.md`](SPECS.md) — Spezifikationsüberblick mit Anforderungen und Referenzen.
+- [`communication.md`](communication.md) — Agent-Bus, Kontext und Übergabe.
+- [`lsp.md`](lsp.md) — Language Server in OpenCode.
+- [`tools.md`](tools.md) — Werkzeuge und Bezugsquellen.
+- [`suggested_skills.md`](suggested_skills.md) — installierte Agent-Skills und ihre Herkunft.
+- [`best-practices-code-dokumentation.md`](best-practices-code-dokumentation.md) — Best Practices für code-nahe Dokumentation.
+- [`project-start.md`](project-start.md) — Projektstart-Prozess als Referenz für neue Klone.
+- [`post-finish.md`](post-finish.md) — Meilenstein-Abschluss (Post-Finish).
+- [`robotframework-atdd.md`](robotframework-atdd.md) — optionale Acceptance-Tests mit Robot Framework.
+
+## Vorlagen (`docs/templates/`)
+
+Die 21 Vorlagen für Backlog-Tasks, Entscheidungen, Planung und Reviews:
+
+- [`adr.md`](templates/adr.md) — ADR-Vorlage.
+- [`analyse.md`](templates/analyse.md) — Analyse-Task.
+- [`backlog-config.yml`](templates/backlog-config.yml) — Statusliste für `backlog/config.yml`.
+- [`bug.md`](templates/bug.md) — Bug-Task.
+- [`decision.md`](templates/decision.md) — Entscheidungstask.
+- [`epic.md`](templates/epic.md) — Epic.
+- [`feature.md`](templates/feature.md) — Feature-Task.
+- [`frage.md`](templates/frage.md) — Frage an den Menschen.
+- [`meilensteine.md`](templates/meilensteine.md) — Meilenstein-Struktur.
+- [`meilenstein.md`](templates/meilenstein.md) — Meilenstein-Task.
+- [`pdr.md`](templates/pdr.md) — PDR-Vorlage.
+- [`planung.md`](templates/planung.md) — Planung eines Meilensteins.
+- [`refactor.md`](templates/refactor.md) — Refactoring-Task.
+- [`release.md`](templates/release.md) — Release-Task.
+- [`review.md`](templates/review.md) — Review-Methode und Votum.
+- [`spec-delta.md`](templates/spec-delta.md) — Spezifikationsdelta.
+- [`spec.md`](templates/spec.md) — neue Spezifikation.
+- [`spike.md`](templates/spike.md) — Spike.
+- [`story.md`](templates/story.md) — Story.
+- [`task.md`](templates/task.md) — Task/Subtask.
+- [`votum.md`](templates/votum.md) — Votum.
+
 ## Architekturentscheidungen (ADRs)
 
 - [`adr/index.md`](adr/index.md) — Übersicht der Architecture Decision Records.

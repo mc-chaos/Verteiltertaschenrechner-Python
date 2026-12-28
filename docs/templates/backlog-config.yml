@@ -1,0 +1,13 @@
+# Backlog-Konfiguration: Statusliste für backlog/config.yml
+#
+# Nach `backlog init` in backlog/config.yml übernehmen bzw. die dortigen
+# Zeilen ersetzen. `statuses` lässt sich nicht per CLI setzen
+# (`backlog config set statuses ...` lehnt die CLI ab); die Liste wird
+# direkt in der Datei gepflegt. Die Reihenfolge folgt dem Lebenslauf eines
+# Tasks, von offen bis geschlossen.
+#
+# Hinweis für dieses Projekt: backlog/config.yml führt derzeit nur
+# ["To Do", "In Progress", "Done"]. Diese Vorlage zeigt die erweiterte
+# Statusliste des Templates und ändert die Projekteinstellung nicht.
+default_status: "To Do"
+statuses: ["To Do", "In Progress", "Blocked", "In Review", "Done", "Cancelled"]
