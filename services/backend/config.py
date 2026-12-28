@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 
 from services.shared.decimal_math import Operator
@@ -113,3 +113,95 @@ class CalcDispatchSettings:
         }
         max_attempts = _parse_max_attempts(os.environ.get("CALC_CLIENT_MAX_ATTEMPTS"))
         return cls(endpoints=endpoints, max_attempts=max_attempts)
+
+
+@dataclass(frozen=True)
+class BackendSettings:
+    """Unveränderliche Prozesskonfiguration des Backends.
+
+    Bündelt alle Betriebsparameter des Backend-Dispatchs: OpenTelemetry,
+    gRPC-Port, Worker-Limits sowie die Verbindungsdaten für PostgreSQL und
+    Redis. Die Dispatch-Konfiguration (calcops-Endpunkte und Retry) steckt in
+    ``CalcDispatchSettings``.
+
+    Attributes:
+        service_name: OpenTelemetry-Dienstname aus ``OTEL_SERVICE_NAME``.
+        otlp_endpoint: OTLP-Endpunkt aus ``OTEL_EXPORTER_OTLP_ENDPOINT``;
+            ``None`` oder leer bedeutet ``None``.
+        grpc_port: Port des gRPC-Servers (``BACKEND_GRPC_PORT``, ``1`` bis
+            ``65535``).
+        worker_max_concurrency: Gleichzeitige Berechnungen
+            (``WORKER_MAX_CONCURRENCY``, größer oder gleich ``1``).
+        worker_max_pending: Maximale Anzahl wartender Aufträge
+            (``WORKER_MAX_PENDING``, größer oder gleich ``1``).
+        postgres_host: Hostname der PostgreSQL-Datenbank (``POSTGRES_HOST``).
+        postgres_port: Port der PostgreSQL-Datenbank (``POSTGRES_PORT``).
+        postgres_user: Benutzer der PostgreSQL-Datenbank (``POSTGRES_USER``).
+        postgres_password: Legt das Passwort der PostgreSQL-Datenbank fest
+            (``POSTGRES_PASSWORD``).
+        postgres_database: Datenbankname (``POSTGRES_DB``).
+        postgres_min_pool_size: Mindestgröße des Verbindungspools
+            (``POSTGRES_MIN_POOL_SIZE``).
+        postgres_max_pool_size: Höchstgröße des Verbindungspools
+            (``POSTGRES_MAX_POOL_SIZE``).
+        redis_host: Hostname des Redis-Servers (``REDIS_HOST``).
+        redis_port: Port des Redis-Servers (``REDIS_PORT``).
+        redis_password: Legt das Passwort des Redis-Servers fest (``REDIS_PASSWORD``).
+        calc_dispatch: Dispatch-Konfiguration für die calcops-Services.
+
+    Beispiel:
+        >>> settings = BackendSettings(grpc_port=50051)
+        >>> settings.service_name
+        'calculator-backend'
+    """
+
+    service_name: str = "calculator-backend"
+    otlp_endpoint: str | None = None
+    grpc_port: int = 50051
+    worker_max_concurrency: int = 16
+    worker_max_pending: int = 128
+    postgres_host: str = "db"
+    postgres_port: int = 5432
+    postgres_user: str = "postgres"
+    postgres_password: str = ""
+    postgres_database: str = "calculator"
+    postgres_min_pool_size: int = 1
+    postgres_max_pool_size: int = 10
+    redis_host: str = "mq"
+    redis_port: int = 6379
+    redis_password: str = ""
+    calc_dispatch: CalcDispatchSettings = field(
+        default_factory=lambda: CalcDispatchSettings(
+            endpoints=dict(DEFAULT_ENDPOINTS), max_attempts=DEFAULT_MAX_ATTEMPTS
+        )
+    )
+
+    @classmethod
+    def from_env(cls) -> BackendSettings:
+        """Liest die Backend-Konfiguration aus den Umgebungsvariablen.
+
+        Gelesen werden ``OTEL_SERVICE_NAME`` (Standard ``calculator-backend``),
+        ``OTEL_EXPORTER_OTLP_ENDPOINT`` (leer oder fehlend ergibt ``None``),
+        ``BACKEND_GRPC_PORT`` (Standard ``50051``),
+        ``WORKER_MAX_CONCURRENCY`` (Standard ``16``),
+        ``WORKER_MAX_PENDING`` (Standard ``128``), ``POSTGRES_HOST``,
+        ``POSTGRES_PORT``, ``POSTGRES_USER``, ``POSTGRES_PASSWORD``,
+        ``POSTGRES_DB``, ``POSTGRES_MIN_POOL_SIZE``,
+        ``POSTGRES_MAX_POOL_SIZE``, ``REDIS_HOST``, ``REDIS_PORT`` und
+        ``REDIS_PASSWORD``. Leere Strings werden wie fehlende Werte behandelt.
+        Die Dispatch-Konfiguration wird über ``CalcDispatchSettings.from_env()``
+        gelesen. Ungültige Ganzzahlen oder Werte außerhalb des Bereichs lösen
+        einen ``ValueError`` mit einer deutschen Meldung aus, die den
+        Variablennamen nennt (zum Beispiel ``BACKEND_GRPC_PORT muss eine
+        Ganzzahl von 1 bis 65535 sein.`` oder ``WORKER_MAX_CONCURRENCY muss
+        eine Ganzzahl größer oder gleich 1 sein.``).
+
+        Returns:
+            Eine ``BackendSettings``-Instanz aus den Umgebungsvariablen.
+
+        Raises:
+            ValueError: Wenn ein ganzzahliger Parameter nicht ganzzahlig ist
+                oder außerhalb seines erlaubten Bereichs liegt.
+            NotImplementedError: Solange TASK-58 den Start nicht umsetzt.
+        """
+        raise NotImplementedError("TASK-58: noch nicht implementiert")

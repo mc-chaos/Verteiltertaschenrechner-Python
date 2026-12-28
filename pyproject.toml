@@ -16,6 +16,7 @@ dependencies = [
   "opentelemetry-sdk>=1.28.0",
   "opentelemetry-exporter-otlp-proto-grpc>=1.28.0",
   "opentelemetry-instrumentation-fastapi>=0.49b0",
+  "opentelemetry-instrumentation-httpx>=0.49b0",
   "protobuf>=7.37.1",
   "pydantic>=2.14.4",
   "redis>=5.0.0",
