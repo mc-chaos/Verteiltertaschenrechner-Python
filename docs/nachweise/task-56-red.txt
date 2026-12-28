@@ -1,0 +1,12 @@
+Datum: 2026-12-28
+Git-HEAD: 0562068 (Branch: feature/TASK-56-restart-backend-proto)
+Befehl: .venv/bin/pytest tests/unit/test_shared_models.py tests/unit/test_calculator_proto.py -q
+Exit-Code: 1
+Erwarteter Zustand: fehlgeschlagen (RED gegen das Geruest mit NotImplementedError; Modell-Tests rot, Proto-Tests gruen)
+Beispiel-Test: tests/unit/test_shared_models.py:63 — test_gueltiger_auftrag_normalisiert_felder
+
+--- AUSGABE (Auszug) ---
+services/shared/models.py:50: NotImplementedError
+NotImplementedError: TASK-56: noch nicht implementiert
+=========================== short test summary info ============================
+36 failed, 12 passed in 0.29s
