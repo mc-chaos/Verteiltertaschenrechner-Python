@@ -17,10 +17,12 @@ import logging
 from collections.abc import AsyncGenerator, Awaitable
 from contextlib import asynccontextmanager
 from typing import Protocol, cast
+from urllib.parse import quote
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from redis.asyncio import Redis, from_url
 
 from services.frontend.auth.seed import ensure_schema_and_seed
 from services.frontend.auth.sessions import PostgresSessionStore, SessionStoreProtocol
@@ -39,10 +41,17 @@ from services.frontend.calculation_api import (
     build_otel_router,
 )
 from services.frontend.config import FrontendSettings, seed_accounts
-from services.frontend.grpc_client import BackendGrpcClientProtocol
-from services.frontend.mq_reader import ResultStreamReaderProtocol
-from services.frontend.otel_gateway import OtelGatewayProtocol
-from services.frontend.recent_records import RecentCalculationsReaderProtocol
+from services.frontend.grpc_client import BackendGrpcClient, BackendGrpcClientProtocol
+from services.frontend.mq_reader import (
+    RedisStreamClient,
+    ResultStreamReader,
+    ResultStreamReaderProtocol,
+)
+from services.frontend.otel_gateway import OtelGateway, OtelGatewayProtocol
+from services.frontend.recent_records import (
+    PostgresRecentCalculationsReader,
+    RecentCalculationsReaderProtocol,
+)
 from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.migrations import MigrationConnection
 
@@ -108,6 +117,24 @@ async def _erstelle_pool(settings: FrontendSettings) -> asyncpg.Pool:
         max_size=settings.db_max_pool_size,
         reset=reset_stateless_pg_connection,
     )
+
+
+def _redis_dsn(settings: FrontendSettings) -> str:
+    """Baut die Redis-DSN aus ``redis_url`` oder Host/Port/Passwort.
+
+    Args:
+        settings: Die Prozesskonfiguration.
+
+    Returns:
+        Die vollständige ``redis://``-DSN.
+    """
+    if settings.redis_url is not None:
+        return settings.redis_url
+    host = settings.redis_host + ":" + str(settings.redis_port)
+    userinfo = quote(settings.redis_password, safe="")
+    if userinfo:
+        return "redis://" + userinfo + "@" + host + "/0"
+    return "redis://" + host + "/0"
 
 
 def create_frontend_app(
@@ -181,11 +208,13 @@ def create_frontend_app(
     @asynccontextmanager
     async def _lifespan(_: FastAPI) -> AsyncGenerator[None]:
         pool: asyncpg.Pool | None = None
+        redis_client: Redis | None = None
         needs_db = (
             user_repository is None
             or admin_repository is None
             or session_store is None
             or health_probe is None
+            or recent_reader is None
         )
         if needs_db:
             pool = await _erstelle_pool(resolved_settings)
@@ -206,9 +235,36 @@ def create_frontend_app(
                 calculation_services.sessions = services.sessions
             if health_probe is None:
                 probe_slot[0] = _DefaultHealthProbe(cast("DatabasePool", pool))
+            if recent_reader is None:
+                calculation_services.recent_reader = PostgresRecentCalculationsReader(
+                    cast("DatabasePool", pool)
+                )
+        if grpc_client is None:
+            calculation_services.grpc_client = BackendGrpcClient(
+                resolved_settings.backend_grpc_target, resolved_settings.grpc_timeout_seconds
+            )
+        if otel_gateway is None:
+            calculation_services.otel_gateway = OtelGateway(
+                resolved_issuer,
+                traces_url=resolved_settings.otel_traces_url,
+                metrics_url=resolved_settings.otel_metrics_url,
+                logs_url=resolved_settings.otel_logs_url,
+                ca_cert_file=resolved_settings.otlp_ca_cert_file,
+                request_timeout_seconds=resolved_settings.otel_request_timeout_seconds,
+            )
+        if result_reader is None:
+            redis_client = from_url(
+                _redis_dsn(resolved_settings),
+                max_connections=resolved_settings.redis_max_connections,
+            )
+            calculation_services.result_reader = ResultStreamReader(
+                cast("RedisStreamClient", redis_client)
+            )
         try:
             yield
         finally:
+            if redis_client is not None:
+                await redis_client.aclose()
             if pool is not None:
                 await pool.close()
 
