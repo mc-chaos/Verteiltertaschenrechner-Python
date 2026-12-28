@@ -26,7 +26,11 @@ Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, 
 > [ADR-013](docs/adr/ADR-013-grpc-statt-soap.md). TASK-57 ergänzt gemeinsame
 > PostgreSQL-Migrations-, Connection-Reset- und SQLCommenter-`traceparent`-
 > Hilfen sowie Backend-Module für DB-Persistenz und Redis-Result-Streams;
-> Stack-Integration und übrige Komponenten folgen.
+> TASK-58 ergänzt die Backend-App (`services/backend/app.py`) mit
+> `GET /healthz` und gRPC-Servicer sowie Worker, Telemetrie und den
+> injizierbaren Auth-Validator (`services/backend/worker.py`,
+> `telemetry.py`, `auth.py`). Die Authentifizierung bleibt bis TASK-59
+> standardmäßig fail-closed; Stack-Integration und übrige Komponenten folgen.
 
 ## Architektur in einem Satz
 

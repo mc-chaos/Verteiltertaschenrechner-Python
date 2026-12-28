@@ -56,6 +56,29 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   `calc:result:<id>` mit `MAXLEN 1` und 60 Sekunden TTL. `asyncpg` und `redis`
   sind Laufzeitabhängigkeiten.
 
+- Restart v2, Backend-App und Worker (TASK-58): `create_backend_app` stellt
+  `GET /healthz` mit paralleler PostgreSQL-/Redis-Prüfung bereit (HTTP `200`
+  bei Bereitschaft, sonst `503`) und startet den gRPC-Servicer
+  `calculator.CalculatorService/SubmitCalculation`. Der injizierbare
+  Auth-Validator bildet Ablehnung auf `UNAUTHENTICATED` beziehungsweise
+  `PERMISSION_DENIED` ab; nach erfolgreicher Authentifizierung liefern
+  ungültige Requests `INVALID_ARGUMENT`. Überlast liefert `UNAVAILABLE` mit
+  `RetryInfo` von 5 s, Schedulerfehler liefern `INTERNAL`. Angenommene Requests
+  antworten mit `accepted`. `CalculationWorker`
+  führt Dispatch, DB-Persistenz und danach MQ-Publish aus, begrenzt
+  standardmäßig die Parallelität auf 16 und Pending-Aufträge auf 128. Der Worker
+  stellt den OTel-Kontext wieder her und veröffentlicht bei Dispatch-/DB-Fehlern
+  `publish_error` mit `Berechnung fehlgeschlagen`. Die Telemetrie ergänzt den
+  Span `calculator.dispatch` mit `calculation.id`, `calculation.operator` und
+  `calculation.service`, den Counter `calculator.backend.calculations`, das
+  Histogramm `calculator.backend.compute.duration` sowie
+  `HTTPXClientInstrumentor`. `BackendSettings.from_env` liest
+  `BACKEND_GRPC_PORT` (Standard `50051`), `WORKER_MAX_CONCURRENCY`,
+  `WORKER_MAX_PENDING`, die `POSTGRES_*`- und `REDIS_*`-Variablen sowie
+  `OTEL_SERVICE_NAME` und `OTEL_EXPORTER_OTLP_ENDPOINT`. Der
+  `FailClosedAuthValidator` weist bis TASK-59 jede Anfrage ab.
+  `opentelemetry-instrumentation-httpx` ist Laufzeitabhängigkeit.
+
 - Abgleich mit `_tpl_Project` (TASK-51): `AGENTS.md` an die Template-Struktur
   angeglichen (Abschnitte 0–6 mit deutschen Abschnittsüberschriften,
   Rechte- und Schreibhoheitsregeln, Backlog- und Worktree-Regeln,

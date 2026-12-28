@@ -224,8 +224,11 @@ sequenceDiagram
   Strings
 - Response: `calculation_id` und `status` (`accepted`)
 - Auth: Bearer-Token in der gRPC-Metadata `authorization` (`aud=backend`,
-  Rollen `admin`/`user`)
-- Health: `GET http://backend:8001/healthz` (HTTP, getrennt vom gRPC-Port)
+  Rollen `admin`/`user`); der Default `FailClosedAuthValidator` weist bis
+  TASK-59 jede Anfrage ab. Ein Auth-Validator kann injiziert werden.
+- Health: `GET http://backend:8001/healthz` (HTTP, getrennt vom gRPC-Port).
+  `create_backend_app` prüft PostgreSQL und Redis parallel und antwortet mit
+  HTTP `200`, wenn beide erreichbar sind, sonst mit `503`.
 
 Ungültige Eingaben liefern den gRPC-Status `INVALID_ARGUMENT`. Das `frontend`
 bildet die Statuscodes wie folgt ab:
