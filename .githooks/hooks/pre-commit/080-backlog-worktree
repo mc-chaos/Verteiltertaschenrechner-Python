@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Linting: shellcheck .githooks/hooks/pre-commit/080-backlog-worktree
+# Testing: bash -n; manuell mit Commits in Worktrees
+# Frameworks: git, bash
+#
+# Verhindert Commits, die backlog/ aus einem verknüpften Worktree ändern.
+# backlog/ wird ausschließlich im Haupt-Checkout (Git-Wurzel) geändert.
+# Details: docs/task-management.md Abschnitt 8.
+
+set -euo pipefail
+
+git_dir="$(git rev-parse --path-format=absolute --git-dir)"
+common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
+
+git_dir_abs="$(cd "$git_dir" && pwd -P)"
+common_dir_abs="$(cd "$common_dir" && pwd -P)"
+
+# Haupt-Checkout: git-dir und git-common-dir sind identisch -> erlaubt.
+if [ "$git_dir_abs" = "$common_dir_abs" ]; then
+  exit 0
+fi
+
+# Verknüpfter Worktree: gestagte Pfade unter backlog/ prüfen.
+mapfile -t staged_backlog < <(git diff --cached --name-only -- 'backlog/')
+
+if [ "${#staged_backlog[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+echo "[backlog-worktree] FEHLER: backlog/ wird nur im Haupt-Checkout geändert." >&2
+echo "[backlog-worktree]   Gestagte Pfade:" >&2
+printf '  %s\n' "${staged_backlog[@]}" >&2
+echo "[backlog-worktree]   Nutze scripts/backlog.sh (läuft im Haupt-Checkout)." >&2
+echo "[backlog-worktree]   Details: docs/task-management.md Abschnitt 8." >&2
+exit 1

@@ -1,0 +1,50 @@
+#!/bin/bash
+# Linting: shellcheck .githooks/hooks/pre-commit/050-markdown-links
+# Testing: bash -n; manuell mit totem Link
+# Frameworks: lychee (optional, lokal oder podman)
+#
+# Prueft nur gestagte *.md-Dateien, ausgenommen Pfade unter .agents/:
+# vendorte Fremd-Skills werden nicht mit unserer Konfiguration geprueft
+# (docs/security.md Abschnitt 3). Ist lychee weder lokal noch als
+# podman-Image verfuegbar, wird der Check mit klarem Hinweis uebersprungen
+# (Exit 0) statt stillschweigend Erfolg zu melden.
+
+set -euo pipefail
+
+if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
+  echo "[pre-commit] FEHLER: Bash 4 oder neuer wird benoetigt (gefunden: $BASH_VERSION)." >&2
+  exit 1
+fi
+
+lychee_image="docker.io/lycheeverse/lychee:0.24.2"
+
+echo "[pre-commit] Link-Check (Markdown, offline)..."
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+# .agents/ ausschliessen: dort liegen vendorte Fremd-Skills, deren Links
+# (z. B. auf nicht mitgelieferte LICENSE-Dateien) nicht unsere sind.
+mapfile -t files < <(git diff --cached --name-only --diff-filter=ACMR -- '*.md' | grep -Ev '^\.agents/')
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "[pre-commit] Keine gestagten Markdown-Dateien, Link-Check uebersprungen."
+  exit 0
+fi
+
+if command -v lychee > /dev/null 2>&1; then
+  lychee --offline --no-progress --include-fragments "${files[@]}"
+  exit 0
+fi
+
+if command -v podman > /dev/null 2>&1 && podman image exists "$lychee_image" > /dev/null 2>&1; then
+  echo "[pre-commit] lychee lokal nicht gefunden, nutze podman-Image."
+  podman run --rm -v "$repo_root:/repo:Z" -w /repo \
+    "$lychee_image" --offline --no-progress --include-fragments "${files[@]}"
+  exit 0
+fi
+
+echo "[pre-commit] Hinweis: lychee weder lokal noch als podman-Image verfuegbar."
+echo "[pre-commit]   Lokal: https://github.com/lycheeverse/lychee#installation"
+echo "[pre-commit]   Podman: podman pull ${lychee_image}"
+echo "[pre-commit] Markdown-Link-Check übersprungen (lychee nicht installiert)."
+exit 0

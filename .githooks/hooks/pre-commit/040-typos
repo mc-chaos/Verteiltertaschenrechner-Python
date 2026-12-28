@@ -1,0 +1,38 @@
+#!/bin/bash
+# Linting: shellcheck .githooks/hooks/pre-commit/040-typos
+# Testing: bash -n; manuell mit gestagter Tippfehler-Datei
+# Frameworks: typos (optional)
+#
+# Prueft gestagte Dateien mit Text-Endungen sprachunabhaengig (Markdown,
+# Python, Shell, YAML, TOML, JSON, TypeScript/JavaScript, Go, Rust, Java,
+# Kotlin, C/C++ und SQL). Fehlt typos, wird mit Hinweis uebersprungen.
+# Funde bleiben ein Hinweis, kein Commit-Blocker.
+
+set -euo pipefail
+
+if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
+  echo "[pre-commit] FEHLER: Bash 4 oder neuer wird benoetigt (gefunden: $BASH_VERSION)." >&2
+  exit 1
+fi
+
+echo "[pre-commit] Rechtschreibpruefung (Hinweis, kein Blocker)..."
+
+if ! command -v typos > /dev/null 2>&1; then
+  echo "[pre-commit] Hinweis: typos nicht installiert. Rechtschreibpruefung uebersprungen."
+  exit 0
+fi
+
+mapfile -t files < <(
+  git diff --cached --name-only --diff-filter=ACMR \
+    | grep -E '\.(md|py|sh|yml|yaml|toml|json|ts|tsx|js|jsx|go|rs|java|kt|c|h|cpp|sql)$' \
+    || true
+)
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "[pre-commit] Keine gestagten Textdateien, Rechtschreibpruefung uebersprungen."
+  exit 0
+fi
+
+typos --format brief --exclude '.agents/**' \
+  -- "${files[@]}" || true
+echo "[pre-commit] Hinweis: typos-Funde sind kein Commit-Blocker (deutsche Texte)."
+exit 0

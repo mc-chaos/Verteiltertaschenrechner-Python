@@ -1,0 +1,23 @@
+#!/bin/bash
+# Linting: shellcheck .githooks/hooks/pre-push/030-uv-lock-check
+# Testing: bash -n; manuell mit veraendertem Lockfile
+# Frameworks: uv (optional)
+#
+# Ohne uv.lock oder ohne uv wird der Check stillschweigend uebersprungen
+# (Exit 0). Mit uv und uv.lock bleibt ein veraltetes Lockfile blockierend.
+
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if [ ! -f uv.lock ]; then
+  exit 0
+fi
+
+if ! command -v uv > /dev/null 2>&1; then
+  echo "[pre-push] Hinweis: uv nicht installiert, uv.lock-Check uebersprungen." >&2
+  exit 0
+fi
+
+uv lock --check

@@ -1,0 +1,63 @@
+#!/bin/bash
+# Linting: shellcheck .githooks/hooks/pre-push/040-conventional-commits-range
+# Testing: bash -n; manuell mit nicht-konventionellem Commit im Range
+# Frameworks: commitizen (optional, lokal oder via uvx), git
+#
+# Liest die tatsaechlich gepushten Refs von stdin und bildet pro Ref die
+# Commit-Range gegen origin/<Default-Branch>. Damit wird nicht mehr blind
+# origin/main..HEAD geprueft. Fehlt der Remote-Default-Branch oder
+# cz/uvx, wird mit Hinweis uebersprungen (Exit 0).
+
+set -euo pipefail
+
+default_branch=""
+if default_ref="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"; then
+  default_branch="${default_ref#origin/}"
+fi
+if [ -z "$default_branch" ]; then
+  echo "[pre-push] Hinweis: Remote-Default-Branch nicht ermittelbar, Commit-Range-Check uebersprungen." >&2
+  exit 0
+fi
+
+base="origin/$default_branch"
+if ! git rev-parse --verify --quiet "$base" > /dev/null; then
+  echo "[pre-push] Hinweis: $base fehlt, Commit-Range-Check uebersprungen." >&2
+  exit 0
+fi
+
+if command -v cz > /dev/null 2>&1; then
+  runner=(cz check --rev-range)
+elif command -v uvx > /dev/null 2>&1; then
+  runner=(uvx --from commitizen==4.20.1 cz check --rev-range)
+else
+  echo "[pre-push] Hinweis: commitizen/uvx nicht installiert, Commit-Range-Check uebersprungen." >&2
+  exit 0
+fi
+
+checked=0
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  if [ -z "${remote_ref:-}" ]; then
+    continue
+  fi
+
+  # Loeschung (Null-SHA) nicht pruefen.
+  case "$local_sha" in
+    *[!0]*) ;;
+    *) continue ;;
+  esac
+
+  range="$base..$local_sha"
+  if [ -z "$(git rev-list --max-count=1 "$range" 2>/dev/null || true)" ]; then
+    continue
+  fi
+
+  echo "[pre-push] Pruefe Conventional Commits in $range..."
+  "${runner[@]}" "$range"
+  checked=$((checked + 1))
+done
+
+if [ "$checked" -eq 0 ]; then
+  echo "[pre-push] Keine neuen Commits in den gepushten Refs, Commit-Range-Check uebersprungen."
+fi
+
+exit 0

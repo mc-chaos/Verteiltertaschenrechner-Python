@@ -1,0 +1,23 @@
+#!/bin/bash
+# Linting: shellcheck .githooks/hooks/post-merge/010-uv-sync
+# Testing: bash -n; manuell nach git merge
+# Frameworks: uv (optional)
+#
+# Ohne uv.lock oder ohne uv ein No-Op. Fehler von uv sync werden bewusst
+# geschluckt, damit der Merge nicht nachtraeglich fehlschlaegt.
+
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if [ ! -f uv.lock ] || ! command -v uv > /dev/null 2>&1; then
+  exit 0
+fi
+
+echo "[post-merge] Synchronisiere Python-Umgebung mit uv.lock..."
+if ! uv sync --frozen --quiet; then
+  echo "[post-merge] Hinweis: uv sync fehlgeschlagen." >&2
+fi
+
+exit 0

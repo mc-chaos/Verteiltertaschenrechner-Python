@@ -1,0 +1,50 @@
+---
+# MegaLinter Konfiguration
+# https://megalinter.io/latest/configuration/
+#
+# MegaLinter läuft hier im "Native Mode" (ohne Docker).
+# Die auszuführenden Linter müssen in NATIVE_LINTERS stehen.
+
+# MegaLinter kennt in dieser Version keine Option, um eine Dateiliste zu
+# übergeben: Der Hook ruft `megalinter run` ohne Dateiargument auf.
+# VALIDATE_ALL_CODEBASE: false würde die Dateien über
+# `git diff origin/<default-branch>...` ermitteln und damit ein Remote
+# voraussetzen; ohne Remote bricht der Lauf ab. Deshalb prüft MegaLinter den
+# gesamten Baum. Das ist die einzige Ausnahme von der Beschränkung der
+# übrigen pre-commit-Prüfungen auf gestagte Dateien.
+VALIDATE_ALL_CODEBASE: true
+
+# Native-Mode: Diese Linter werden ohne Docker ausgeführt.
+NATIVE_LINTERS:
+  - PYTHON_RUFF
+  - JSON_PRETTIER
+  - EDITORCONFIG_EDITORCONFIG_CHECKER
+  - BASH_SHELLCHECK
+  - BASH_SHFMT
+
+# Explizit deaktivierte Python-Linter (redundant zu ruff)
+DISABLE_LINTERS:
+  - PYTHON_PYLINT
+  - PYTHON_BANDIT
+  - PYTHON_FLAKE8
+  - PYTHON_ISORT
+  - PYTHON_MYPY
+  - MARKDOWN_MARKDOWNLINT
+
+# Keine automatischen Änderungen – nur prüfen
+APPLY_FIXES: none
+
+# Dateien/Verzeichnisse, die ignoriert werden.
+# .agents/ enthält fremde Skill-Dateien, die nicht zum Projekt gehören.
+FILTER_REGEX_EXCLUDE: >
+  (?x)^(
+    \.git/.*
+    | \.githooks/autohook\.sh
+    | __pycache__/.*
+    | .*\.pyc
+    | node_modules/.*
+    | \.ruff_cache/.*
+    | \.agents/.*
+    | worktrees/.*
+    | \.tmp/.*
+  )$

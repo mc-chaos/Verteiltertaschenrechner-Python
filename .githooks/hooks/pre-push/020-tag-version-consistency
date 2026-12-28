@@ -1,0 +1,106 @@
+#!/bin/bash
+# Linting: shellcheck -x .githooks/hooks/pre-push/020-tag-version-consistency
+# Testing: bash -n; manuell mit gueltigem/ungueltigem Tag
+# Frameworks: python3 (optional), jq (optional), git
+#
+# Die Versionsquelle ist die erste vorhandene Datei in dieser Reihenfolge:
+#   1. pyproject.toml -> [project].version (python3 + tomllib)
+#   2. package.json   -> .version (jq)
+#   3. VERSION        -> erste nichtleere Zeile, Leerraum entfernt
+# Geprueft wird nur, wenn tatsaechlich ein refs/tags/v*-Ref gepusht wird.
+# Fehlt die Quelle oder das noetige Werkzeug, wird der Check mit Hinweis
+# uebersprungen (Exit 0), damit Pushes in sprachneutralen Repos nicht
+# scheitern.
+
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+version=""
+version_source=""
+version_loaded=0
+
+# Liest die Version aus der ersten vorhandenen Quelle. Gibt bei fehlender
+# Quelle, fehlendem Werkzeug oder unlesbarer Version einen Hinweis aus und
+# liefert 1, damit der Aufrufer den Check ueberspringt.
+read_version() {
+  local source_file=""
+  local version_value=""
+  local line=""
+
+  if [ -f "$repo_root/pyproject.toml" ]; then
+    version_source="pyproject.toml"
+    source_file="$repo_root/pyproject.toml"
+    if ! command -v python3 > /dev/null 2>&1; then
+      echo "[pre-push] Hinweis: Versionsquelle pyproject.toml, aber python3 fehlt; Tag-Versionscheck uebersprungen." >&2
+      return 1
+    fi
+    if ! version_value="$(python3 -c \
+      'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["project"]["version"])' \
+      "$source_file" 2>/dev/null)"; then
+      echo "[pre-push] Hinweis: Version aus pyproject.toml nicht lesbar, Tag-Versionscheck uebersprungen." >&2
+      return 1
+    fi
+  elif [ -f "$repo_root/package.json" ]; then
+    version_source="package.json"
+    source_file="$repo_root/package.json"
+    if ! command -v jq > /dev/null 2>&1; then
+      echo "[pre-push] Hinweis: Versionsquelle package.json, aber jq fehlt; Tag-Versionscheck uebersprungen." >&2
+      return 1
+    fi
+    if ! version_value="$(jq -r '.version // empty' "$source_file" 2>/dev/null)"; then
+      echo "[pre-push] Hinweis: Version aus package.json nicht lesbar, Tag-Versionscheck uebersprungen." >&2
+      return 1
+    fi
+  elif [ -f "$repo_root/VERSION" ]; then
+    version_source="VERSION"
+    source_file="$repo_root/VERSION"
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line#"${line%%[![:space:]]*}"}"
+      line="${line%"${line##*[![:space:]]}"}"
+      if [ -n "$line" ]; then
+        version_value="$line"
+        break
+      fi
+    done < "$source_file"
+  else
+    echo "[pre-push] Hinweis: keine Versionsquelle (pyproject.toml, package.json, VERSION) gefunden; Tag-Versionscheck uebersprungen." >&2
+    return 1
+  fi
+
+  if [ -z "$version_value" ]; then
+    echo "[pre-push] Hinweis: Versionsquelle $version_source enthaelt keine Version; Tag-Versionscheck uebersprungen." >&2
+    return 1
+  fi
+
+  version="$version_value"
+  return 0
+}
+
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  case "${remote_ref:-}" in
+    refs/tags/v*) ;;
+    *) continue ;;
+  esac
+
+  # Tag-Loeschung (Null-SHA) nicht pruefen.
+  case "$local_sha" in
+    *[!0]*) ;;
+    *) continue ;;
+  esac
+
+  if [ "$version_loaded" -eq 0 ]; then
+    if ! read_version; then
+      exit 0
+    fi
+    version_loaded=1
+  fi
+
+  tag="${remote_ref#refs/tags/}"
+  if [ "$tag" != "v$version" ]; then
+    echo "[pre-push] FEHLER: Tag '$tag' passt nicht zur Version '$version' aus $version_source." >&2
+    echo "[pre-push] Der Tag muss exakt 'v$version' sein. Version in $version_source erhoehen oder Tag korrigieren." >&2
+    exit 1
+  fi
+done
+
+exit 0

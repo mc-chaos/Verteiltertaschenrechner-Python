@@ -90,7 +90,7 @@ orchestrator)
   role_paths=(AGENTS.md backlog/)
   ;;
 governance)
-  role_paths=(docs/ README.md CHANGELOG.md .agents/ CLAUDE.md LICENSE SECURITY.md CONTRIBUTING.md CODE_OF_CONDUCT.md .github/ISSUE_TEMPLATE/ .github/pull_request_template.md .github/CODEOWNERS)
+  role_paths=(docs/ README.md CHANGELOG.md .agents/ CLAUDE.md LICENSE SECURITY.md CONTRIBUTING.md CODE_OF_CONDUCT.md .github/ISSUE_TEMPLATE/ .github/pull_request_template.md .github/PULL_REQUEST_TEMPLATE.md .github/copilot-instructions.md .github/CODEOWNERS .cursorrules)
   ;;
 smith)
   role_paths=(services/ pyproject.toml uv.lock)

@@ -1,0 +1,72 @@
+#!/bin/bash
+# Linting: shellcheck .githooks/hooks/pre-commit/020-hygiene
+# Testing: bash -n; manuell mit Konfliktmarkern, Case-Kollisionen und Grossdateien
+# Frameworks: git, shellcheck
+#
+# Prueft ausschliesslich gestagte Dateien: Konfliktmarker, Case-Kollisionen
+# und Dateien ueber 1 MiB blockieren den Commit. Fuer Case-Kollisionen dient
+# der Index als Referenz, damit ein bereits getrackter Namenszwilling nicht
+# durchrutscht; gemeldet wird nur die gestagte Datei.
+
+set -euo pipefail
+
+bash_major="${BASH_VERSINFO[0]:-0}"
+bash_minor="${BASH_VERSINFO[1]:-0}"
+if [ "$bash_major" -lt 4 ] || { [ "$bash_major" -eq 4 ] && [ "$bash_minor" -lt 4 ]; }; then
+  echo "[pre-commit] FEHLER: Bash 4.4 oder neuer wird benoetigt (gefunden: $bash_major.$bash_minor)." >&2
+  exit 1
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+mapfile -d '' -t staged < <(git diff --cached --name-only --diff-filter=ACMR -z)
+if [ "${#staged[@]}" -eq 0 ]; then
+  echo "[pre-commit] Keine gestagten Dateien, Hygiene-Pruefung uebersprungen."
+  exit 0
+fi
+
+# Von der Pruefung ausgenommen: vendorte Skill-Dateien.
+mapfile -d '' -t checked < <(printf '%s\0' "${staged[@]}" | grep -zv '^\.agents/' || true)
+if [ "${#checked[@]}" -eq 0 ]; then
+  echo "[pre-commit] Nur .agents/-Dateien gestagt, Hygiene-Pruefung uebersprungen."
+  exit 0
+fi
+
+failed=0
+
+echo "[pre-commit] Pruefe Konfliktmarker in gestagten Dateien..."
+if git grep --cached -nE '^(<<<<<<< |>>>>>>> )' -- "${checked[@]}"; then
+  echo "[pre-commit] FEHLER: Konfliktmarker in gestagten Dateien." >&2
+  failed=1
+fi
+
+echo "[pre-commit] Pruefe Case-Kollisionen gestagter Dateien..."
+index_lower="$(git ls-files | tr '[:upper:]' '[:lower:]' | sort)"
+dupes=""
+for staged_file in "${checked[@]}"; do
+  lower="$(printf '%s' "$staged_file" | tr '[:upper:]' '[:lower:]')"
+  count="$(printf '%s\n' "$index_lower" | grep -Fxc -- "$lower" || true)"
+  if [ "${count:-0}" -gt 1 ]; then
+    dupes="${dupes}${dupes:+$'\n'}${staged_file}"
+  fi
+done
+if [ -n "$dupes" ]; then
+  echo "[pre-commit] FEHLER: Dateinamen unterscheiden sich nur in Gross-/Kleinschreibung:" >&2
+  echo "$dupes" >&2
+  failed=1
+fi
+
+echo "[pre-commit] Pruefe Grossdateien (> 1 MiB)..."
+for staged_file in "${checked[@]}"; do
+  size="$(git cat-file -s ":$staged_file")"
+  if [ "$size" -gt 1048576 ]; then
+    echo "[pre-commit] FEHLER: $staged_file ist $size Bytes gross (Limit 1048576)." >&2
+    failed=1
+  fi
+done
+
+if [ "$failed" -ne 0 ]; then
+  exit 1
+fi
+exit 0
