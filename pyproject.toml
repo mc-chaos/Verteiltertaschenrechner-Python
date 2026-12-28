@@ -6,7 +6,15 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 license = "GPL-3.0-only"
 authors = [{ name = "Verteilter-Taschenrechner-Team" }]
-dependencies = []
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn[standard]>=0.32.0",
+  "httpx>=0.27.2",
+  "opentelemetry-api>=1.28.0",
+  "opentelemetry-sdk>=1.28.0",
+  "opentelemetry-exporter-otlp-proto-grpc>=1.28.0",
+  "opentelemetry-instrumentation-fastapi>=0.49b0",
+]
 
 [tool.uv]
 package = false
@@ -15,6 +23,7 @@ default-groups = ["dev"]
 [dependency-groups]
 dev = [
   "pytest>=8.3.0",
+  "pytest-asyncio>=0.24.0",
   "ruff>=0.7.0",
   "pyright>=1.1.388",
 ]
@@ -23,7 +32,7 @@ dev = [
 target-version = "py312"
 line-length = 100
 cache-dir = "tmp/ruff_cache"
-include = ["tests/**/*.py"]
+include = ["services/**/*.py", "tests/**/*.py"]
 extend-exclude = ["tmp", ".venv", "worktrees", "backlog", "docs", "*.md"]
 force-exclude = true
 
@@ -39,7 +48,7 @@ venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
-include = ["tests"]
+include = ["services", "tests"]
 exclude = ["tmp", ".venv", "worktrees"]
 
 [tool.pytest.ini_options]
@@ -48,3 +57,5 @@ testpaths = ["tests"]
 pythonpath = ["."]
 cache_dir = "tmp/pytest_cache"
 addopts = "-ra"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
