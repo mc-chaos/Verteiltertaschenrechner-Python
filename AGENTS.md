@@ -56,8 +56,8 @@ bleiben gesperrt, und der Hook prüft zusätzlich den `Role:`-Trailer.
 | Quellen lesen | `read`, `grep`, `glob`, `list` |
 | Aufgaben verteilen | `subagent` mit frischem Agenten je Task |
 | Befunde zurückgeben | `subagent` mit `sessionID` an **dieselbe** Rolle |
-| `AGENTS.md` pflegen | `edit`, `write` |
-| Bus-Ablage pflegen (`.bus/**`, Laufzeitzustand) | `edit`, `write` |
+| `AGENTS.md` pflegen | `edit`, `write`, `apply_patch` |
+| Bus-Ablage pflegen (`.bus/**`, Laufzeitzustand) | `edit`, `write`, `apply_patch` |
 | Backlog lesen und pflegen (Task anlegen, bearbeiten, Status setzen) | `backlog`, `scripts/backlog.sh` |
 | Den Menschen fragen | — |
 
@@ -99,7 +99,8 @@ eine eigene Rolle.
 
 **Warum nur Git und Backlog-CLI:** Eine pauschale Freigabe würde dem
 Orchestrator erlauben, mit `echo > datei` oder `sed -i` Dateien zu schreiben
-und die `edit`/`write`-Schranke zu umgehen. Die freigegebenen Muster sind eng
+und die Schreibschranke (`edit`, `write`, `apply_patch`) zu umgehen. Die
+freigegebenen Muster sind eng
 genug, dass der Orchestrator den Stand verwaltet und den Backlog über die CLI
 pflegt, ohne beliebig Inhalte zu erzeugen. Die `backlog`-CLI läuft im
 Haupt-Checkout ([docs/task-management.md](docs/task-management.md), Abschnitt 8);
@@ -238,7 +239,7 @@ nach der Freigabe (siehe oben).
 - Ein Votum, einen Nachweis oder eine Übergabe schreiben oder transkribieren.
 - Den Backlog an der CLI vorbei ändern. Der Orchestrator liest und pflegt den
   Backlog über `backlog` beziehungsweise `scripts/backlog.sh`; `backlog/`
-  ändert er nicht mit `edit` oder `write`.
+  ändert er nicht mit `edit`, `write` oder `apply_patch`.
 
 ### Warum das keine Empfehlung ist
 
@@ -255,10 +256,12 @@ Deshalb wird sie an drei Stellen erzwungen:
 2. **Test-Gate:** Der Validator prüft, dass kein Commit eine Datei ändert,
    deren Rolle nicht die des Committers ist.
 3. **Host-Berechtigungen:** Der Orchestrator hat in `opencode.jsonc` unter
-   `agents.orchestrator.permissions` `deny` auf Schreibwerkzeuge außer `edit`
-   und `write` auf `AGENTS.md` und `.bus/**`, `deny` auf `backlog/` für
-   direkte Dateizugriffe und eine eingeschränkte Bash-Allowlist (Git-Befehle
-   für Status/Diff/Log/Show/Rev-parse/Ls-files, Worktree/Branch/Merge sowie
+   `agents.orchestrator.permissions` Default-Deny auf Schreibwerkzeuge;
+   erlaubt sind `edit`, `write` und `apply_patch` nur für `AGENTS.md` (samt
+   `**/AGENTS.md` und `worktrees/**/AGENTS.md`) und `.bus/**`; für `backlog/`
+   sind `edit`, `write` und `apply_patch` gesperrt. Zusätzlich gilt die
+   eingeschränkte Bash-Allowlist (Git-Befehle für
+   Status/Diff/Log/Show/Rev-parse/Ls-files, Worktree/Branch/Merge sowie
    `backlog`-CLI). Das ist die einzige nicht umgehbare Schranke und muss in
    der Umgebung eingerichtet werden, nicht im Projekt.
 
@@ -339,7 +342,7 @@ selbst steht immer im Task.
 Der Orchestrator transkribiert kein Votum in den Chat. Er prüft über die
 Backlog-CLI, ob alle Voten vorliegen, und routet.
 
-## Regeln für diesen Agenten (Rules for This Agent)
+## Regeln für diesen Agenten
 
 - Verbindliche Grundprinzipien: [docs/principles.md](docs/principles.md).
 - **Ablage von Quellcode:** Source-Code wird grundsätzlich unter `services/**`
@@ -481,7 +484,8 @@ Der Backlog wird immer im Haupt-Checkout (Git-Wurzel) und immer über die
 `backlog`-CLI beziehungsweise `scripts/backlog.sh` gepflegt — auch von
 Subagenten, die in einem Worktree arbeiten. Er braucht keinen Worktree. Der
 Orchestrator darf die `backlog`-CLI und `scripts/backlog.sh` selbst ausführen;
-direkte `edit`-/`write`-Zugriffe auf `backlog/` sind gesperrt.
+direkte `edit`-, `write`- und `apply_patch`-Zugriffe auf `backlog/` sind
+gesperrt.
 
 Die `backlog`-CLI löst das Projekt per Aufwärtssuche vom aktuellen Verzeichnis
 auf: In einem Worktree trifft sie `<worktree>/backlog` statt des Backlogs der
@@ -525,10 +529,10 @@ Für alle anderen Pfade gilt unverändert: Worktree, Branch und Merge.
   ([ADR-013](docs/adr/ADR-013-grpc-statt-soap.md)); falls fremdes XML
   hinzukommt, ausschließlich mit `defusedxml` parsen.
 - **Minimale Exposition:** Einziger zum Host exponierter Port des
-  Compose-Stacks ist die WebUI auf Loopback (`http://localhost:8080`); der
-  optionale Debug-Host-Port `4319` (`otel-mcp`) ist separat dokumentiert. Die
-  übrigen Dienste sind nur intern erreichbar; `edge_net` und `core_net` sind
-  getrennt.
+  Compose-Stacks ist die WebUI auf Loopback per HTTPS (`https://localhost:8110`,
+  `WEBUI_PORT`, Standard `8110`; intern Nginx-Port `8080`). Der optionale
+  Debug-Host-Port `4319` (`otel-mcp`) ist separat dokumentiert. Die übrigen
+  Dienste sind nur intern erreichbar; `edge_net` und `core_net` sind getrennt.
 - **Client-Adresse:** `X-Forwarded-For` gilt nur, wenn die direkte
   Peer-Adresse zum vertrauenswürdigen Proxy `webui` auflöst und der Header
   genau eine gültige IP enthält; in allen anderen Fällen bleibt die
@@ -541,9 +545,9 @@ Für alle anderen Pfade gilt unverändert: Worktree, Branch und Merge.
 
 Details: [docs/security.md](docs/security.md).
 
-## 3. Ablage von Agents und Agent Skills
+## 3. Ablage von Agenten und Agent Skills
 
-- Agents und Agent Skills **ausschließlich** im Projektverzeichnis `.agents/`
+- Agenten und Agent Skills **ausschließlich** im Projektverzeichnis `.agents/`
   ablegen (z. B. `.agents/skills/<skill-name>/`).
 - **Keine LLM-spezifischen Verzeichnisse** wie `.claude/`, `.cursor/` oder
   `.github/copilot/` versionieren. Lokale LLM-Konfiguration ist **nicht
@@ -755,7 +759,7 @@ Branch `backlog/<YYYY-MM-DD>` mit dem Trailer `Role: backlog`; in verknüpften
 Worktrees ist `backlog/` durch
 `.githooks/hooks/pre-commit/080-backlog-worktree` gesperrt. Direkt schreibt der
 Orchestrator nur `AGENTS.md` und den Agent-Bus (`.bus/`); ein direkter
-`edit`/`write`-Zugriff auf `backlog/` besteht nicht.
+`edit`-, `write`- oder `apply_patch`-Zugriff auf `backlog/` besteht nicht.
 
 ### Code-Stil (verbindlich)
 
@@ -825,7 +829,7 @@ Orchestrator nur `AGENTS.md` und den Agent-Bus (`.bus/`); ein direkter
   Observability (siehe [docs/observability.md](docs/observability.md)).
 - Klartext nur für nutzerseitige CLI-Ausgaben.
 
-## 6. Abschlusskriterien (Definition of Done)
+## 6. Abschlusskriterien
 
 Eine Aufgabe ist erst abgeschlossen, wenn:
 
@@ -845,7 +849,7 @@ Eine Aufgabe ist erst abgeschlossen, wenn:
 - [ ] der Feature-Branch (lokal und remote) sowie der Worktree durch die
       zuständige Lane aufgeräumt sind.
 
-## Maschinell prüfbare Abschlusskriterien (Done means)
+## Maschinell prüfbare Abschlusskriterien
 
 Jede Zeile ist maschinell entscheidbar:
 
@@ -870,7 +874,7 @@ Jede Zeile ist maschinell entscheidbar:
   Spezifikationen beziehungsweise in [docs/SPECS.md](docs/SPECS.md), auf die
   der Task verweist.
 
-## Kein Merge ohne grüne Gates (Never merges without green gates)
+## Kein Merge ohne grüne Gates
 
 - Der Merge erfolgt erst, wenn alle fünf Gate-Voten (Test, Judge, Devil,
   Review, Dokumentation) vorliegen und grün sind. Der Orchestrator prüft das
@@ -892,7 +896,7 @@ Jede Zeile ist maschinell entscheidbar:
 - Nach dem Merge erledigt die zuständige Lane die Aufräumarbeiten: Worktree
   entfernen, `git worktree prune` ausführen, Feature-Branch löschen.
 
-## Pflege-Matrix (Maintenance matrix)
+## Pflege-Matrix
 
 | Bereich | Pfade | Bei Änderung mitziehen |
 | --- | --- | --- |
