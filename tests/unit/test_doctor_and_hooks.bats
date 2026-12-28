@@ -8,6 +8,19 @@ setup() {
   mkdir -p "${TMPDIR}"
 }
 
+teardown() {
+  # Fehlschlag-Schutz (TASK-46): Hat ein Toggle-Test die Collector-Config
+  # geaendert und bricht ab, stellt das Backup den Ausgangszustand wieder her.
+  if [ -n "${TOGGLE_CONFIG_BACKUP:-}" ] && [ -f "${TOGGLE_CONFIG_BACKUP}" ]; then
+    cp "${TOGGLE_CONFIG_BACKUP}" "$(git rev-parse --show-toplevel)/services/otel/otel-collector-config.yaml"
+    rm -f "${TOGGLE_CONFIG_BACKUP}"
+  fi
+  # Fake-podman samt Log entfernen; keine Reste unter tmp/.
+  if [ -n "${FAKE_PODMAN_DIR:-}" ]; then
+    rm -rf "${FAKE_PODMAN_DIR}"
+  fi
+}
+
 @test "010-prevent-main-push blockiert Push auf refs/heads/main" {
   run bash -c 'printf "refs/heads/main abc refs/heads/main 000\n" | .githooks/hooks/pre-push/010-prevent-main-push origin file:///dev/null'
   [ "$status" -eq 1 ]
@@ -208,12 +221,47 @@ setup() {
   [[ "$output" == *"off"* ]]
 }
 
+# Hermetischer podman-Ersatz (TASK-46): protokolliert jeden Aufruf in
+# ${FAKE_PODMAN_LOG} und fasst keine echten Container an. `ps` liefert
+# ${FAKE_PODMAN_CONTAINER} (leer = kein laufender Collector); exec, kill und
+# alle sonstigen Aufrufe enden mit Exit 0.
+_install_fake_podman() {
+  FAKE_PODMAN_DIR="${TMPDIR}/fake-podman-${BATS_TEST_NUMBER}"
+  rm -rf "${FAKE_PODMAN_DIR}"
+  mkdir -p "${FAKE_PODMAN_DIR}/bin"
+  FAKE_PODMAN_LOG="${FAKE_PODMAN_DIR}/calls.log"
+  : > "${FAKE_PODMAN_LOG}"
+  cat > "${FAKE_PODMAN_DIR}/bin/podman" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "${FAKE_PODMAN_LOG}"
+case "$1" in
+  ps)
+    if [ -n "${FAKE_PODMAN_CONTAINER:-}" ]; then
+      printf '%s\n' "${FAKE_PODMAN_CONTAINER}"
+    fi
+    ;;
+esac
+exit 0
+EOF
+  chmod +x "${FAKE_PODMAN_DIR}/bin/podman"
+  export FAKE_PODMAN_DIR FAKE_PODMAN_LOG
+}
+
 @test "toggle-otel-debug.sh schaltet otel_mcp-Exporter sauber ein und aus" {
   [ -x scripts/toggle-otel-debug.sh ]
   config="$(pwd)/services/otel/otel-collector-config.yaml"
   before_hash="$(git hash-object "${config}")"
   run git diff --quiet -- "${config}"
   was_clean=$status
+
+  # Hermetisch: Fake-podman ohne laufenden Container. Ein otel-collector auf
+  # dem Host wuerde sonst einen Live-Reload ausloesen und den Test faerben
+  # (TASK-46).
+  _install_fake_podman
+  export PATH="${FAKE_PODMAN_DIR}/bin:${PATH}"
+  export FAKE_PODMAN_CONTAINER=""
+  TOGGLE_CONFIG_BACKUP="${TMPDIR}/toggle-config-backup-${BATS_TEST_NUMBER}"
+  cp "${config}" "${TOGGLE_CONFIG_BACKUP}"
 
   run scripts/toggle-otel-debug.sh on
   [ "$status" -eq 0 ]
@@ -238,6 +286,64 @@ setup() {
     run git diff --exit-code -- services/otel/otel-collector-config.yaml
     [ "$status" -eq 0 ]
   fi
+
+  # Der Fake-podman wurde befragt (ps), aber kein exec/kill ausgeloest:
+  # ohne laufenden Container gibt es keinen Live-Reload.
+  [ -f "${FAKE_PODMAN_LOG}" ]
+  run grep -Eq '^ps --filter name=otel-collector ' "${FAKE_PODMAN_LOG}"
+  [ "$status" -eq 0 ]
+  run grep -Eq '^(exec|kill)( |$)' "${FAKE_PODMAN_LOG}"
+  [ "$status" -ne 0 ]
+
+  rm -f "${TOGGLE_CONFIG_BACKUP}"
+  TOGGLE_CONFIG_BACKUP=""
+}
+
+@test "toggle-otel-debug.sh laedt bei laufendem Collector live nach (exec vor kill)" {
+  [ -x scripts/toggle-otel-debug.sh ]
+  config="$(pwd)/services/otel/otel-collector-config.yaml"
+  before_hash="$(git hash-object "${config}")"
+
+  # Simulierter laufender Container: der Reload-Pfad muss gegen den Fake
+  # laufen, nie gegen einen echten Host-Container (TASK-46).
+  _install_fake_podman
+  export PATH="${FAKE_PODMAN_DIR}/bin:${PATH}"
+  export FAKE_PODMAN_CONTAINER="otel-collector-test"
+  TOGGLE_CONFIG_BACKUP="${TMPDIR}/toggle-config-backup-${BATS_TEST_NUMBER}"
+  cp "${config}" "${TOGGLE_CONFIG_BACKUP}"
+
+  run scripts/toggle-otel-debug.sh on
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"otel-collector laeuft (otel-collector-test)"* ]]
+
+  # Reload-Pfad: ps -> exec (validate) -> kill (SIGHUP), alles am Fake.
+  [ -f "${FAKE_PODMAN_LOG}" ]
+  run grep -Fq 'ps --filter name=otel-collector --format {{.Names}}' "${FAKE_PODMAN_LOG}"
+  [ "$status" -eq 0 ]
+  run grep -Fq 'exec otel-collector-test /otelcol-contrib validate --config=/etc/otelcol-contrib/otel-collector-config.yaml' "${FAKE_PODMAN_LOG}"
+  [ "$status" -eq 0 ]
+  run grep -Fq 'kill --signal=HUP otel-collector-test' "${FAKE_PODMAN_LOG}"
+  [ "$status" -eq 0 ]
+
+  # Reihenfolge: validate (exec) strikt vor SIGHUP (kill).
+  exec_line="$(grep -n '^exec ' "${FAKE_PODMAN_LOG}" | head -n 1 | cut -d: -f1)"
+  kill_line="$(grep -n '^kill ' "${FAKE_PODMAN_LOG}" | head -n 1 | cut -d: -f1)"
+  [ -n "${exec_line}" ]
+  [ -n "${kill_line}" ]
+  [ "${exec_line}" -lt "${kill_line}" ]
+
+  # off stellt den Ausgangszustand wieder her (ebenfalls mit Reload-Pfad).
+  run scripts/toggle-otel-debug.sh off
+  [ "$status" -eq 0 ]
+  run scripts/toggle-otel-debug.sh status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"off"* ]]
+  run grep -Eq '^[[:space:]]*# - otlphttp/otel_mcp  #Debugging otel-traces[[:space:]]*$' "${config}"
+  [ "$status" -eq 0 ]
+  [ "$(git hash-object "${config}")" = "${before_hash}" ]
+
+  rm -f "${TOGGLE_CONFIG_BACKUP}"
+  TOGGLE_CONFIG_BACKUP=""
 }
 
 # Hermetisches Wegwerf-Repository mit gestagter, gueltiger pyproject.toml.
