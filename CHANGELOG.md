@@ -9,6 +9,19 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Restart v2, erster Neuentwicklungs-Increment (TASK-54): gemeinsamer
+  Decimal-Kern in `services/shared/decimal_math.py` (`parse_operand`,
+  `compute_result`, `format_decimal_fixed`, `format_utc_timestamp`) und
+  CalcOps-Service in `services/calcops/` (`CalcopsSettings`,
+  `create_calcops_app`) gemäß
+  [calcops-Spezifikation](docs/superpowers/specs/2026-12-09-calcops-design.md):
+  `POST /compute`, `GET /healthz`, Fehlerhülle mit `INVALID_INPUT` und
+  `DIVISION_BY_ZERO`, OTel-Span `calculator.compute`, Counter
+  `calculator.calcops.computations` und Histogramm
+  `calculator.calcops.compute.duration`. Laufzeitabhängigkeiten (FastAPI,
+  uvicorn, httpx, OpenTelemetry), pytest-asyncio sowie 109 neue Unit-Tests;
+  RED-Nachweis unter `docs/nachweise/task-54-red.txt`.
+
 - Abgleich mit `_tpl_Project` (TASK-51): `AGENTS.md` an die Template-Struktur
   angeglichen (Abschnitte 0–6 mit deutschen Abschnittsüberschriften,
   Rechte- und Schreibhoheitsregeln, Backlog- und Worktree-Regeln,
