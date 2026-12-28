@@ -41,6 +41,21 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   Laufzeitabhängigkeiten, `grpcio-tools` ist eine Dev-Abhängigkeit. 48 neue
   Unit-Tests; RED-Nachweis unter `docs/nachweise/task-56-red.txt`.
 
+- Restart v2, DB- und Result-MQ-Bausteine (TASK-57): Migrationen legen die
+  `calculations`-Basistabelle an, ergänzen Eigentümer und Status, setzen
+  Eigentümerspalten auf `NOT NULL` und entfernen den ungenutzten
+  `created_at`-Index. `apply_migrations` führt Migrationen mit
+  SHA-256-Prüfsummen, Advisory-Lock und Historie in `schema_migrations` aus.
+  Die Hilfen `current_traceparent` und `sql_with_traceparent` liefern den
+  aktiven `traceparent` beziehungsweise ergänzen damit SQL;
+  `reset_stateless_pg_connection` führt bei aktiver Transaktion ein
+  `ROLLBACK` auf der PostgreSQL-Verbindung aus. `CalculationRecord` und
+  `CalculationRepository.insert_calculation`
+  speichern Berechnungsergebnisse;
+  `ResultStreamPublisher` veröffentlicht Erfolgs- und Fehlerereignisse unter
+  `calc:result:<id>` mit `MAXLEN 1` und 60 Sekunden TTL. `asyncpg` und `redis`
+  sind Laufzeitabhängigkeiten.
+
 - Abgleich mit `_tpl_Project` (TASK-51): `AGENTS.md` an die Template-Struktur
   angeglichen (Abschnitte 0–6 mit deutschen Abschnittsüberschriften,
   Rechte- und Schreibhoheitsregeln, Backlog- und Worktree-Regeln,
