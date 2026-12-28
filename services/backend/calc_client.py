@@ -13,12 +13,32 @@ Fehlerabbildung.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
-from typing import Protocol
+from typing import Final, Protocol
 
 import httpx
 
 from services.shared.decimal_math import Operator
+
+_NICHT_VERFUEGBAR: Final = "Keine Berechnung über calcops-Services möglich."
+
+_PHASEN_TIMEOUT: Final = httpx.Timeout(connect=0.4, read=0.8, write=0.8, pool=0.4)
+
+_HARTE_GRENZE: Final = 1.2
+
+_BACKOFF_NACH_ERSTEM: Final = 0.15
+
+_BACKOFF_NACH_ZWEITEM: Final = 0.4
+
+# Transportfehler, Zeitüberschreitungen und 5xx-Antworten werden wiederholt;
+# 4xx und unbrauchbare Antworten nicht (siehe Spec 2026-12-09, Abschnitt 4.2).
+_RETRYABLE_EXCEPTIONS: Final[tuple[type[Exception], ...]] = (
+    httpx.TransportError,
+    httpx.TimeoutException,
+    TimeoutError,
+    httpx.HTTPStatusError,
+)
 
 
 class CalculationUnavailableError(RuntimeError):
@@ -107,7 +127,11 @@ class HttpCalculationClient:
             ...     max_attempts=3,
             ... )
         """
-        raise NotImplementedError("TASK-55: noch nicht implementiert")
+        if not 1 <= max_attempts <= 3:
+            raise ValueError("max_attempts muss eine Ganzzahl von 1 bis 3 sein.")
+        self._client = client
+        self._endpoints = endpoints
+        self._max_attempts = max_attempts
 
     async def compute(self, operator: Operator, operand_a: str, operand_b: str) -> str:
         """Berechnet ``operand_a <operator> operand_b`` über einen calcops-Service.
@@ -138,4 +162,44 @@ class HttpCalculationClient:
             >>> await client.compute("+", "12.5", "4")
             '16.5'
         """
-        raise NotImplementedError("TASK-55: noch nicht implementiert")
+        for attempt in range(1, self._max_attempts + 1):
+            try:
+                return await self._post_once(operator, operand_a, operand_b)
+            except _RETRYABLE_EXCEPTIONS as exc:
+                if attempt == self._max_attempts:
+                    raise CalculationUnavailableError(_NICHT_VERFUEGBAR) from exc
+                backoff = _BACKOFF_NACH_ERSTEM if attempt == 1 else _BACKOFF_NACH_ZWEITEM
+                await asyncio.sleep(backoff)
+        raise CalculationUnavailableError(_NICHT_VERFUEGBAR)
+
+    async def _post_once(self, operator: Operator, operand_a: str, operand_b: str) -> str:
+        """Führt genau einen ``POST``-Versuch aus und liefert den Ergebnis-String.
+
+        Args:
+            operator: Einer der Operatoren ``+``, ``-``, ``*`` oder ``/``.
+            operand_a: Erster Operand als Festkomma-String.
+            operand_b: Zweiter Operand als Festkomma-String.
+
+        Returns:
+            Der Wert von ``response.json()["result"]`` als ``str``.
+
+        Raises:
+            CalculationUnavailableError: Bei einer ``4xx``-Antwort oder wenn
+                die Antwort keinen String ``result`` enthält.
+            httpx.TransportError: Bei Transportfehlern (wiederholbar).
+            TimeoutError: Wenn die harte Obergrenze von ``1,2 s`` greift.
+        """
+        async with asyncio.timeout(_HARTE_GRENZE):
+            response = await self._client.post(
+                self._endpoints[operator],
+                json={"operand_a": operand_a, "operand_b": operand_b},
+                timeout=_PHASEN_TIMEOUT,
+            )
+        if 400 <= response.status_code < 500:
+            raise CalculationUnavailableError(_NICHT_VERFUEGBAR)
+        if response.status_code >= 500:
+            response.raise_for_status()
+        result: object = response.json().get("result")
+        if not isinstance(result, str):
+            raise CalculationUnavailableError(_NICHT_VERFUEGBAR)
+        return result

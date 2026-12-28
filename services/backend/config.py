@@ -12,6 +12,7 @@ Services und die Retry-Konfiguration des HTTP-Clients.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
@@ -26,6 +27,39 @@ DEFAULT_ENDPOINTS: Final[dict[Operator, str]] = {
 }
 
 DEFAULT_MAX_ATTEMPTS: Final[int] = 3
+
+_ENDPOINT_VARIABLES: Final[dict[Operator, str]] = {
+    "+": "CALC_SERVICE_ADD_URL",
+    "-": "CALC_SERVICE_SUB_URL",
+    "*": "CALC_SERVICE_MUL_URL",
+    "/": "CALC_SERVICE_DIV_URL",
+}
+
+_ATTEMPTS_ERROR: Final = "CALC_CLIENT_MAX_ATTEMPTS muss eine Ganzzahl von 1 bis 3 sein."
+
+
+def _parse_max_attempts(raw: str | None) -> int:
+    """Parst ``CALC_CLIENT_MAX_ATTEMPTS`` und prüft den Wertebereich.
+
+    Args:
+        raw: Der rohe Wert der Umgebungsvariable; ``None`` bedeutet Default.
+
+    Returns:
+        Die geprüfte Höchstzahl der Versuche.
+
+    Raises:
+        ValueError: Wenn der Wert nicht ganzzahlig, leer oder außerhalb von
+            ``1`` bis ``3`` liegt.
+    """
+    if raw is None:
+        return DEFAULT_MAX_ATTEMPTS
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(_ATTEMPTS_ERROR) from exc
+    if not 1 <= value <= 3:
+        raise ValueError(_ATTEMPTS_ERROR)
+    return value
 
 
 @dataclass(frozen=True)
@@ -73,4 +107,9 @@ class CalcDispatchSettings:
             >>> settings.max_attempts
             3
         """
-        raise NotImplementedError("TASK-55: noch nicht implementiert")
+        endpoints: dict[Operator, str] = {
+            operator: os.environ.get(variable) or DEFAULT_ENDPOINTS[operator]
+            for operator, variable in _ENDPOINT_VARIABLES.items()
+        }
+        max_attempts = _parse_max_attempts(os.environ.get("CALC_CLIENT_MAX_ATTEMPTS"))
+        return cls(endpoints=endpoints, max_attempts=max_attempts)
