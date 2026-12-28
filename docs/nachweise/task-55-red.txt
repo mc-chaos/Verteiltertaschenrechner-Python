@@ -1,0 +1,20 @@
+Datum: 2026-12-28
+Git-HEAD: 8c4843d (Branch: feature/TASK-55-restart-calc-client)
+Befehl: .venv/bin/pytest tests/unit/test_calc_client.py -q
+Exit-Code: 1
+Erwarteter Zustand: fehlgeschlagen (RED gegen das Geruest mit NotImplementedError)
+
+--- AUSGABE (Auszug) ---
+________________ test_compute_leitet_je_operator_weiter[+-16.5] ________________
+
+    async def test_compute_leitet_je_operator_weiter(operator: Operator, expected: str) -> None:
+        """POST an den Operator-Endpunkt mit exaktem JSON-Body liefert den Ergebnis-String."""
+        attrappe = CalcopsAttrappe([_ok_antwort(expected)])
+        async with _transport_client(attrappe) as http:
+>           dispatch = HttpCalculationClient(http, STANDARD_ENDPUNKTE, max_attempts=3)
+...
+services/backend/calc_client.py:110:
+>       raise NotImplementedError("TASK-55: noch nicht implementiert")
+E       NotImplementedError: TASK-55: noch nicht implementiert
+=========================== short test summary info ============================
+29 failed in 0.30s
