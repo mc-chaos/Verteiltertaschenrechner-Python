@@ -1,5 +1,12 @@
 # Architektur
 
+> **Restart v2:** TASK-61 implementiert die Berechnungs-, Historien- und
+> Ergebnisrouten sowie das OTel-Gateway im Frontend-Code. Die folgenden
+> Komponenten- und Datenflussdiagramme beschreiben weiterhin die vollständige
+> Stack-Architektur; sie belegen nicht, dass die Restart-v2-WebUI/Nginx-
+> (TASK-62) oder Compose-/Collector-Verbindungen bereits integriert und
+> end-to-end geprüft sind (TASK-63).
+
 ## Komponenten
 
 | Dienst | Rolle | Interner Port | Netz |
@@ -286,11 +293,12 @@ zusammen.
 
 | Schnittstelle | Fehlerhülle | Konvention |
 |---|---|---|
-| Frontend Web-API (Browser, `/api/*`) | `{"detail": "<Text>"}`; Request-Validierung `422 {"detail": [{"loc", "msg", "type"}, ...]}` | FastAPI-Standard; `401` mit `WWW-Authenticate: Session`, `429` und der `503` bei Backend-Überlast mit `Retry-After`. |
+| Frontend Web-API (Browser, `/api/*`) | `{"detail": "<Text>"}`; Request-Validierung `422 {"detail": [{"loc", "msg", "type"}, ...]}` | FastAPI-Standard; `401` mit `WWW-Authenticate: Session`; Berechnungsfehler werden gemäß gRPC-/Redis-Abbildung behandelt; Einzelabrufe liefern bei nicht vorhandenem, fremdem oder verborgenem Eintrag einheitlich `404`. |
 | Token-Endpunkte (`/auth/workload-token`, `/auth/token-exchange`) | `{"error": "<code>", "error_description": "<deutsch>"}` (RFC 6749 §5.2); Erfolg ist die OAuth-Token-Antwort | `error_description` ist optional; auch Fehler tragen `Cache-Control: no-store` und `Pragma: no-cache`; `401 invalid_client` am Workload-Endpunkt trägt `WWW-Authenticate: Bearer`. |
 | CalcOps REST (intern) | `{"error": {"code": "<CODE>", "detail": "<deutsch>"}}` | Einheitliche Hülle für `400`, `401`, `403` und `422`; `401` trägt zusätzlich `WWW-Authenticate: Bearer`. |
-| Backend gRPC (intern) | gRPC-Status (`INVALID_ARGUMENT`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `UNAVAILABLE`, `INTERNAL`, …) mit `details` | Das Frontend bildet `INVALID_ARGUMENT` auf `HTTP 422` mit `detail`-Text ab, `UNAUTHENTICATED`/`PERMISSION_DENIED` auf `502` mit sprechendem `detail`, `UNAVAILABLE`/`DEADLINE_EXCEEDED` (auch Überlast) auf `503` mit dem `Retry-After` aus der `RetryInfo` (Fallback 5 s, wenn sie fehlt) und `INTERNAL` sowie Transport-/Protokollfehler auf `502`. |
-| OTLP-Proxy (`/otel/v1/{traces,metrics,logs}`) | Collector-Antwort unverändert mit Status, Body und `Content-Encoding` | Eigene Fehler nutzen `detail`: `400` (ungültiger `Content-Length`), `413` (Größenlimit), `415` (Content-Type) und `502` (Collector nicht erreichbar). |
+| Backend gRPC (intern) | gRPC-Status (`INVALID_ARGUMENT`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `UNAVAILABLE`, `INTERNAL`, …) mit `details` | Das Frontend bildet `INVALID_ARGUMENT` auf `HTTP 422` ab, `UNAVAILABLE`/`DEADLINE_EXCEEDED` auf `503` mit `Retry-After` aus der `RetryInfo` (Fallback 5 s, mindestens 1 s) und andere gRPC-, Transport- oder Protokollfehler auf `502`. |
+| Redis-Ergebnisabruf | Erfolgsantwort mit Berechnungsdaten | Kein Ergebnis innerhalb von `MQ_TIMEOUT_MS` führt zu `504`; Redis-, Parse- und Fehlerereignisse zu `502`. |
+| OTLP-Proxy (`/otel/v1/{traces,metrics,logs}`) | Collector-Antwort unverändert mit Status, Body und `Content-Encoding` | Eigene Fehler nutzen `detail`: `400` (ungültiger `Content-Length`), `413` (Größenlimit), `415` (Content-Type), `429` (Mint-Limit, mit `Retry-After`) und `502` (Collector nicht erreichbar). Nicht registrierte Pfade antworten `404`, nicht unterstützte Methoden auf den drei POST-Routen `405`. |
 
 ## Datenmodell
 

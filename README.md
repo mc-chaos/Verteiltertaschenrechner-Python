@@ -30,8 +30,11 @@ Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, 
 > `GET /healthz` und gRPC-Servicer sowie Worker, Telemetrie und den
 > injizierbaren Auth-Validator (`services/backend/worker.py`,
 > `telemetry.py`, `auth.py`). TASK-59 ergänzt den Backend-Standardvalidator,
-> der Dienst-Tokens gegen die JWKS prüft. Details stehen in
-> [`docs/auth.md`](docs/auth.md).
+> der Dienst-Tokens gegen die JWKS prüft. TASK-60 ergänzt das Auth-BFF;
+> TASK-61 ergänzt die Frontend-Berechnungs- und Historien-API sowie das
+> sessiongeschützte OTel-Gateway. WebUI/Nginx folgen in TASK-62, die
+> Compose-/Collector-Integration und E2E-Abnahme in TASK-63. Details stehen in
+> [`docs/auth.md`](docs/auth.md#umsetzungsstand).
 
 ## Architektur in einem Satz
 
@@ -164,7 +167,7 @@ und die
 
 ## Status
 
-Momentaufnahme vom 2026-12-28; Details stehen im [`CHANGELOG.md`](CHANGELOG.md)
+Momentaufnahme vom 2026-12-29; Details stehen im [`CHANGELOG.md`](CHANGELOG.md)
 und in den verlinkten Dokumenten.
 
 - Milestone 1 (`v0.1.0`) ist abgeschlossen.
@@ -177,11 +180,13 @@ und in den verlinkten Dokumenten.
   `backend` (`aud=backend`) und `calcops` (`aud=calcops`, Scope `invoke`) sowie
   OTLP-Authentifizierung inklusive OIDC-Prüfung am Collector und TLS.
   Konzept und Bedrohungsmodell: [`docs/auth.md`](docs/auth.md).
-- Im Restart v2 ist TASK-60 umgesetzt: Das Frontend enthält Auth-BFF-Session-
-  und Admin-Endpunkte, Passwort-Hashing, Startnutzer-Seed sowie den lokalen
-  RS256/JWKS-Token-Aussteller. Berechnungs-/Historien-API und OTel-Gateway
-  (TASK-61), WebUI/Nginx (TASK-62) sowie Compose-Stack, Collector und
-  End-to-End-Abnahme (TASK-63) stehen noch aus; siehe
+- Im Restart v2 sind TASK-60 und TASK-61 umgesetzt: Das Frontend enthält
+  Auth-BFF-Session- und Admin-Endpunkte, Passwort-Hashing, Startnutzer-Seed,
+  den lokalen RS256/JWKS-Token-Aussteller, Berechnungs-/Historien-API und
+  OTel-Gateway. Für TASK-61 sind 641 Unit-Tests sowie Ruff, Format-Check und
+  Pyright ohne Befund gemeldet. WebUI/Nginx (TASK-62) sowie Compose-Stack,
+  Collector-Integration und End-to-End-Abnahme (TASK-63) stehen noch aus;
+  siehe
   [`docs/auth.md`](docs/auth.md#umsetzungsstand).
 - Das Gesamtprojekt ist am 2026-12-18 durch Sascha abgenommen
   ([`docs/abnahme.md`](docs/abnahme.md): „abgenommen … ohne Einschränkungen");

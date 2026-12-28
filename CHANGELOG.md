@@ -9,6 +9,15 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Restart v2, Frontend-Berechnungs-API und OTel-Gateway (TASK-61):
+  `POST /api/calculate` leitet Aufträge mit einem `aud=backend`-Token per gRPC
+  weiter und liest das Ergebnis aus Redis Streams; Historie und Einzelabruf
+  wenden die rollenabhängigen Sichtbarkeitsregeln an. Das Frontend leitet
+  Browser-OTLP über sessiongeschützte `/otel/v1/{traces,metrics,logs}`-Pfade
+  mit `aud=otlp-collector` weiter. Die Laufzeit baut fehlende gRPC-, Redis-,
+  PostgreSQL- und OTel-Dienste aus den Settings. WebUI/Nginx (TASK-62) sowie
+  Compose-, Collector- und E2E-Integration (TASK-63) bleiben offen.
+
 - Restart v2, Frontend Auth-BFF (TASK-60): Login/Logout und Session-Endpunkte
   mit CSRF-Schutz, Admin-Nutzerverwaltung, Argon2id-Passwort-Hashing und
   idempotentem Startnutzer-Seed. Migration `002_users_and_sessions.sql` legt
