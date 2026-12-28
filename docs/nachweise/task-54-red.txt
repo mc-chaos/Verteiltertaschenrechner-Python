@@ -1,0 +1,34 @@
+Datum: 2026-12-28T16:23:34+01:00
+Git-HEAD: bfc8103 (Geruest; Tests unveraendert in b99ba04)
+Befehl: .venv/bin/pytest tests/unit/test_decimal_math.py tests/unit/test_calcops_api.py -q
+Exit-Code: 1
+Erwarteter Zustand: fehlgeschlagen (RED gegen das typisierte Geruest mit NotImplementedError)
+
+--- AUSGABE (Auszug) ---
+___________________________ test_duration_histogramm ___________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fc7e6f358b0>
+
+    async def test_duration_histogramm(monkeypatch: pytest.MonkeyPatch) -> None:
+        """Histogramm calculator.calcops.compute.duration steht in ms mit Datenpunkten."""
+        reader = InMemoryMetricReader()
+        provider = MeterProvider(metric_readers=[reader])
+        app: FastAPI | None = None
+        try:
+>           app = create_calcops_app(settings=_make_settings(monkeypatch, "+"), meter_provider=provider)
+                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/unit/test_calcops_api.py:464:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests/unit/test_calcops_api.py:51: in _make_settings
+    return CalcopsSettings.from_env()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+>       raise NotImplementedError("TASK-54: noch nicht implementiert")
+E       NotImplementedError: TASK-54: noch nicht implementiert
+
+services/calcops/config.py:77: NotImplementedError
+=========================== short test summary info ============================
+FAILED tests/unit/test_calcops_api.py::test_counter_nach_erfolg - NotImplemen...
+FAILED tests/unit/test_calcops_api.py::test_counter_nach_fehler - NotImplemen...
+FAILED tests/unit/test_calcops_api.py::test_duration_histogramm - NotImplemen...
+109 failed in 0.96s

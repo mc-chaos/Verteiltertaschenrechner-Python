@@ -16,6 +16,11 @@ Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, 
 > folgenden Abschnitte beschreiben den bisherigen Stand als Historie; die
 > Neuentwicklung erfolgt auf Basis der Spezifikationen unter
 > [`docs/superpowers/specs/`](docs/superpowers/specs/).
+> Der erste Neuentwicklungs-Increment (TASK-54) stellt den Decimal-Kern
+> (`services/shared/decimal_math.py`) und den CalcOps-Service
+> (`services/calcops/`) gemäß der
+> [calcops-Spezifikation](docs/superpowers/specs/2026-12-09-calcops-design.md)
+> wieder her; Stack und übrige Komponenten folgen.
 
 ## Architektur in einem Satz
 
