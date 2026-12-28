@@ -91,9 +91,10 @@ Validierungsmatrix stehen in
   eine zusätzliche Schranke; Details und Restlücken (Interpreter-Einzeiler,
   Projekt-Skripte, Heredocs) stehen in
   [workflow.md](workflow.md#bash-als-grenze-der-schreibhoheit).
-- Für die Agenten `chronicler`, `documenter`, `fast-generic`, `validator`,
-  `paladin`, `skeptic` und die weiteren Preset-Agenten sind derzeit keine
-  eigenen `agents.<id>.permissions`-Blöcke in `opencode.jsonc` hinterlegt;
+- `chronicler` und `documenter` haben seit TASK-50 eigene
+  `agents.<id>.permissions`-Blöcke in `opencode.jsonc` (Freigabe des
+  Menschen). Für `fast-generic`, `validator`, `paladin`, `skeptic` und die
+  weiteren Preset-Agenten sind derzeit keine eigenen Blöcke hinterlegt;
   ihre Commits prüft der Rollen-Hook über den `Role:`-Trailer. Das Nachtragen
   nativer Berechtigungen braucht vorab die Freigabe des Menschen (siehe
   Abschnitt 6).
@@ -140,8 +141,8 @@ Vollständige native Permission-Blöcke sind dort derzeit für `judge`,
 `chronicler`, `documenter`, `validator`, `paladin`, `skeptic` und
 `fast-generic` sind über das Preset beziehungsweise `marketplace.agents_add`
 in `.opencode/oh-my-opencode-slim.json` konfiguriert. `chronicler` und
-`documenter` haben derzeit keinen Eintrag in `opencode.jsonc`; die Ergänzung
-wird mit TASK-50 geprüft und braucht die Freigabe des Menschen.
+`documenter` haben seit TASK-50 gemäß Freigabe des Menschen auch Einträge
+in `opencode.jsonc`.
 
 ### Skills je Agent
 
@@ -161,11 +162,11 @@ Agent laden kann. Welche Skills tatsächlich projektlokal unter
 | `fixer` | `simplify`, `systematic-debugging`, `bash-defensive-patterns`, `bats-testing-patterns`, `podman-fedora-rootless`, `opentelemetry`, `playwright-best-practices`, `fastapi-python`, `nodejs-backend-patterns`, `typescript-best-practices`, `vitest`, `project-manager-backlog`, `ponytail`, `caveman` |
 | `observer` | `project-manager-backlog`, `ponytail`, `caveman` |
 | `paladin` | `project-manager-backlog`, `ponytail`, `caveman`, `ai-agent-security`, `linux-hardening`, `container-hardening`, `container-scanning`, `mcp-server-security`, `secrets-management`, `secret-hygiene`, `k8s-security-policies`, `sql-code-review`, `postgresql-code-review` |
-| `documenter` | `project-manager-backlog`, `ponytail`, `caveman`, `documentation-writer`, `writing-plans` |
+| `documenter` | `project-manager-backlog`, `documentation-writer`, `writing-plans`, `breakdown-epic-pm`, `breakdown-feature-prd`, `create-architectural-decision-record`, `prd`, `architecture-blueprint-generator` |
 | `validator` | `podman-fedora-rootless`, `playwright-best-practices`, `bats-testing-patterns`, `vitest`, `project-manager-backlog`, `ponytail`, `caveman` |
 | `judge` | `judge`, `project-manager-backlog`, `ponytail`, `caveman` |
 | `skeptic` | `project-manager-backlog`, `ponytail`, `caveman`, `step-back`, `code-review-excellence`, `deanchor` |
-| `chronicler` | `project-manager-backlog`, `ponytail`, `caveman`, `documentation-writer`, `writing-plans` |
+| `chronicler` | `project-manager-backlog`, `documentation-writer`, `writing-plans`, `breakdown-epic-pm`, `breakdown-feature-prd`, `create-architectural-decision-record`, `prd`, `architecture-blueprint-generator` |
 | `fast-generic` | `project-manager-backlog`, `ponytail`, `caveman`, `bash-linux`, `bash-defensive-patterns`, `bash-scripting`, `shellcheck-configuration`, `gh-cli` |
 | `smith` | `systematic-debugging`, `simplify`, `verification-planning`, `step-back`, `rust-best-practices`, `python-code-style`, `python-design-patterns`, `python-performance-optimization`, `python-configuration`, `modern-javascript-patterns`, `typescript-advanced-types`, `bash-defensive-patterns`, `shellcheck-configuration`, `frontend-craft`, `api-design-principles`, `project-manager-backlog`, `ponytail`, `caveman` |
 | `prover` | `tdd`, `verification-planning`, `deanchor`, `systematic-debugging`, `python-testing-patterns`, `javascript-testing-patterns`, `bats-testing-patterns`, `e2e-testing-patterns`, `webapp-testing`, `playwright-best-practices`, `web-design-reviewer`, `rf-language`, `rf-python-library`, `rf-browser`, `rf-requests`, `rf-setup`, `project-manager-backlog`, `ponytail`, `caveman` |

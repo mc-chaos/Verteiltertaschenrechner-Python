@@ -4466,6 +4466,334 @@
           "effect": "deny"
         }
       ]
+    },
+    "documenter": {
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "ast_grep_search",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "apply_patch",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "read",
+          "resource": "config/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "**/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls-private/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls/server/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*.env",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.example",
+          "effect": "allow"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "project-manager-backlog",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "documentation-writer",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "writing-plans",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "breakdown-epic-pm",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "breakdown-feature-prd",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "create-architectural-decision-record",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "prd",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "architecture-blueprint-generator",
+          "effect": "allow"
+        },
+        {
+          "action": "browser",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "browser",
+          "effect": "deny"
+        }
+      ]
+    },
+    "chronicler": {
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "ast_grep_search",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "apply_patch",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "read",
+          "resource": "config/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "**/local-secrets.conf",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls-private/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "tmp/otlp-tls/server/**",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*.env",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.example",
+          "effect": "allow"
+        },
+        {
+          "action": "bus_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git add*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "git add*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git commit*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "git commit*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "scripts/backlog.sh*",
+          "effect": "allow"
+        },
+        {
+          "action": "bash",
+          "resource": "scripts/backlog.sh*",
+          "effect": "allow"
+        },
+        {
+          "action": "context7_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "gh_grep_*",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "project-manager-backlog",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "documentation-writer",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "writing-plans",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "breakdown-epic-pm",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "breakdown-feature-prd",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "create-architectural-decision-record",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "prd",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "architecture-blueprint-generator",
+          "effect": "allow"
+        },
+        {
+          "action": "browser",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "browser",
+          "effect": "deny"
+        }
+      ]
     }
   }
 }

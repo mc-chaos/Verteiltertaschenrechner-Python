@@ -9,6 +9,19 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Abgleich mit `_tpl_Project` (TASK-50): 73 fehlende Template-Skills nach
+  `.agents/skills/` übernommen und die fehlende `LICENSE` von
+  `secrets-management` ergänzt (88 Skills, 84 Lock-Einträge). Neues
+  Skill-Review-Register `docs/skills-review.md` und Prüfskript
+  `scripts/skills-review-check.sh`; `CLAUDE.md` und das Bus-Watcher-Plugin
+  `.opencode/plugins/bus-watcher/` übernommen.
+
+- `documenter` und `chronicler` gemäß Freigabe des Menschen wieder in
+  `opencode.jsonc` und im Top-Level `agents` von
+  `.opencode/oh-my-opencode-slim.json` konfiguriert (gemeinsame
+  Skill-Allowlist mit acht Skills). Für die geänderte `.opencode`-
+  Konfiguration ist ein Host-Reload erforderlich.
+
 - Abgleich mit `_tpl_Project` (TASK-49): neue `pre-commit`-Hooks
   `020-hygiene`, `030-secret-scan`, `040-typos`, `050-markdown-links`,
   `070-project-start`, `080-backlog-worktree` und `090-main-commit-guard`,

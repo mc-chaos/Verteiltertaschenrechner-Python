@@ -27,6 +27,7 @@ Diese Dokumentation ist modular aufgebaut. Der Einstieg erfolgt über
 - [`lsp.md`](lsp.md) — Language Server in OpenCode.
 - [`tools.md`](tools.md) — Werkzeuge und Bezugsquellen.
 - [`suggested_skills.md`](suggested_skills.md) — installierte Agent-Skills und ihre Herkunft.
+- [`skills-review.md`](skills-review.md) — Skill-Review-Register mit Quelle, Lizenz, Hash und Status.
 - [`best-practices-code-dokumentation.md`](best-practices-code-dokumentation.md) — Best Practices für code-nahe Dokumentation.
 - [`project-start.md`](project-start.md) — Projektstart-Prozess als Referenz für neue Klone.
 - [`post-finish.md`](post-finish.md) — Meilenstein-Abschluss (Post-Finish).

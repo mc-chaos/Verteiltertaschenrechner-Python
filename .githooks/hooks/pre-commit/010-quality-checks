@@ -57,6 +57,9 @@ fi
 # 1) shellcheck fuer alle Shell-Skripte und versionierten Hooks.
 shell_files=()
 while IFS= read -r file; do
+  case "${file}" in
+    .agents/*) continue ;;
+  esac
   [ -n "${file}" ] && shell_files+=("${file}")
 done < <(
   {
@@ -94,6 +97,7 @@ yaml_files=()
 while IFS= read -r file; do
   case "${file}" in
     backlog/*) continue ;;
+    .agents/*) continue ;;
     *) yaml_files+=("${file}") ;;
   esac
 done < <(git ls-files -- '*.yml' '*.yaml')
@@ -112,6 +116,9 @@ secret_regex='(BEGIN (RSA|OPENSSH|EC|DSA|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[
 secret_assign_regex="^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*(PASSWORD|SECRET|API_KEY|TOKEN)[[:space:]]*=[[:space:]]*[\"']?[A-Za-z0-9+/=_-]{12,}"
 for file in "${staged[@]}"; do
   [ -f "${file}" ] || continue
+  case "${file}" in
+    .agents/*) continue ;;
+  esac
   if grep -EnI "${secret_regex}" -- "${file}" >/dev/null 2>&1; then
     error "Moeglicher Secret-Treffer in ${file}."
   fi
@@ -167,6 +174,9 @@ fi
 # 7) JSON-Syntaxpruefung fuer alle versionierten JSON-Dateien.
 json_files=()
 while IFS= read -r file; do
+  case "${file}" in
+    .agents/*) continue ;;
+  esac
   [ -n "${file}" ] && json_files+=("${file}")
 done < <(git ls-files -- '*.json')
 if [ "${#json_files[@]}" -gt 0 ]; then

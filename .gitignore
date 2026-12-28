@@ -22,6 +22,7 @@ config/local-secrets.conf
 .claude/
 .opencode/*
 !.opencode/oh-my-opencode-slim/
+!.opencode/plugins/
 .cursor/
 # Projektlokale oh-my-opencode-Konfiguration ist Teil des Projekts
 !.opencode/oh-my-opencode-slim.json
