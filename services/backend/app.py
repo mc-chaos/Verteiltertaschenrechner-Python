@@ -394,8 +394,7 @@ def create_backend_app(
     Ressourcen werden beim Shutdown nicht geschlossen. Ohne injizierten
     ``auth_validator`` wird ein ``JwksAuthValidator`` gegen
     ``auth_jwks_url``/``auth_issuer`` aus den Einstellungen aufgebaut
-    (fail-closed); der Lifespan lädt dessen JWKS optional best-effort vor,
-    ohne den Start bei Fehlern abzubrechen.
+    (fail-closed) und prüft die Tokens selbst gegen die JWKS.
 
     Args:
         settings: Die Prozesskonfiguration; ohne Angabe aus der Umgebung.
@@ -480,14 +479,6 @@ def create_backend_app(
             assert pool is not None and redis_client is not None
             effective_health_probe = _DefaultHealthProbe(cast("DatabasePool", pool), redis_client)
         probe_slot[0] = effective_health_probe
-
-        if isinstance(resolved_auth, JwksAuthValidator):
-            try:
-                await resolved_auth.preload()
-            except Exception:
-                resolved_logger.warning(
-                    "Best-effort-JWKS-Preload ist fehlgeschlagen; der Start wird fortgesetzt."
-                )
 
         servicer = CalculatorServicer(
             effective_worker,
