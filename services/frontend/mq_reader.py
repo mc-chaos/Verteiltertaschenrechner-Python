@@ -15,9 +15,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, Literal, Protocol
+from typing import Final, Literal, Protocol, cast
 
 RESULT_STREAM_KEY_PREFIX: Final[str] = "calc:result:"
+_ERFOLG_PFLICHTFELDER: Final[tuple[str, ...]] = (
+    "calculation_id",
+    "operand_a",
+    "operator",
+    "operand_b",
+    "result",
+    "created_at",
+)
+_UNGUELTIGE_ANTWORT: Final[str] = "Die XREAD-Antwort hat ein ungültiges Format."
 
 
 class ResultStreamTimeoutError(Exception):
@@ -105,8 +114,121 @@ class ResultStreamReaderProtocol(Protocol):
         ...
 
 
+def _als_str(value: object) -> str | None:
+    """Dekodiert ein Redis-Feld (``bytes`` oder ``str``) zu ``str``.
+
+    Args:
+        value: Der rohe Feldwert.
+
+    Returns:
+        Den dekodierten String oder ``None`` bei anderem Typ.
+    """
+    if isinstance(value, bytes):
+        return value.decode("utf-8")
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def _feld(fields: Mapping[object, object], name: str) -> str | None:
+    """Liest ein Feld anhand seines Namens (Schlüssel als ``bytes`` oder ``str``).
+
+    Args:
+        fields: Die Feld/Wert-Zuordnung des Stream-Eintrags.
+        name: Der gesuchte Feldname.
+
+    Returns:
+        Den dekodierten Wert oder ``None``, wenn das Feld fehlt oder untypisch ist.
+    """
+    for key, value in fields.items():
+        if _als_str(key) == name:
+            return _als_str(value)
+    return None
+
+
+def _erster_eintrag(raw: object) -> Mapping[object, object] | None:
+    """Extrahiert die Felder des ersten Eintrags oder ``None`` bei leerer Antwort.
+
+    Args:
+        raw: Die rohe ``xread``-Antwort.
+
+    Returns:
+        Die Feld/Wert-Zuordnung des ersten Eintrags oder ``None`` bei Timeout.
+
+    Raises:
+        ResultStreamError: Bei strukturell ungültiger Antwort.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ResultStreamError(_UNGUELTIGE_ANTWORT)
+    if not raw:
+        return None
+    stream = cast("list[object]", raw)[0]
+    if not isinstance(stream, (tuple, list)):
+        raise ResultStreamError(_UNGUELTIGE_ANTWORT)
+    teile = cast("list[object]", stream)
+    if len(teile) != 2:
+        raise ResultStreamError(_UNGUELTIGE_ANTWORT)
+    eintraege = teile[1]
+    if not isinstance(eintraege, list):
+        raise ResultStreamError(_UNGUELTIGE_ANTWORT)
+    if not eintraege:
+        return None
+    eintrag = cast("object", eintraege[0])
+    if not isinstance(eintrag, (tuple, list)):
+        raise ResultStreamError(_UNGUELTIGE_ANTWORT)
+    teile2 = cast("list[object]", eintrag)
+    if len(teile2) != 2:
+        raise ResultStreamError(_UNGUELTIGE_ANTWORT)
+    felder = teile2[1]
+    if not isinstance(felder, Mapping):
+        raise ResultStreamError(_UNGUELTIGE_ANTWORT)
+    return cast("Mapping[object, object]", felder)
+
+
+def _parse_result(felder: Mapping[object, object]) -> CalculationResult:
+    """Baut das ``CalculationResult`` aus den Stream-Feldern.
+
+    Args:
+        felder: Die Feld/Wert-Zuordnung des Stream-Eintrags.
+
+    Returns:
+        Das gelesene ``CalculationResult``.
+
+    Raises:
+        ResultStreamError: Bei fehlenden Pflichtfeldern oder unbekanntem Status.
+    """
+    status = _feld(felder, "status")
+    if status == "ok":
+        werte = {name: _feld(felder, name) for name in _ERFOLG_PFLICHTFELDER}
+        if any(wert is None for wert in werte.values()):
+            raise ResultStreamError("Dem Erfolgs-Payload fehlt ein Pflichtfeld.")
+        return CalculationResult(
+            status="ok",
+            calculation_id=werte["calculation_id"],
+            operand_a=werte["operand_a"],
+            operator=werte["operator"],
+            operand_b=werte["operand_b"],
+            result=werte["result"],
+            created_at=werte["created_at"],
+            traceparent=_feld(felder, "traceparent"),
+        )
+    if status == "error":
+        error_code = _feld(felder, "error_code")
+        if error_code is None:
+            raise ResultStreamError("Dem Fehler-Payload fehlt der error_code.")
+        return CalculationResult(
+            status="error",
+            error_code=error_code,
+            detail=_feld(felder, "detail"),
+            traceparent=_feld(felder, "traceparent"),
+        )
+    raise ResultStreamError("Unbekannter Stream-Status.")
+
+
 class ResultStreamReader:
-    """Redis-Implementierung des ``ResultStreamReaderProtocol`` (TASK-61)."""
+    """Redis-Implementierung des ``ResultStreamReaderProtocol``."""
 
     def __init__(self, client: RedisStreamClient) -> None:
         """Initialisiert den Leser mit dem Redis-Client.
@@ -127,6 +249,16 @@ class ResultStreamReader:
             Das gelesene ``CalculationResult``.
 
         Raises:
-            NotImplementedError: Bis zur Umsetzungsphase (TASK-61).
+            ResultStreamTimeoutError: Wenn innerhalb von ``timeout_ms`` kein
+                Eintrag eintrifft.
+            ResultStreamError: Bei Redis-, Parse- oder Pflichtfeld-Fehlern.
         """
-        raise NotImplementedError("TASK-61: noch nicht implementiert")
+        key = RESULT_STREAM_KEY_PREFIX + calculation_id
+        try:
+            raw = await self._client.xread(streams={key: "0-0"}, count=1, block=timeout_ms)
+        except Exception as error:
+            raise ResultStreamError(str(error)) from error
+        felder = _erster_eintrag(raw)
+        if felder is None:
+            raise ResultStreamTimeoutError("Kein Ergebnis innerhalb des Zeitlimits.")
+        return _parse_result(felder)

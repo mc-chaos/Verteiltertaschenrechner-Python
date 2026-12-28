@@ -102,6 +102,25 @@ class RecentCalculationsReaderProtocol(Protocol):
         ...
 
 
+def _public(record: StoredCalculation) -> Record:
+    """Bildet eine gespeicherte Zeile auf den öffentlichen Record ab.
+
+    Args:
+        record: Die gespeicherte Zeile mit ``owner_sub`` und ``status``.
+
+    Returns:
+        Den öffentlichen ``Record`` ohne Eigentümer- und Statusfelder.
+    """
+    return Record(
+        calculation_id=record.calculation_id,
+        operand_a=record.operand_a,
+        operator=record.operator,
+        operand_b=record.operand_b,
+        result=record.result,
+        created_at=record.created_at,
+    )
+
+
 async def history(
     reader: RecentCalculationsReaderProtocol,
     user_id: int,
@@ -126,11 +145,12 @@ async def history(
 
     Returns:
         Die öffentlichen ``Record``-Instanzen.
-
-    Raises:
-        NotImplementedError: Bis zur Umsetzungsphase (TASK-61).
     """
-    raise NotImplementedError("TASK-61: noch nicht implementiert")
+    if is_admin:
+        stored = await reader.list_recent_union(limit_per_owner, max_total)
+    else:
+        stored = await reader.list_recent_for_owner(str(user_id), limit_per_owner)
+    return [_public(record) for record in stored]
 
 
 async def get(
@@ -155,8 +175,12 @@ async def get(
     Returns:
         Den öffentlichen ``Record`` oder ``None`` bei nicht vorhanden, fremd
         oder verborgen.
-
-    Raises:
-        NotImplementedError: Bis zur Umsetzungsphase (TASK-61).
     """
-    raise NotImplementedError("TASK-61: noch nicht implementiert")
+    stored = await reader.fetch_by_id(result_id)
+    if stored is None:
+        return None
+    if stored.owner_sub == str(user_id):
+        return _public(stored)
+    if is_admin and stored.status != "timeout":
+        return _public(stored)
+    return None
