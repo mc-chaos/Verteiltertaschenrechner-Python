@@ -121,6 +121,28 @@ wheels = [
 ]
 
 [[package]]
+name = "grpcio-tools"
+version = "1.86.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "grpcio" },
+    { name = "protobuf" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/dc/16/183447d7e2155641c41a22dab58dbe5fed5d593ae0a4e60059376a47193d/grpcio_tools-1.86.1.tar.gz", hash = "sha256:7f906d4faa0e2063a9e7fa08fc7d16c35b756a23474fd735fe14641d0332684f", size = 6652780, upload-time = "2026-12-14T19:09:46.817Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/90/ef/174cfc0bce939aa35e1f22c9f692f5f2f4000f9b96c47291b702d04619c7/grpcio_tools-1.86.1-cp312-cp312-linux_armv7l.whl", hash = "sha256:59f6a5a96b24d421c993c786fc15e8d14b58fc1b39082d75b90e423ad558d088", size = 2708054, upload-time = "2026-12-14T19:08:25.821Z" },
+    { url = "https://files.pythonhosted.org/packages/14/a8/42a2caede430040140661c8d85013a48d3eab4cea4d13c30ed0785237318/grpcio_tools-1.86.1-cp312-cp312-macosx_11_0_universal2.whl", hash = "sha256:00c775c56dba1ee6166d8e96ef11e8b5671812e8f45e2b9def0bb9371c87a341", size = 5976773, upload-time = "2026-12-14T19:08:27.897Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/a7/598ef1108ff7cc6f11a4eae1ab81b08972396d3fd7cca9306d6a09024430/grpcio_tools-1.86.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:cbddd7b1ee7eab03d683f2f757d3cb89d106bb9ff3ec028e69e6c2f6104d9cfb", size = 2749119, upload-time = "2026-12-14T19:08:29.625Z" },
+    { url = "https://files.pythonhosted.org/packages/04/81/8f46d1835392487ba623aa8043071b1ac598d62b39f4afb682c61e9024da/grpcio_tools-1.86.1-cp312-cp312-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:342228f26c5bde7eb58654035781a7256f94deb3cad646d03299614f276e04dd", size = 3085375, upload-time = "2026-12-14T19:08:32.231Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/48/8ca1b97dfdeb3d79edb24700f21429d10de3a1fe19367b2df55a7994d557/grpcio_tools-1.86.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c126390f7a5fce825870eccecb34aa8ab8c09f20d7263e24da43e4ceafc3b66d", size = 2813475, upload-time = "2026-12-14T19:08:33.996Z" },
+    { url = "https://files.pythonhosted.org/packages/db/c0/99f8f1eb9565b4bfcb21107b63393679c38b81f878c7f34cd48b4f8e32ae/grpcio_tools-1.86.1-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:722ed28f1f989b380a970d74fdbf8b542d64a264d23b7e0fc59362566d8d2961", size = 3260602, upload-time = "2026-12-14T19:08:35.892Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/a0/65ff336ece50b6efe104af6b7e13af7546f66d3aa35771c9c18e2c93e933/grpcio_tools-1.86.1-cp312-cp312-musllinux_1_2_i686.whl", hash = "sha256:814e1ddcc00cc6652cba3dd870a484bda058f2797e50b87777de95b93e52159f", size = 3850958, upload-time = "2026-12-14T19:08:38.536Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/df/dec1f32fefb55712343ad0bcebc0683dc8632fabdb849ce6aa963261920c/grpcio_tools-1.86.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:cb22f428d38e4e5c87881aae179a5988eaa6118ffcf7d413d1d3446c8dbf056c", size = 3489528, upload-time = "2026-12-14T19:08:40.265Z" },
+    { url = "https://files.pythonhosted.org/packages/33/c3/eb14b3208a78881f025d5071830975c741b3c2559ad4895de2e9afc80f16/grpcio_tools-1.86.1-cp312-cp312-win32.whl", hash = "sha256:0bb91a7e3d55affb14f07ca3c516acd4615766588c2520b6bf146e44e80ba1d0", size = 1043976, upload-time = "2026-12-14T19:08:41.859Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/65/3f8ec9207cceb4670b10ff0c2c57164af43215f71dc24bc652483f65deac/grpcio_tools-1.86.1-cp312-cp312-win_amd64.whl", hash = "sha256:a6c0b439e3d4a170c21e253ad52660d00ac9fde224fe74e1a145e8570c697544", size = 1212490, upload-time = "2026-12-14T19:08:43.439Z" },
+]
+
+[[package]]
 name = "h11"
 version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -613,16 +635,20 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "grpcio" },
     { name = "httpx" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-grpc" },
     { name = "opentelemetry-instrumentation-fastapi" },
     { name = "opentelemetry-sdk" },
+    { name = "protobuf" },
+    { name = "pydantic" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "grpcio-tools" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -632,16 +658,20 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "grpcio", specifier = ">=1.86.1" },
     { name = "httpx", specifier = ">=0.27.2" },
     { name = "opentelemetry-api", specifier = ">=1.28.0" },
     { name = "opentelemetry-exporter-otlp-proto-grpc", specifier = ">=1.28.0" },
     { name = "opentelemetry-instrumentation-fastapi", specifier = ">=0.49b0" },
     { name = "opentelemetry-sdk", specifier = ">=1.28.0" },
+    { name = "protobuf", specifier = ">=7.37.1" },
+    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "grpcio-tools", specifier = ">=1.86.1" },
     { name = "pyright", specifier = ">=1.1.388" },
     { name = "pytest", specifier = ">=8.3.0" },
     { name = "pytest-asyncio", specifier = ">=0.24.0" },
