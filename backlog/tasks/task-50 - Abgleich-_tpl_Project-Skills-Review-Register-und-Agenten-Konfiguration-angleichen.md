@@ -3,9 +3,13 @@ id: TASK-50
 title: >-
   Abgleich _tpl_Project: Skills, Review-Register und Agenten-Konfiguration
   angleichen
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-28T12:22:44Z'
+updated_date: '2026-12-28T13:07:17Z'
+field_updated_at:
+  status: '2026-12-28T13:07:17.276Z'
+  content: '2026-12-28T13:07:17.276Z'
 labels: []
 dependencies: []
 priority: high
@@ -14,6 +18,9 @@ ordinal: 211000
 workflow_history:
   - at: '2026-12-28T12:22:44Z'
     status: To Do
+  - at: '2026-12-28T13:07:17Z'
+    from: To Do
+    status: In Progress
 ---
 
 ## Description
@@ -29,3 +36,9 @@ In .agents/skills sind 15 Skills vorhanden: 14 Python-/SQL-Zusatzskills und secr
 - [ ] #3 docs/skills-review.md als Review-Register angelegt und mit scripts/skills-review-check.sh geprueft
 - [ ] #4 CLAUDE.md und .opencode/plugins/bus-watcher ergaenzt; chronicler/documenter-Konfiguration mit Freigabe des Menschen wiederhergestellt
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. 73 fehlende Template-Skills uebernehmen (inkl. LICENSE bei secrets-management), 14 Zusatzskills behalten; skills-lock.json mergen; docs/skills-review.md mit scripts/skills-review-check.sh anlegen und pruefen. 2. CLAUDE.md und .opencode/plugins/bus-watcher ergaenzen (.gitignore-Ausnahme, node logic.test.mjs). 3. Freigegebene chronicler/documenter-Konfiguration in opencode.jsonc und .opencode/oh-my-opencode-slim.json wiederherstellen (Reload-Gate beachten). 4. docs/index.md/CHANGELOG nachziehen, Gates im Worktree, Commit, PR/Merge; Abschluss ueber backlog/<datum>-Branch.
+<!-- SECTION:PLAN:END -->
