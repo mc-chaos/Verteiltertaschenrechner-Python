@@ -1,0 +1,12 @@
+Datum: 2026-12-28
+Git-HEAD: 2b3cf4d (Branch: feature/TASK-58-restart-backend-app; Geruest: 23f45da; Prover-Tests: 2b3cf4d)
+Befehl: .venv/bin/pytest tests/unit/test_worker.py tests/unit/test_backend_app.py tests/unit/test_backend_telemetry.py -q
+Exit-Code: 1
+Erwarteter Zustand: fehlgeschlagen (RED gegen das Geruest mit NotImplementedError)
+Beispiel-Test: Worker/Auth/Settings/Telemetrie scheitern an NotImplementedError: TASK-58: noch nicht implementiert (u. a. services/backend/worker.py:142, services/backend/app.py:207, services/backend/telemetry.py:93, services/backend/config.py)
+
+--- AUSGABE (Auszug) ---
+services/backend/worker.py:142: NotImplementedError
+NotImplementedError: TASK-58: noch nicht implementiert
+=========================== short test summary info ============================
+39 failed in 1.75s
