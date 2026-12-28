@@ -1,0 +1,13 @@
+Datum: 2026-12-28
+Git-HEAD: 1c5a9e5 (Branch: feature/TASK-59-restart-backend-auth; Geruest: 571c112; Prover-Tests: 1c5a9e5)
+Befehl: .venv/bin/pytest tests/unit/test_auth_validator.py tests/unit/test_backend_auth.py -q
+Exit-Code: 1
+Erwarteter Zustand: fehlgeschlagen (RED gegen das Geruest mit NotImplementedError; Settings-Defaults bereits aus TASK-58 gruen)
+Beispiel-Test/Auszug:
+
+--- AUSGABE (Auszug) ---
+services/backend/auth.py:255: in validate
+    raise NotImplementedError("TASK-59: noch nicht implementiert")
+E   NotImplementedError: TASK-59: noch nicht implementiert
+=========================== short test summary info ============================
+50 failed, 3 passed in 0.99s
