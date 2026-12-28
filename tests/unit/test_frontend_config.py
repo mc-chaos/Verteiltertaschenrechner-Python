@@ -18,6 +18,7 @@ import os
 from contextlib import AbstractAsyncContextManager
 from types import TracebackType
 from typing import Final
+from urllib.parse import unquote, urlsplit
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 import pytest
@@ -164,6 +165,25 @@ def test_database_dsn_bevorzugt_vollstaendige_dsn() -> None:
     voll = "postgresql://" + "anderer:pw@" + "db2:6000/andere"
     settings = FrontendSettings(db_dsn=voll)
     assert settings.database_dsn() == voll
+
+
+def test_database_dsn_percent_encoded_userinfo() -> None:
+    """F5: Sonderzeichen in User/Passwort werden percent-encoded in die DSN gesetzt."""
+    settings = FrontendSettings(
+        db_host="db",
+        db_port=5432,
+        db_user="app@x",
+        db_password="p@ss" + ":w/rd",
+        db_name="calculator",
+    )
+    dsn = settings.database_dsn()
+    assert dsn == "postgresql://" + "app%40x:p%40ss%3Aw%2Frd@" + "db:5432/calculator"
+    teile = urlsplit(dsn)
+    assert unquote(teile.username or "") == "app@x"
+    assert unquote(teile.password or "") == "p@ss" + ":w/rd"
+    assert teile.hostname == "db"
+    assert teile.port == 5432
+    assert teile.path == "/calculator"
 
 
 def test_seed_accounts_alle_drei_in_reihenfolge() -> None:
