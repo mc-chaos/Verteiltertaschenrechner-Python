@@ -36,8 +36,9 @@ from pydantic import ValidationError
 
 from services.backend.auth import (
     AuthValidatorProtocol,
-    FailClosedAuthValidator,
     InvalidTokenError,
+    JwksAuthValidator,
+    JwksFetcher,
     PermissionDeniedError,
 )
 from services.backend.calc_client import CalculationClientProtocol, HttpCalculationClient
@@ -381,6 +382,7 @@ def create_backend_app(
     meter_provider: MeterProvider | None = None,
     http_client: httpx.AsyncClient | None = None,
     logger: logging.Logger | None = None,
+    jwks_fetcher: JwksFetcher | None = None,
 ) -> FastAPI:
     """Baut die FastAPI-App samt gRPC-Server und Health-Endpunkt.
 
@@ -389,7 +391,10 @@ def create_backend_app(
     Lifespan startet den ``grpc.aio.server()`` auf ``0.0.0.0:<grpc_port>``,
     registriert den Servicer und beendet ihn beim Shutdown nach ``drain()``.
     Fehlende Abhängigkeiten werden aus ``settings`` aufgebaut; injizierte
-    Ressourcen werden beim Shutdown nicht geschlossen.
+    Ressourcen werden beim Shutdown nicht geschlossen. Ohne injizierten
+    ``auth_validator`` wird ein ``JwksAuthValidator`` gegen
+    ``auth_jwks_url``/``auth_issuer`` aus den Einstellungen aufgebaut
+    (fail-closed) und prüft die Tokens selbst gegen die JWKS.
 
     Args:
         settings: Die Prozesskonfiguration; ohne Angabe aus der Umgebung.
@@ -403,13 +408,19 @@ def create_backend_app(
         meter_provider: Optional injizierter ``MeterProvider``.
         http_client: Optional injizierter ``httpx.AsyncClient``.
         logger: Optional injizierter Logger.
+        jwks_fetcher: Optional injizierte JWKS-Abrufquelle für den
+            Standard-``JwksAuthValidator``.
 
     Returns:
         Die konfigurierte ``FastAPI``-Anwendung.
     """
     resolved_settings = settings or BackendSettings.from_env()
     resolved_logger = logger or logging.getLogger(__name__)
-    resolved_auth = auth_validator or FailClosedAuthValidator()
+    resolved_auth = auth_validator or JwksAuthValidator(
+        resolved_settings.auth_jwks_url,
+        resolved_settings.auth_issuer,
+        fetcher=jwks_fetcher,
+    )
     own_tracer = tracer_provider is None
     own_meter = meter_provider is None
     telemetry = create_backend_telemetry(

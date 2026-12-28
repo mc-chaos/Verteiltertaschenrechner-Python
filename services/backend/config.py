@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Final
 
+from services.backend.auth import DEFAULT_AUTH_ISSUER, DEFAULT_AUTH_JWKS_URL
 from services.shared.decimal_math import Operator
 
 DEFAULT_ENDPOINTS: Final[dict[Operator, str]] = {
@@ -198,6 +199,9 @@ class BackendSettings:
         redis_host: Hostname des Redis-Servers (``REDIS_HOST``).
         redis_port: Port des Redis-Servers (``REDIS_PORT``).
         redis_password: Legt das Passwort des Redis-Servers fest (``REDIS_PASSWORD``).
+        auth_jwks_url: JWKS-URL des lokalen Token-Ausstellers
+            (``AUTH_JWKS_URL``).
+        auth_issuer: Erwarteter JWT-Issuer des Tokens (``AUTH_ISSUER``).
         calc_dispatch: Dispatch-Konfiguration für die calcops-Services.
 
     Beispiel:
@@ -221,6 +225,8 @@ class BackendSettings:
     redis_host: str = "mq"
     redis_port: int = 6379
     redis_password: str = ""
+    auth_jwks_url: str = DEFAULT_AUTH_JWKS_URL
+    auth_issuer: str = DEFAULT_AUTH_ISSUER
     calc_dispatch: CalcDispatchSettings = field(
         default_factory=lambda: CalcDispatchSettings(
             endpoints=dict(DEFAULT_ENDPOINTS), max_attempts=DEFAULT_MAX_ATTEMPTS
@@ -238,8 +244,11 @@ class BackendSettings:
         ``WORKER_MAX_PENDING`` (Standard ``128``), ``POSTGRES_HOST``,
         ``POSTGRES_PORT``, ``POSTGRES_USER``, ``POSTGRES_PASSWORD``,
         ``POSTGRES_DB``, ``POSTGRES_MIN_POOL_SIZE``,
-        ``POSTGRES_MAX_POOL_SIZE``, ``REDIS_HOST``, ``REDIS_PORT`` und
-        ``REDIS_PASSWORD``. Leere Strings werden wie fehlende Werte behandelt.
+        ``POSTGRES_MAX_POOL_SIZE``, ``REDIS_HOST``, ``REDIS_PORT``,
+        ``REDIS_PASSWORD``, ``AUTH_JWKS_URL`` (Standard
+        ``http://frontend:8000/auth/jwks``) und ``AUTH_ISSUER`` (Standard
+        ``http://frontend:8000``). Leere Strings werden wie fehlende Werte
+        behandelt.
         Die Dispatch-Konfiguration wird über ``CalcDispatchSettings.from_env()``
         gelesen. Ungültige Ganzzahlen oder Werte außerhalb des Bereichs lösen
         einen ``ValueError`` mit einer deutschen Meldung aus, die den
@@ -277,6 +286,8 @@ class BackendSettings:
         redis_host = os.environ.get("REDIS_HOST") or "mq"
         redis_port = _parse_port(os.environ.get("REDIS_PORT"), "REDIS_PORT", 6379)
         mq_pw = os.environ.get("REDIS_PASSWORD") or ""
+        auth_jwks_url = os.environ.get("AUTH_JWKS_URL") or DEFAULT_AUTH_JWKS_URL
+        auth_issuer = os.environ.get("AUTH_ISSUER") or DEFAULT_AUTH_ISSUER
         calc_dispatch = CalcDispatchSettings.from_env()
         return cls(
             service_name=service_name,
@@ -294,5 +305,7 @@ class BackendSettings:
             redis_host=redis_host,
             redis_port=redis_port,
             redis_password=mq_pw,
+            auth_jwks_url=auth_jwks_url,
+            auth_issuer=auth_issuer,
             calc_dispatch=calc_dispatch,
         )

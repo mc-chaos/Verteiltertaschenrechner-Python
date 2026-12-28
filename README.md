@@ -29,8 +29,9 @@ Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, 
 > TASK-58 ergänzt die Backend-App (`services/backend/app.py`) mit
 > `GET /healthz` und gRPC-Servicer sowie Worker, Telemetrie und den
 > injizierbaren Auth-Validator (`services/backend/worker.py`,
-> `telemetry.py`, `auth.py`). Die Authentifizierung bleibt bis TASK-59
-> standardmäßig fail-closed; Stack-Integration und übrige Komponenten folgen.
+> `telemetry.py`, `auth.py`). TASK-59 ergänzt den Backend-Standardvalidator,
+> der Dienst-Tokens gegen die JWKS prüft. Details stehen in
+> [`docs/auth.md`](docs/auth.md).
 
 ## Architektur in einem Satz
 
