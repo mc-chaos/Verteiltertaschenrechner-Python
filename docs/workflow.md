@@ -163,13 +163,13 @@ Details und Prüfungen: [`quality.md`](quality.md).
 Die folgende Tabelle ist für dieses Projekt verbindlich und die kanonische
 Rollen-Tabelle: Der Commit-Hook
 `.githooks/hooks/commit-msg/060-role-write-scope` setzt sie technisch durch. Die
-Berechtigungen der Agenten in `.opencode/oh-my-opencode-slim.json` sind die
-Laufzeit-Sicht davon und dürfen bewusst enger oder breiter sein; Abweichungen
+Laufzeit-Sicht liegt in `opencode.jsonc` unter
+`agents.<id>.permissions` und darf bewusst enger oder breiter sein; Abweichungen
 werden in diesem Abschnitt dokumentiert.
 
 | Rolle | Schreibrecht | Agent |
 | --- | --- | --- |
-| `orchestrator` | `AGENTS.md` | `orchestrator` |
+| `orchestrator` | `AGENTS.md`, `backlog/` | `orchestrator` |
 | `governance` | `docs/`, `README.md`, `CHANGELOG.md`, `.agents/`, `CLAUDE.md`, `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/CODEOWNERS` | `chronicler`, `documenter` |
 | `smith` | `services/`, `pyproject.toml`, `uv.lock` | `smith` |
 | `prover` | `tests/` | `prover` |
@@ -179,23 +179,32 @@ werden in diesem Abschnitt dokumentiert.
 
 - Jeder Commit trägt einen `Role:`-Trailer; der Hook
   `.githooks/hooks/commit-msg/060-role-write-scope` prüft ihn.
-- Tabelle und Commit-Hook nennen dieselbe Pfadmenge: Die Tabelle ist die Quelle
-  der Wahrheit, der Hook setzt sie durch.
+- Der `orchestrator` darf `backlog …`, `scripts/backlog.sh …` und `git log`
+  ausführen und den Backlog ausschließlich über die CLI pflegen. Direkte
+  `edit`-/`write`-/`apply_patch`-Zugriffe auf `backlog/` sind gesperrt.
+  `backlog/` in Tabelle und Hook bezeichnet die Commit-Pfadmenge für diese
+  CLI-Änderungen; sie umfasst für den `orchestrator` `AGENTS.md` und `backlog/`.
+- Für Backlog-Aufrufe außerhalb der Git-Wurzel und aus der
+  Orchestrator-Sitzung ist `scripts/backlog.sh` Pflicht. Der Wrapper wechselt
+  in die Git-Wurzel, bevor er die Backlog-CLI aufruft.
+- Tabelle und Commit-Hook nennen dieselbe Pfadmenge: Für den `orchestrator`
+  führen beide `AGENTS.md` und `backlog/`; die Tabelle ist die Quelle der
+  Wahrheit, der Hook setzt sie durch.
 - Die Beispiel-Vorlage der Umgebungsdatei ist derzeit nicht im Repository
   versioniert (versioniert ist `config/env-template` unter `config/`); deshalb
   führt der Hook sie nicht. Die Laufzeit-Berechtigungen in
-  `.opencode/oh-my-opencode-slim.json` erlauben dem `warden` weiterhin jede
-  `*.example`-Datei; bei künftiger Versionierung wird der Eintrag in Tabelle und
-  Hook ergänzt.
+  `opencode.jsonc` (`agents.warden.permissions`) erlauben dem `warden` weiterhin
+  jede `*.example`-Datei; bei künftiger Versionierung wird der Eintrag in
+  Tabelle und Hook ergänzt.
 - Die echte lokale Secrets-Datei bleibt git-ignoriert und ist für Agenten
   read-denied.
 - `.opencode/` gehört `warden`, weil die projektlokale oh-my-opencode-Konfiguration
   dort versioniert wird.
 - Offene Abweichungen zwischen Hook und Laufzeit-Sicht:
-  - `.opencode`-`warden` darf zusätzlich `.github/**` schreiben (der Hook nur
+  - Der Laufzeit-`warden` darf zusätzlich `.github/**` schreiben (der Hook nur
     `.github/workflows/` und `.github/dependabot.yml`) sowie `services/db/**`
     und `services/otel/**`, die der Hook für `warden` nicht kennt.
-  - `.opencode`-`smith` darf mehr als der Hook: neben `services/`,
+  - Der Laufzeit-`smith` darf mehr als der Hook: neben `services/`,
     `pyproject.toml` und `uv.lock` auch `src/`, `crates/`, `Cargo.toml`,
     `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`,
     `tsconfig.*.json`, `eslint.config.js` und `.prettierrc.json`.
@@ -206,13 +215,17 @@ Die Schreibhoheit wird durch die Werkzeuge `edit`/`write` und den Commit-Hook
 durchgesetzt, nicht durch `bash`. `bash` ist deshalb eine eigene Grenze, die
 separat gehärtet wird.
 
-Alle Rollen-Blöcke in `.opencode/oh-my-opencode-slim.json` – `orchestrator`,
-`judge`, `prover`, `smith` und `warden` – nutzen Default-Deny mit Allowlist
-(`"*": "deny"` plus Allows).
+Die nativen Agenten-Permissions in `opencode.jsonc`
+(`agents.<id>.permissions`) für `orchestrator`, `judge`, `prover`, `smith` und
+`warden` nutzen Default-Deny mit gezielten Allows.
 
 Voraussetzung war ein Host-Reload: Vor dem Reload sperrte die
 Default-Deny-Struktur in Subagenten-Sitzungen alle Shell-Kommandos; nach dem
 Reload funktionieren die erlaubten Kommandos.
+
+Für den `orchestrator` umfasst die Bash-Allowlist `backlog …`,
+`scripts/backlog.sh …` und `git log`; Backlog-Pflege erfolgt dabei nur über
+die CLI, nicht durch direkte Dateizugriffe auf `backlog/`.
 
 Probes (belegt):
 

@@ -6,6 +6,7 @@
 
 import asyncio
 import re
+import ssl
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, cast, runtime_checkable
 
@@ -35,13 +36,17 @@ def build_otel_http_client(
 
     Args:
         timeout: Zeitlimit in Sekunden für alle Requests.
-        ca_cert_file: CA-Datei für TLS; ``None`` nutzt die HTTPX-Voreinstellung.
+        ca_cert_file: CA-Datei für TLS; wird als prüfender ``ssl.SSLContext``
+            geladen. ``None`` oder leer nutzt die HTTPX-Voreinstellung.
 
     Returns:
         Ein nicht verbundener ``httpx.AsyncClient``.
     """
     if ca_cert_file:
-        return httpx.AsyncClient(timeout=timeout, verify=ca_cert_file)
+        return httpx.AsyncClient(
+            timeout=timeout,
+            verify=ssl.create_default_context(cafile=ca_cert_file),
+        )
     return httpx.AsyncClient(timeout=timeout, verify=True)
 
 

@@ -87,7 +87,7 @@ fi
 role_paths=()
 case "$role" in
 orchestrator)
-  role_paths=(AGENTS.md)
+  role_paths=(AGENTS.md backlog/)
   ;;
 governance)
   role_paths=(docs/ README.md CHANGELOG.md .agents/ CLAUDE.md LICENSE SECURITY.md CONTRIBUTING.md CODE_OF_CONDUCT.md .github/ISSUE_TEMPLATE/ .github/pull_request_template.md .github/CODEOWNERS)
@@ -100,8 +100,7 @@ prover)
   ;;
 judge)
   # Gate-Rolle: schreibt nur ihr Vote-File, Quelle ist die
-  # Agenten-Config (.opencode/oh-my-opencode-slim.json). Noch nicht in
-  # docs/workflow.md Abschnitt 7 eingetragen.
+  # Agenten-Config (opencode.jsonc, agents.judge.permissions).
   role_paths=(review/judge/)
   ;;
 warden)

@@ -75,8 +75,8 @@ if [ -n "${VENV_DIR}" ] && [ -x "${python_bin}" ]; then
     bad "Interpreter ist '${py_version}', erwartet wird 3.12."
   fi
 
-  if "${python_bin}" -c 'import fastapi, uvicorn, pydantic, httpx, defusedxml, asyncpg, redis, opentelemetry.sdk' >/dev/null 2>&1; then
-    ok "Kernabhaengigkeiten importierbar (fastapi, uvicorn, pydantic, httpx, defusedxml, asyncpg, redis, opentelemetry)."
+  if "${python_bin}" -c 'import fastapi, uvicorn, pydantic, httpx, asyncpg, redis, opentelemetry.sdk' >/dev/null 2>&1; then
+    ok "Kernabhaengigkeiten importierbar (fastapi, uvicorn, pydantic, httpx, asyncpg, redis, opentelemetry)."
   else
     bad "Mindestens eine Kernabhaengigkeit fehlt im .venv (uv sync ausfuehren)."
   fi

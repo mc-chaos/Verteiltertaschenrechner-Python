@@ -2,23 +2,29 @@
 
 Aufgaben leben in `backlog/tasks/` und werden ausschließlich über die
 `backlog`-CLI gepflegt. `AGENTS.md` verweist nur auf diese Dokumentation.
+Für Aufrufe außerhalb der Git-Wurzel und aus der Orchestrator-Sitzung ist der
+Wrapper `scripts/backlog.sh` Pflicht; er wechselt in die Git-Wurzel.
 
 ## Grundbefehle
 
 ```bash
 # Aufgabenliste anzeigen
-backlog task list --plain
+scripts/backlog.sh task list --plain
 
 # Aufgabe ansehen
-backlog task view TASK-1
+scripts/backlog.sh task view TASK-1
 
 # Neue Aufgabe anlegen
-backlog task create "Kurzer Titel" -d "Kontext, Ergebnis und Abnahmekriterien"
+scripts/backlog.sh task create "Kurzer Titel" -d "Kontext, Ergebnis und Abnahmekriterien"
 
 # Status ändern
-backlog task edit TASK-1 -s "In Progress"
-backlog task edit TASK-1 -s "Done"
+scripts/backlog.sh task edit TASK-1 -s "In Progress"
+scripts/backlog.sh task edit TASK-1 -s "Done"
 ```
+
+Der Orchestrator darf den Backlog selbst lesen und pflegen: Aufgaben anlegen,
+bearbeiten und ihren Status setzen – ausschließlich über `backlog` bzw.
+`scripts/backlog.sh`. Direkte Dateibearbeitung unter `backlog/` ist gesperrt.
 
 ## Status
 
