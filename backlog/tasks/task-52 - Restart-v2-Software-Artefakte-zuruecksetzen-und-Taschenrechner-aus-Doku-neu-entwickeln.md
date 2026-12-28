@@ -6,9 +6,9 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-12-28T14:44:42Z'
-updated_date: '2026-12-28T16:16:35Z'
+updated_date: '2026-12-28T16:45:49Z'
 field_updated_at:
-  content: '2026-12-28T16:16:35.765Z'
+  content: '2026-12-28T16:45:49.000Z'
 labels: []
 dependencies: []
 priority: high
@@ -48,4 +48,6 @@ Phase 1: Reset-Branch/Worktree, Bestandsanalyse und Klassifikation, Software-Art
 Reset-Phase abgeschlossen: Commits 44662ec, 6cf7735, 60bd949, 43bc839, 801fd8c, 3416736 auf Basis 465f568; PR #29, Merge 77de3ea. 132 Dateien geaendert (+85/-31053), 119 Software-/Stack-/Testdateien entfernt (services/**, Software-Tests, podman-compose.yml, .dockerignore, 7 Betriebsskripte); Doku/ADRs/PDRs/AGENTS/Workflow/Backlog erhalten. Gates 13/13 Exit 0; Sync 0/0. Phase 2: TASK-54 (Decimal-Kern + CalcOps-Service) umgesetzt und gemergt: Commits bfc8103..f2857f7, PR #31, Merge 547db62; 110 Unit-Tests gruen, 13/13 Gates, Sync 0/0. Weitere Inkremente (Backend/gRPC, Frontend/WebUI, Auth, Observability/Stack) folgen.
 
 Phase 2b: TASK-55 (Backend-CalcClient/Dispatch) umgesetzt und gemergt: Commits b6df754..46349dc, PR #34, Merge 9b6bdb4. services/backend/config.py (CalcDispatchSettings.from_env) und services/backend/calc_client.py (HttpCalculationClient mit Timeouts 0.4/0.8/0.8/0.4 s, asyncio.timeout 1.2 s, Backoff 0.15/0.4 s, Retry Transport/Timeout/5xx, kein 4xx-Retry); 29 neue Tests, gesamt 139 passed; 13/13 Gates Exit 0; RED-Nachweis docs/nachweise/task-55-red.txt. httpx-Instrumentierung (Spec 4.4) folgt im Backend-App-Inkrement. Weitere Inkremente: Backend-App/gRPC/DB/MQ (inkl. Worker-Fehlerabbildung, Span calculator.dispatch, httpx-Instrumentierung), Frontend/WebUI, Auth, Observability/Stack.
+
+Phase 2c: TASK-56 (Shared-Modelle und gRPC-Proto-Vertrag) umgesetzt und gemergt: Commits 2e7802e..32817ea, PR #37, Merge cb4cc40. services/shared/proto/calculator.proto + eingecheckte Stubs (calculator_pb2.py, calculator_pb2_grpc.py), services/shared/models.py (SubmitCalculationCommand), Abhaengigkeiten grpcio/protobuf/pydantic + grpcio-tools (dev); 48 neue Tests, gesamt 187 passed; 13/13 Gates; RED-Nachweis docs/nachweise/task-56-red.txt. Naechste Backend-Tasks: TASK-57 (DB/MQ), TASK-58 (App/gRPC/Worker/OTel), TASK-59 (Auth/JWKS). Danach Frontend/WebUI, Observability/Stack.
 <!-- SECTION:NOTES:END -->
