@@ -1,0 +1,37 @@
+---
+id: TASK-53
+title: >-
+  opencode.jsonc: Leserechte auf _tpl_Project mit Schreib-Denies fuer alle
+  Agenten ergaenzen
+status: In Progress
+assignee: []
+created_date: '2026-12-28T14:44:46Z'
+labels: []
+dependencies: []
+priority: high
+type: chore
+ordinal: 214000
+workflow_history:
+  - at: '2026-12-28T14:44:46Z'
+    status: In Progress
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Workroot TASK-4; menschliche Freigabe der Permission-Muster liegt vor. In opencode.jsonc unter agents.<id>.permissions am ENDE jeder Agentenliste (letzte Regel gewinnt) fuer alle vorhandenen Agenten (inkl. documenter/chronicler) vier Regeln anhaengen: external_directory allow ~/opencode/opencode-slim-test/_tpl_Project/*; edit deny ~/opencode/opencode-slim-test/_tpl_Project/*; write deny ~/opencode/opencode-slim-test/_tpl_Project/*; apply_patch deny ~/opencode/opencode-slim-test/_tpl_Project/*. Nur dieses Projekt, _tpl_Project nicht anfassen; read-/Umgebungsdatei-Regeln und Shell-Regeln unveraendert. Reload-Gate beachten (keine Aussage zur Laufzeitverfuegbarkeit vor bestaetigtem Host-Reload).
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Vier freigegebene Regeln am Ende jeder Agenten-Permissionsliste aller vorhandenen Agenten in opencode.jsonc angehaengt; read-/Umgebungsdatei- und Shell-Regeln unveraendert
+- [ ] #2 opencode.jsonc valide (JSONC/Doctor) und Gates gruen; Diff enthaelt nur die freigegebenen Regelergaenzungen
+- [ ] #3 Umsetzung per Worktree/Branch, PR/CI und Merge --no-ff; Sync 0/0 vor Beginn und Ende
+- [ ] #4 Rueckmeldung an Workroot mit PR/Merge, Sync 0/0, Beleg fuer Regelposition/Validierung und Reload-Gate-Hinweis
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Worktree/Branch feature/TASK-53-tpl-read anlegen. 2. Warden-Lane ergaenzt die vier Regeln am Ende aller Agenten-Permissionslisten (inkl. documenter/chronicler), JSONC validieren, doctor/Gates pruefen. 3. PR/CI/Merge, Worktree/Branch aufraeumen, Backlog Done, Sync 0/0, Workroot-Bericht.
+<!-- SECTION:PLAN:END -->
