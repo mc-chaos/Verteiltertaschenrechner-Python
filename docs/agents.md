@@ -81,9 +81,13 @@ Default-Deny mit gezielten Allows; die Details, Proben und die
 Validierungsmatrix stehen in
 [workflow.md, Abschnitt Bash als Grenze der Schreibhoheit](workflow.md#bash-als-grenze-der-schreibhoheit).
 
-- Der Orchestrator hat eine eingeschränkte Shell: Erlaubt sind `backlog …`,
-  `scripts/backlog.sh …` und `git log`; für `backlog/` ist die CLI der einzige
-  Schreibweg.
+- Der Orchestrator hat eine eingeschränkte Shell: Erlaubt sind die
+  Git-Befehle `git worktree`, `git merge`, `git branch`, `git status`,
+  `git log`, `git diff`, `git show`, `git rev-parse` und `git ls-files` sowie
+  die Backlog-CLI (`backlog …`, `scripts/backlog.sh …`); für `backlog/` ist
+  die CLI der einzige Schreibweg. Dateiänderungen, Commits, Pushes und
+  Merge-Aufräumarbeiten delegiert er an die zuständige Lane (Details:
+  [workflow.md](workflow.md)).
 - Prüfende Rollen wie `judge` und `prover` dürfen lesen und prüfen, aber nicht
   committen; `smith` darf weder stagen noch committen.
 - Die Schreibhoheit wird durch die Werkzeuge `edit`/`write` und den
@@ -117,7 +121,8 @@ Quellen dieses Katalogs sind die Konfiguration in
 [workflow.md](workflow.md). Die pro-Agent-Permissions stehen nicht in dieser
 Datei, sondern nativ in `opencode.jsonc` unter `agents.<id>.permissions`.
 Vollständige native Permission-Blöcke sind dort derzeit für `judge`,
-`orchestrator`, `prover`, `smith` und `warden` hinterlegt.
+`orchestrator`, `prover`, `smith`, `warden`, `documenter` und `chronicler`
+hinterlegt.
 
 | Agent | Aufgabe | Einsatz | Rückgabe/Votum |
 | --- | --- | --- | --- |

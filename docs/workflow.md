@@ -196,9 +196,11 @@ werden in diesem Abschnitt dokumentiert.
 
 - Jeder Commit trägt einen `Role:`-Trailer; der Hook
   `.githooks/hooks/commit-msg/060-role-write-scope` prüft ihn.
-- Der `orchestrator` darf `backlog …`, `scripts/backlog.sh …` und `git log`
-  ausführen und den Backlog ausschließlich über die CLI pflegen. Direkte
-  `edit`-/`write`-/`apply_patch`-Zugriffe auf `backlog/` sind gesperrt.
+- Der `orchestrator` darf die im Abschnitt „Bash als Grenze der Schreibhoheit“
+  dokumentierten Git-Befehle und die Backlog-CLI (`backlog …`,
+  `scripts/backlog.sh …`) ausführen und den Backlog ausschließlich über die
+  CLI pflegen. Direkte `edit`-/`write`-/`apply_patch`-Zugriffe auf `backlog/`
+  sind gesperrt.
   `backlog/` in Tabelle und Hook bezeichnet die Commit-Pfadmenge für diese
   CLI-Änderungen; sie umfasst für den `orchestrator` `AGENTS.md` und `backlog/`.
 - Für Backlog-Aufrufe außerhalb des Haupt-Checkouts und aus der
@@ -242,9 +244,22 @@ Voraussetzung war ein Host-Reload: Vor dem Reload sperrte die
 Default-Deny-Struktur in Subagenten-Sitzungen alle Shell-Kommandos; nach dem
 Reload funktionieren die erlaubten Kommandos.
 
-Für den `orchestrator` umfasst die Bash-Allowlist `backlog …`,
-`scripts/backlog.sh …` und `git log`; Backlog-Pflege erfolgt dabei nur über
-die CLI, nicht durch direkte Dateizugriffe auf `backlog/`.
+Für den `orchestrator` umfasst die `bash`-Allowlist im Block `orchestrator`
+von `opencode.jsonc`:
+
+- **Git:** `git worktree`, `git merge`, `git branch`, `git status`,
+  `git log`, `git diff`, `git show`, `git rev-parse`, `git ls-files`.
+- **Backlog-CLI:** `backlog task list`, `backlog task view`,
+  `backlog milestone list`, `backlog …` und `scripts/backlog.sh …`.
+
+Alle übrigen `bash`-Kommandos sind Default-Deny. Die `shell`-Regeln desselben
+Blocks nennen zusätzlich das allgemeine Muster `*git *` sowie `backlog *`,
+`*backlog.sh*` und `git log*`. Unabhängig von diesen technischen Mustern gilt
+die Prozessregel: Dateiänderungen, Commits, Pushes und die Aufräumarbeiten
+nach dem Merge (Worktree entfernen, `git worktree prune`, Branch löschen)
+delegiert der Orchestrator an die zuständige Lane; direkt führt er nur die
+freigegebenen Befehle aus. Backlog-Pflege erfolgt nur über die CLI, nicht
+durch direkte Dateizugriffe auf `backlog/`.
 
 Probes (belegt):
 
@@ -282,13 +297,16 @@ Praktischer Befund aus einem echten Gate-Lauf (TASK-34.12, PASS):
 
 Die Muster sind Textvergleiche auf dem Kommando-String; ein Deny greift nur,
 wenn das Muster im Kommando vorkommt. Die Matrix beschreibt daher das
-erwartete Verhalten (Muster-Matching). Die empirische Prüfung erfolgt in einer
-neu gestarteten Sitzung mit der geänderten Konfiguration.
+erwartete Verhalten (Muster-Matching) der `bash`-Allowlist; die empirische
+Prüfung erfolgt in einer neu gestarteten Sitzung mit der geänderten
+Konfiguration.
 
 | Kommando | erwartet |
 | --- | --- |
-| `git status`, `git log`, `git diff` | allow |
-| `git commit -m x` | deny |
+| `git status`, `git log`, `git diff`, `git show`, `git rev-parse`, `git ls-files` | allow |
+| `git worktree list`, `git branch --list`, `git merge --no-ff x` | allow |
+| `backlog task list --plain`, `backlog milestone list --plain`, `scripts/backlog.sh task view x` | allow |
+| `git commit -m x`, `git add x`, `git push`, `git checkout x`, `rm x` | deny |
 | `cd . && git commit -m x` | deny |
 | `git -C . commit -m x` | deny |
 | `git -c core.pager=cat commit -m x` | deny |

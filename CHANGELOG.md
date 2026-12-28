@@ -9,6 +9,16 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Abgleich mit `_tpl_Project` (TASK-51): `AGENTS.md` an die Template-Struktur
+  angeglichen (Abschnitte 0–6 mit deutschen Abschnittsüberschriften,
+  Rechte- und Schreibhoheitsregeln, Backlog- und Worktree-Regeln,
+  E2-Sync-/Push-Regel, Python-/uv-/Podman-Projektbezug, Projektstart-Marker,
+  Gates inklusive Skill-Review und Dokumentations-Checks). Die
+  Orchestrator-Rechtebeschreibung in `AGENTS.md`, `docs/workflow.md` und
+  `docs/agents.md` ist an die native Allowlist in `opencode.jsonc`
+  angeglichen; TASK-50-Referenzen (`docs/skills-review.md`, `CLAUDE.md`,
+  `.opencode/plugins/bus-watcher/`) sind eingearbeitet.
+
 - Abgleich mit `_tpl_Project` (TASK-50): 73 fehlende Template-Skills nach
   `.agents/skills/` übernommen und die fehlende `LICENSE` von
   `secrets-management` ergänzt (88 Skills, 84 Lock-Einträge). Neues
