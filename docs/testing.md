@@ -147,11 +147,12 @@ Das Projekt verwendet folgende Werkzeuge und Befehle:
   `assert`-Anweisungen; in Robot Framework eingebaute Assertions.
 - **Runner-Befehle:**
   - Unit-Tests: `.venv/bin/pytest tests/unit -v`
-  - Integrationstests: `.venv/bin/pytest tests/integration -v`
-  - E2E: `scripts/run-e2e.sh`
-  - Robot (optional): `scripts/run-robot.sh`
-  - Shell-Tests: `bats tests/unit/test_doctor_and_hooks.bats` und
-    `bats tests/unit/test_stack_up_secrets.bats`
+  - Shell-Tests: `bats tests/unit/pre-commit-main-guard.bats
+    tests/unit/autohook.bats tests/unit/test_doctor_and_hooks.bats
+    tests/unit/test_clean_tmp.bats`
+  - Hinweis: Integrationstests, E2E (`scripts/run-e2e.sh`) und Robot
+    (`scripts/run-robot.sh`) entfallen mit dem Restart-v2-Reset (TASK-52) und
+    werden beim Neuaufbau ergänzt.
 - **Befehl für Hook oder CI:** Der `pre-commit`-Hook führt `ruff check`,
   `ruff format --check`, `pyright`, `shellcheck`, `taplo`, `yamllint` und die
   JSON-Syntaxprüfung aus; `pytest`, `bats` und `scripts/doctor.sh` stehen in

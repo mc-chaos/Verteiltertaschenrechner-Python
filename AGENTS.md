@@ -862,7 +862,7 @@ Jede Zeile ist maschinell entscheidbar:
   ohne Befund.
 - `taplo check pyproject.toml uv.toml` und `yamllint .` ohne Befund.
 - `bats tests/unit/pre-commit-main-guard.bats tests/unit/autohook.bats
-  tests/unit/test_doctor_and_hooks.bats tests/unit/test_stack_up_secrets.bats`
+  tests/unit/test_doctor_and_hooks.bats tests/unit/test_clean_tmp.bats`
   grün.
 - `python3 -m json.tool` für jede geänderte JSON-Konfiguration.
 - `bash scripts/doctor.sh` endet mit Exit `0` (keine Fehler),
@@ -931,7 +931,8 @@ uv sync
 shellcheck scripts/*.sh scripts/lib/*.sh .githooks/autohook.sh .githooks/hooks/*/*
 taplo check pyproject.toml uv.toml
 yamllint .
-bats tests/unit/test_doctor_and_hooks.bats
+bats tests/unit/pre-commit-main-guard.bats tests/unit/autohook.bats \
+  tests/unit/test_doctor_and_hooks.bats tests/unit/test_clean_tmp.bats
 bash scripts/check-docs.sh --strict
 bash scripts/skills-review-check.sh --strict
 ```

@@ -186,11 +186,6 @@ if [ -n "$VENV_DIR" ]; then
     fail "Interpreter ist '${py_version}', erwartet wird 3.12."
   fi
 
-  if "${python_bin}" -c 'import fastapi, uvicorn, pydantic, httpx, asyncpg, redis, opentelemetry.sdk' >/dev/null 2>&1; then
-    ok "Kernabhaengigkeiten importierbar (fastapi, uvicorn, pydantic, httpx, asyncpg, redis, opentelemetry)."
-  else
-    fail "Mindestens eine Kernabhaengigkeit fehlt im .venv (uv sync ausfuehren)."
-  fi
 else
   fail ".venv fehlt oder ist nicht ausfuehrbar (geprueft: ${repo_root}/.venv und ${MAIN_ROOT}/.venv; uv venv + uv sync ausfuehren oder 'ln -s ../../.venv .venv' im Worktree anlegen)."
 fi
@@ -215,7 +210,7 @@ else
 fi
 
 section "Projektkonfiguration"
-for file in pyproject.toml uv.lock uv.toml .gitignore .editorconfig config/env-template podman-compose.yml; do
+for file in pyproject.toml uv.lock uv.toml .gitignore .editorconfig config/env-template; do
   if [ -f "${repo_root}/${file}" ]; then
     ok "${file}"
   else
@@ -364,7 +359,7 @@ else
 fi
 
 section "Werkzeuge"
-for tool in shellcheck ruff pyright taplo yamllint bats podman podman-compose uv; do
+for tool in shellcheck ruff pyright taplo yamllint bats uv; do
   if tool_path="$(resolve_tool "${tool}")"; then
     ok "${tool} (${tool_path})"
   else
