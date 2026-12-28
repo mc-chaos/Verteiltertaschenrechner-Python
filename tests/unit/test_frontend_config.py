@@ -3,13 +3,14 @@
 # Testing: pytest tests/unit/test_frontend_config.py
 # Frameworks: ruff, pytest
 
-"""Unit-Tests für die Frontend-Konfiguration und das Rate-Limiting (TASK-60).
+"""Unit-Tests für die Frontend-Konfiguration und das Rate-Limiting (TASK-60/61).
 
 Geprüft werden FrontendSettings.from_env (Defaults, Overrides, leere Werte,
 ungültige Ganzzahlen mit exakter deutscher Meldung), database_dsn,
 seed_accounts, resolve_client_address sowie Login- und Mint-Rate-Limiter mit
-injizierbarer Uhr. Die Test-IPs stammen aus den Dokumentationsnetzen
-TEST-NET-1/TEST-NET-3 und sind keine echten Adressen.
+injizierbarer Uhr; TASK-61 ergänzt die gRPC-, Redis- und OTel-Parameter. Die
+Test-IPs stammen aus den Dokumentationsnetzen TEST-NET-1/TEST-NET-3 und sind
+keine echten Adressen.
 """
 
 from __future__ import annotations
@@ -397,3 +398,149 @@ async def test_pool_bau_nutzt_vollstaendige_dsn(monkeypatch: pytest.MonkeyPatch)
     assert len(fake.aufrufe) == 1
     assert fake.aufrufe[0].get("dsn") == settings.database_dsn()
     assert fake.pool.geschlossen is True
+
+
+def test_from_env_neue_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-61: Defaults für gRPC, Redis und OTel gelten in leerer Umgebung."""
+    monkeypatch.setattr(os, "environ", {})
+    settings = FrontendSettings.from_env()
+    assert settings.backend_grpc_target == "backend:50051"
+    assert settings.grpc_timeout_seconds == 2.0
+    assert settings.mq_timeout_ms == 5000
+    assert settings.redis_url is None
+    assert settings.redis_host == "mq"
+    assert settings.redis_port == 6379
+    assert settings.redis_password == ""
+    assert settings.redis_max_connections >= 32
+    assert settings.otel_traces_url == "https://otel-collector:4318/v1/traces"
+    assert settings.otel_metrics_url == "https://otel-collector:4318/v1/metrics"
+    assert settings.otel_logs_url == "https://otel-collector:4318/v1/logs"
+    assert settings.otlp_ca_cert_file is None
+    assert settings.otel_request_timeout_seconds == 5.0
+    assert settings.otel_max_payload_bytes == 262144
+
+
+def test_from_env_neue_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-61: gesetzte Variablen überschreiben die gRPC-/Redis-/OTel-Defaults."""
+    werte = {
+        "BACKEND_GRPC_TARGET": "backend-intern:50052",
+        "GRPC_TIMEOUT": "3.5",
+        "MQ_TIMEOUT_MS": "250",
+        "REDIS_URL": "redis://:" + "rd-pw@" + "mq:6379/0",
+        "REDIS_HOST": "mq-intern",
+        "REDIS_PORT": "6380",
+        "REDIS_PASSWORD": "rd-pw",
+        "REDIS_MAX_CONNECTIONS": "64",
+        "OTEL_TRACES_URL": "https://collector.test:4318/v1/traces",
+        "OTEL_METRICS_EXPORT_URL": "https://collector.test:4318/v1/metrics",
+        "OTEL_LOGS_EXPORT_URL": "https://collector.test:4318/v1/logs",
+        "OTLP_CA_CERT_FILE": "/certs/ca.crt",
+        "OTEL_REQUEST_TIMEOUT": "7.5",
+        "OTEL_MAX_PAYLOAD_BYTES": "1024",
+    }
+    monkeypatch.setattr(os, "environ", werte)
+    settings = FrontendSettings.from_env()
+    assert settings.backend_grpc_target == "backend-intern:50052"
+    assert settings.grpc_timeout_seconds == 3.5
+    assert settings.mq_timeout_ms == 250
+    assert settings.redis_url == "redis://:" + "rd-pw@" + "mq:6379/0"
+    assert settings.redis_host == "mq-intern"
+    assert settings.redis_port == 6380
+    assert settings.redis_password == "rd-pw"
+    assert settings.redis_max_connections == 64
+    assert settings.otel_traces_url == "https://collector.test:4318/v1/traces"
+    assert settings.otel_metrics_url == "https://collector.test:4318/v1/metrics"
+    assert settings.otel_logs_url == "https://collector.test:4318/v1/logs"
+    assert settings.otlp_ca_cert_file == "/certs/ca.crt"
+    assert settings.otel_request_timeout_seconds == 7.5
+    assert settings.otel_max_payload_bytes == 1024
+
+
+def test_from_env_neue_leere_werte_wie_fehlend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-61: leere Strings gelten wie fehlende Werte (Defaults beziehungsweise None)."""
+    leere = {
+        name: ""
+        for name in (
+            "BACKEND_GRPC_TARGET",
+            "GRPC_TIMEOUT",
+            "MQ_TIMEOUT_MS",
+            "REDIS_URL",
+            "REDIS_HOST",
+            "REDIS_PORT",
+            "REDIS_PASSWORD",
+            "REDIS_MAX_CONNECTIONS",
+            "OTEL_TRACES_URL",
+            "OTEL_METRICS_EXPORT_URL",
+            "OTEL_LOGS_EXPORT_URL",
+            "OTLP_CA_CERT_FILE",
+            "OTEL_REQUEST_TIMEOUT",
+            "OTEL_MAX_PAYLOAD_BYTES",
+        )
+    }
+    monkeypatch.setattr(os, "environ", leere)
+    settings = FrontendSettings.from_env()
+    assert settings.backend_grpc_target == "backend:50051"
+    assert settings.grpc_timeout_seconds == 2.0
+    assert settings.mq_timeout_ms == 5000
+    assert settings.redis_url is None
+    assert settings.redis_host == "mq"
+    assert settings.redis_port == 6379
+    assert settings.redis_password == ""
+    assert settings.redis_max_connections >= 32
+    assert settings.otel_traces_url == "https://otel-collector:4318/v1/traces"
+    assert settings.otel_metrics_url == "https://otel-collector:4318/v1/metrics"
+    assert settings.otel_logs_url == "https://otel-collector:4318/v1/logs"
+    assert settings.otlp_ca_cert_file is None
+    assert settings.otel_request_timeout_seconds == 5.0
+    assert settings.otel_max_payload_bytes == 262144
+
+
+@pytest.mark.parametrize(
+    "roh", ["abc", "0", "65536", "-1"], ids=["text", "null", "zu-gross", "negativ"]
+)
+def test_from_env_ungueltiger_redis_port(monkeypatch: pytest.MonkeyPatch, roh: str) -> None:
+    """Ungültige REDIS_PORT-Werte lösen ValueError mit exakter deutscher Meldung aus."""
+    monkeypatch.setattr(os, "environ", {"REDIS_PORT": roh})
+    with pytest.raises(ValueError) as excinfo:
+        FrontendSettings.from_env()
+    assert str(excinfo.value) == "REDIS_PORT muss eine Ganzzahl von 1 bis 65535 sein."
+
+
+@pytest.mark.parametrize(
+    ("variable", "roh"),
+    [
+        ("MQ_TIMEOUT_MS", "0"),
+        ("MQ_TIMEOUT_MS", "abc"),
+        ("REDIS_MAX_CONNECTIONS", "-1"),
+        ("OTEL_MAX_PAYLOAD_BYTES", "abc"),
+    ],
+    ids=["mq-null", "mq-text", "redis-negativ", "payload-text"],
+)
+def test_from_env_ungueltige_neue_ganzzahl(
+    monkeypatch: pytest.MonkeyPatch, variable: str, roh: str
+) -> None:
+    """Nicht-positive Ganzzahlen der neuen Parameter melden den Variablennamen."""
+    monkeypatch.setattr(os, "environ", {variable: roh})
+    with pytest.raises(ValueError) as excinfo:
+        FrontendSettings.from_env()
+    assert str(excinfo.value) == f"{variable} muss eine Ganzzahl größer oder gleich 1 sein."
+
+
+@pytest.mark.parametrize(
+    ("variable", "roh"),
+    [
+        ("GRPC_TIMEOUT", "abc"),
+        ("GRPC_TIMEOUT", "0"),
+        ("GRPC_TIMEOUT", "-1.5"),
+        ("OTEL_REQUEST_TIMEOUT", "0"),
+    ],
+    ids=["grpc-text", "grpc-null", "grpc-negativ", "otel-null"],
+)
+def test_from_env_ungueltige_neue_zahl(
+    monkeypatch: pytest.MonkeyPatch, variable: str, roh: str
+) -> None:
+    """Nicht-positive Zahlen der neuen Zeitlimits melden den Variablennamen."""
+    monkeypatch.setattr(os, "environ", {variable: roh})
+    with pytest.raises(ValueError) as excinfo:
+        FrontendSettings.from_env()
+    assert str(excinfo.value) == f"{variable} muss eine positive Zahl sein."
