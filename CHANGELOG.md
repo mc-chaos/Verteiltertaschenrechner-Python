@@ -22,6 +22,16 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   uvicorn, httpx, OpenTelemetry), pytest-asyncio sowie 109 neue Unit-Tests;
   RED-Nachweis unter `docs/nachweise/task-54-red.txt`.
 
+- Restart v2, Backend-Dispatch (TASK-55): `CalcDispatchSettings` liest
+  Endpunkte und Retry-Limit aus der Umgebung; `HttpCalculationClient` leitet
+  Berechnungen per HTTP an den Operator-Endpunkt weiter. Der Client verwendet
+  Phasen-Timeouts mit einer Obergrenze von 1,2 s und wiederholt bei
+  Transportfehlern, Timeouts und 5xx-Antworten, nicht bei 4xx-Antworten.
+  Fehler werden als `CalculationUnavailableError` gemeldet. Umsetzung gemäß
+  [calcops-Spezifikation](docs/superpowers/specs/2026-12-09-calcops-design.md),
+  29 neue Unit-Tests; RED-Nachweis unter
+  `docs/nachweise/task-55-red.txt`.
+
 - Abgleich mit `_tpl_Project` (TASK-51): `AGENTS.md` an die Template-Struktur
   angeglichen (Abschnitte 0–6 mit deutschen Abschnittsüberschriften,
   Rechte- und Schreibhoheitsregeln, Backlog- und Worktree-Regeln,
