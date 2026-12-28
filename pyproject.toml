@@ -19,6 +19,7 @@ dependencies = [
   "opentelemetry-instrumentation-httpx>=0.49b0",
   "protobuf>=7.37.1",
   "pydantic>=2.14.4",
+  "pyjwt[crypto]>=2.15.1",
   "redis>=5.0.0",
 ]
 
