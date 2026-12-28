@@ -15,10 +15,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Final, cast
+from typing import Any, ClassVar, Final, cast
 from uuid import UUID
 
 import httpx
+import pytest
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import (
@@ -33,6 +34,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from services.backend import telemetry as backend_telemetrie
 from services.backend.calc_client import CalculationUnavailableError
 from services.backend.config import BackendSettings
 from services.backend.telemetry import activate_httpx_instrumentation, create_backend_telemetry
@@ -109,6 +111,21 @@ class FakeComputeHandler:
         """Zeichnet die Header auf und liefert eine 200-Antwort ohne Netzwerk."""
         self.headers.append(request.headers)
         return httpx.Response(200, json={"result": "8.5"})
+
+
+class FakeHttpxInstrumentor:
+    """Benannte Instrumentor-Attrappe: protokolliert instrument-Aufrufe klassenweit.
+
+    Die Implementierung erzeugt den Instrumentor ohne Argumente
+    (``HTTPXClientInstrumentor()``); das Protokoll liegt deshalb auf der Klasse
+    und wird je Test zurückgesetzt.
+    """
+
+    protokoll: ClassVar[list[dict[str, object]]] = []
+
+    def instrument(self, **kwargs: object) -> None:
+        """Protokolliert die Keyword-Argumente der Aktivierung."""
+        FakeHttpxInstrumentor.protokoll.append(dict(kwargs))
 
 
 def _baue_command(operator: Operator = "-") -> SubmitCalculationCommand:
@@ -208,20 +225,37 @@ async def test_ohne_otlp_endpunkt_funktionieren_instrumente() -> None:
         telemetry.meter_provider.shutdown()
 
 
-async def test_httpx_instrumentierung_propagiert_traceparent() -> None:
-    """Ein Request im aktiven Span trägt einen traceparent mit derselben Trace-ID."""
+def test_activate_httpx_instrumentierung_bindet_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    """activate_httpx_instrumentierung aktiviert den Instrumentor mit dem TracerProvider."""
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    FakeHttpxInstrumentor.protokoll.clear()
+    monkeypatch.setattr(backend_telemetrie, "HTTPXClientInstrumentor", FakeHttpxInstrumentor)
+    try:
+        activate_httpx_instrumentation(provider)
+        assert FakeHttpxInstrumentor.protokoll == [{"tracer_provider": provider}]
+    finally:
+        provider.shutdown()
+
+
+async def test_httpx_client_instrumentierung_propagiert_traceparent() -> None:
+    """Ein instrumentierter Client sendet traceparent mit der Trace-ID des aktiven Spans.
+
+    ``instrument_client`` wrappt die Transport-Instanz und erfasst dadurch auch
+    ``httpx.MockTransport``; die globale ``instrument()``-Variante patcht nur
+    ``AsyncHTTPTransport`` und wäre hier wirkungslos.
+    """
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     handler = FakeComputeHandler()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://testserver")
     try:
-        activate_httpx_instrumentation(provider)
+        HTTPXClientInstrumentor.instrument_client(client, tracer_provider=provider)
         tracer = provider.get_tracer("task58-test")
         with tracer.start_as_current_span("eltern") as eltern:
-            async with httpx.AsyncClient(
-                transport=httpx.MockTransport(handler), base_url="http://testserver"
-            ) as client:
-                response = await client.get("/compute")
+            response = await client.get("/compute")
         assert response.status_code == 200
         assert len(handler.headers) == 1
         traceparent = handler.headers[0].get("traceparent")
@@ -229,7 +263,8 @@ async def test_httpx_instrumentierung_propagiert_traceparent() -> None:
         erwartete_trace_id = format(eltern.get_span_context().trace_id, "032x")
         assert traceparent.split("-")[1] == erwartete_trace_id
     finally:
-        HTTPXClientInstrumentor().uninstrument()
+        HTTPXClientInstrumentor.uninstrument_client(client)
+        await client.aclose()
         provider.shutdown()
 
 
