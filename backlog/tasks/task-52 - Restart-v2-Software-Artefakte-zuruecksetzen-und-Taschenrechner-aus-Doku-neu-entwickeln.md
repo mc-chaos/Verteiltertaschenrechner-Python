@@ -6,9 +6,9 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-12-28T14:44:42Z'
-updated_date: '2026-12-28T20:07:50Z'
+updated_date: '2026-12-28T20:10:41Z'
 field_updated_at:
-  content: '2026-12-28T20:07:50.542Z'
+  content: '2026-12-28T20:10:41.507Z'
 labels: []
 dependencies: []
 priority: high
@@ -56,4 +56,6 @@ Phase 2d: TASK-57 (Backend-DB/MQ) umgesetzt und gemergt: Commits 3fc9881..2544f8
 Phase 2e: TASK-58 (Backend-App/gRPC-Server/Worker/OTel) umgesetzt und gemergt: Commits 23f45da..247b088, PR #41, Merge 7fdbc79. services/backend/app.py (create_backend_app, FastAPI /healthz DB+MQ 200/503, CalculatorServicer mit Fehlerabbildung INVALID_ARGUMENT/UNAUTHENTICATED/PERMISSION_DENIED/UNAVAILABLE+RetryInfo 5 s/INTERNAL, gRPC-Lifespan Grace 5 s), worker.py (CalculationWorker: asyncio-Tasks, Semaphore 16, Pending 128, OTel-Kontext, Dispatch->DB-Insert->MQ-Publish, Fehlerpfad publish_error Berechnung fehlgeschlagen), telemetry.py (Span calculator.dispatch mit calculation.id/operator/service, Counter calculator.backend.calculations, Histogramm calculator.backend.compute.duration, HTTPXClientInstrumentor), auth.py (TokenIdentity, AuthValidatorProtocol, FailClosedAuthValidator bis TASK-59), config.py (BackendSettings.from_env inkl. BACKEND_GRPC_PORT 50051, Worker-/DB-/MQ-/OTel-Variablen); Abhaengigkeit opentelemetry-instrumentation-httpx; 40 neue Tests, gesamt 267 passed; 13/13 Gates; RED-Nachweis docs/nachweise/task-58-red.txt. Naechster Task: TASK-59 (Bearer-Auth/JWKS); danach Frontend/WebUI, Observability/Stack.
 
 Phase 2f erledigt (2026-12-28): TASK-59 (Backend Bearer-Auth/JWKS) gemergt PR #43, Merge cc84aa9. Naechste Inkremente: Frontend/WebUI (TASK-60...) und Observability/Stack; Abschluss TASK-52 AC4/AC5 danach.
+
+Phase 2g geplant (2026-12-28): Naechste Frontend-/Stack-Inkremente als TASK-60 (Auth-BFF/Session/Token-Aussteller/Admin), TASK-61 (Berechnungs-API/gRPC/Redis/OTel-Gateway), TASK-62 (WebUI/Nginx), TASK-63 (Compose/Container/Collector/E2E) angelegt.
 <!-- SECTION:NOTES:END -->
