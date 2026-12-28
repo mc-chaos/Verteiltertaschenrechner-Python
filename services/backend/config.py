@@ -38,6 +38,57 @@ _ENDPOINT_VARIABLES: Final[dict[Operator, str]] = {
 _ATTEMPTS_ERROR: Final = "CALC_CLIENT_MAX_ATTEMPTS muss eine Ganzzahl von 1 bis 3 sein."
 
 
+def _parse_port(raw: str | None, variable: str, default: int) -> int:
+    """Parst eine Port-Umgebungsvariable und prüft den Bereich ``1`` bis ``65535``.
+
+    Args:
+        raw: Der rohe Wert; ``None`` oder leer bedeutet ``default``.
+        variable: Der Name der Umgebungsvariable für die Fehlermeldung.
+        default: Der Standardwert, wenn die Variable fehlt oder leer ist.
+
+    Returns:
+        Der geprüfte Port.
+
+    Raises:
+        ValueError: Wenn der Wert nicht ganzzahlig ist oder außerhalb von
+            ``1`` bis ``65535`` liegt.
+    """
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{variable} muss eine Ganzzahl von 1 bis 65535 sein.") from exc
+    if not 1 <= value <= 65535:
+        raise ValueError(f"{variable} muss eine Ganzzahl von 1 bis 65535 sein.")
+    return value
+
+
+def _parse_positive_int(raw: str | None, variable: str, default: int) -> int:
+    """Parst eine Ganzzahl-Umgebungsvariable und prüft ``größer oder gleich 1``.
+
+    Args:
+        raw: Der rohe Wert; ``None`` oder leer bedeutet ``default``.
+        variable: Der Name der Umgebungsvariable für die Fehlermeldung.
+        default: Der Standardwert, wenn die Variable fehlt oder leer ist.
+
+    Returns:
+        Die geprüfte positive Ganzzahl.
+
+    Raises:
+        ValueError: Wenn der Wert nicht ganzzahlig ist oder kleiner als ``1``.
+    """
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{variable} muss eine Ganzzahl größer oder gleich 1 sein.") from exc
+    if value < 1:
+        raise ValueError(f"{variable} muss eine Ganzzahl größer oder gleich 1 sein.")
+    return value
+
+
 def _parse_max_attempts(raw: str | None) -> int:
     """Parst ``CALC_CLIENT_MAX_ATTEMPTS`` und prüft den Wertebereich.
 
@@ -202,6 +253,46 @@ class BackendSettings:
         Raises:
             ValueError: Wenn ein ganzzahliger Parameter nicht ganzzahlig ist
                 oder außerhalb seines erlaubten Bereichs liegt.
-            NotImplementedError: Solange TASK-58 den Start nicht umsetzt.
         """
-        raise NotImplementedError("TASK-58: noch nicht implementiert")
+        service_name = os.environ.get("OTEL_SERVICE_NAME") or "calculator-backend"
+        otlp_endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or None
+        grpc_port = _parse_port(os.environ.get("BACKEND_GRPC_PORT"), "BACKEND_GRPC_PORT", 50051)
+        worker_max_concurrency = _parse_positive_int(
+            os.environ.get("WORKER_MAX_CONCURRENCY"), "WORKER_MAX_CONCURRENCY", 16
+        )
+        worker_max_pending = _parse_positive_int(
+            os.environ.get("WORKER_MAX_PENDING"), "WORKER_MAX_PENDING", 128
+        )
+        postgres_host = os.environ.get("POSTGRES_HOST") or "db"
+        postgres_port = _parse_port(os.environ.get("POSTGRES_PORT"), "POSTGRES_PORT", 5432)
+        postgres_user = os.environ.get("POSTGRES_USER") or "postgres"
+        pg_pw = os.environ.get("POSTGRES_PASSWORD") or ""
+        postgres_database = os.environ.get("POSTGRES_DB") or "calculator"
+        postgres_min_pool_size = _parse_positive_int(
+            os.environ.get("POSTGRES_MIN_POOL_SIZE"), "POSTGRES_MIN_POOL_SIZE", 1
+        )
+        postgres_max_pool_size = _parse_positive_int(
+            os.environ.get("POSTGRES_MAX_POOL_SIZE"), "POSTGRES_MAX_POOL_SIZE", 10
+        )
+        redis_host = os.environ.get("REDIS_HOST") or "mq"
+        redis_port = _parse_port(os.environ.get("REDIS_PORT"), "REDIS_PORT", 6379)
+        mq_pw = os.environ.get("REDIS_PASSWORD") or ""
+        calc_dispatch = CalcDispatchSettings.from_env()
+        return cls(
+            service_name=service_name,
+            otlp_endpoint=otlp_endpoint,
+            grpc_port=grpc_port,
+            worker_max_concurrency=worker_max_concurrency,
+            worker_max_pending=worker_max_pending,
+            postgres_host=postgres_host,
+            postgres_port=postgres_port,
+            postgres_user=postgres_user,
+            postgres_password=pg_pw,
+            postgres_database=postgres_database,
+            postgres_min_pool_size=postgres_min_pool_size,
+            postgres_max_pool_size=postgres_max_pool_size,
+            redis_host=redis_host,
+            redis_port=redis_port,
+            redis_password=mq_pw,
+            calc_dispatch=calc_dispatch,
+        )

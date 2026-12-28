@@ -70,11 +70,10 @@ class FailClosedAuthValidator:
     """Fail-Closed-Platzhalter der Authentifizierung bis TASK-59 (JWKS).
 
     Der Validator ist absichtlich fail-closed: Jede Anfrage wird abgelehnt,
-    bis die JWKS-Prüfung (TASK-59) die Validierung übernimmt. Die produktive
-    Umsetzung lehnt fehlende oder ungültige Token mit ``InvalidTokenError``
-    und der deutschen Meldung ``Der Authentifizierungs-Validator ist nicht
-    konfiguriert.`` ab; solange wirft ``validate`` einen
-    ``NotImplementedError``.
+    bis die JWKS-Prüfung (TASK-59) die Validierung übernimmt. Der Aufruf von
+    ``validate`` wirft daher immer einen ``InvalidTokenError`` mit der
+    deutschen Meldung ``Der Authentifizierungs-Validator ist nicht
+    konfiguriert.``.
 
     Beispiel:
         >>> validator = FailClosedAuthValidator()
@@ -94,6 +93,7 @@ class FailClosedAuthValidator:
             Niemals; die Methode wirft immer.
 
         Raises:
-            NotImplementedError: Solange TASK-59 nicht umgesetzt ist.
+            InvalidTokenError: Immer, mit der Meldung
+                ``Der Authentifizierungs-Validator ist nicht konfiguriert.``.
         """
-        raise NotImplementedError("TASK-58: noch nicht implementiert")
+        raise InvalidTokenError("Der Authentifizierungs-Validator ist nicht konfiguriert.")
