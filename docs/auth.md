@@ -151,10 +151,10 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
   PEM. Öffentlich wird nur der öffentliche Schlüssel über `GET /auth/jwks`
   veröffentlicht (Schlüssel-ID `kid` als gekürzter Fingerprint des
   öffentlichen Schlüssels; eine Instanz veröffentlicht genau einen
-  Schlüssel). Der Endpunkt ist **intern**: Er ist im Compose-Netz unter
-  `http://frontend:8000/auth/jwks` erreichbar; `webui` (nginx) proxyt nur
-  `/api/*` und die OTLP-Pfade und reicht `/auth/*` nicht durch
-  (`services/webui/nginx.conf`). Nutzer sind ausschließlich die Empfänger
+  Schlüssel). Im früheren Compose-Stack war der Endpunkt **intern** unter
+  `http://frontend:8000/auth/jwks` erreichbar; `webui` proxyt dort nur
+  `/api/*` und OTLP-Pfade, nicht `/auth/*`. Die WebUI-/Nginx-Umsetzung im
+  Restart v2 ist noch offen (TASK-62). Nutzer sind ausschließlich die Empfänger
   `backend` und `calcops`, die ihre JWKS-URL über `AUTH_JWKS_URL`
   konfigurieren (Standard `http://frontend:8000/auth/jwks`).
 - **Claims:** `iss` (stabiler lokaler Issuer), `sub` (stabile
@@ -184,13 +184,18 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
 
 ### Komponenten und Verantwortung
 
+Die Tabelle beschreibt den Auth-Vertrag und teilweise den früheren TASK-27-
+Stack. Insbesondere WebUI-/Collector-Routing und die damalige Stack-Prüfung
+sind kein Nachweis für eine Restart-v2-Umsetzung; deren Status steht unter
+[Umsetzungsstand](#umsetzungsstand).
+
 | Komponente | Rolle im Auth-Modell |
 |---|---|
-| `webui` (nginx) | Statische SPA und Reverse-Proxy; keine Token-Prüfung, keine Session-Kenntnis. Reicht `/api/*` und die OTLP-Pfade `/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs` an `frontend` weiter; alle anderen `/otel/`-Pfade antworten `404`, und die Token-Endpunkte unter `/auth/*` (samt OIDC-Discovery) werden nicht durchgereicht (`services/webui/nginx.conf`). |
-| `frontend` (BFF) | Session-Inhaber und lokaler Token-Aussteller. Prüft Browser-Sessions und CSRF, setzt den Eigentümer aus der Session, stellt JWKS bereit und ruft Backend und OTLP-Eingang mit dienst-internen Tokens auf. |
+| `webui` (nginx) | Spezifikation/früherer Stack: statische SPA und Reverse-Proxy ohne Token-Prüfung oder Session-Kenntnis; leitete `/api/*` und die vorgesehenen OTLP-Pfade an `frontend` weiter. In Restart v2 noch offen (TASK-62). |
+| `frontend` (BFF) | TASK-60 setzt Session, CSRF, Admin-Verwaltung und lokalen Token-Aussteller um. Berechnungs-/Historien-API und OTel-Weiterleitung gehören zu TASK-61 und sind noch offen. |
 | `backend` | Prüft Bearer-Tokens mit `aud=backend` selbst, leitet `owner_sub`/`owner_name` aus dem verifizierten Token ab, validiert Eingaben, persistiert und publiziert. |
 | `calcops` (`calc-add` usw.) | Reine Rechenfunktion ohne Benutzerkontext. `/compute` verlangt ein Bearer-Token mit `aud=calcops` und Scope `invoke` und prüft es selbst (fail closed). |
-| OTLP-Eingang | Das Frontend proxyt den Browser-OTLP-Pfad nur nach gültiger Session und leitet ihn mit einem `aud=otlp-collector`-Token an den Collector weiter. Die Sender (`frontend`/`backend`/`calcops`) holen sich Workload-Tokens per Client-Credentials vom Frontend. Der Collector prüft die Eingänge (gRPC 4317, HTTP 4318) über TLS per OIDC-Authenticator (Issuer Frontend, `aud=otlp-collector`); die Stack-Verifikation ist erfolgt (ohne Bearer `401`, mit gültigem Token `200`). `pg_otel` nutzt die Ausnahme `otlp/pg` (Port 4319, unauthentifiziert, nie am Host veröffentlicht, erreichbar aus `core_net` und – wegen des Scraping-Zugangs – technisch auch aus `edge_net`) und bleibt offen; für die Nginx-Telemetrie gilt analog die Ausnahme `otlp/nginx` (gRPC-Port 4320, unauthentifiziert, nur Traces, nie am Host veröffentlicht), wobei die Nginx-Seite an das Klartext-Relay des Frontends auf 4317 sendet. Das Restrisiko ist in [`security.md`](security.md) und [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md) dokumentiert (siehe [Restrisiken und offene Punkte](#restrisiken-und-offene-punkte)). |
+| OTLP-Eingang | Frühere Stack-Umsetzung: Collector-Eingänge (gRPC 4317, HTTP 4318) mit TLS/OIDC sowie gesonderte `otlp/pg`- und `otlp/nginx`-Receiver; damalige Stack-Prüfung ohne Bearer `401`, mit gültigem Token `200`. Die Restart-v2-Collector-Integration ist TASK-63 und noch offen. Das Restrisiko des früheren Stacks steht in [`security.md`](security.md) und [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md). |
 | `db` (PostgreSQL) | Speichert `users`, `sessions` und `calculations`; die native DB-Auth mit getrennten DB-Rollen bleibt bestehen. |
 | `mq` (Redis) | Unverändert; der Stream-Payload enthält keinen Benutzerkontext. Der Eigentümer steht nur im persistierten PostgreSQL-Datensatz. |
 
@@ -202,23 +207,25 @@ Identitätsbehauptung des Frontends, sondern verifizieren das Token selbst.
 
 ### Browser-Endpunkte (Spezifikation 5.1)
 
-Alle Browser-Endpunkte liegen unter `/api/` (von `webui` an `frontend`
-proxied) und antworten JSON. Zustandsändernde Requests erfordern
-`X-CSRF-Token` passend zum CSRF-Cookie.
+Die Tabelle bildet die freigegebene Spezifikation 5.1 ab, nicht den Bestand
+der Restart-v2-Routen. In TASK-60 sind Login, Session, Logout,
+Admin-Nutzerverwaltung und Health umgesetzt; der aktuelle Implementierungsstand
+steht unter [Umsetzungsstand](#umsetzungsstand). Zustandsändernde Requests
+erfordern laut Spezifikation `X-CSRF-Token` passend zum CSRF-Cookie.
 
 | Methode/Pfad | Auth | Zweck |
 |---|---|---|
 | `POST /api/login` | keine (rate-limitiert: 5 Versuche je 60 s, faktisch global pro normalisiertem Benutzernamen, `429` mit `Retry-After`) | Anmeldung; setzt Session- und CSRF-Cookie, liefert `{"user":{"name":"…","role":"…"}}` |
 | `POST /api/logout` | Session + CSRF | Beendet die aktuelle Session, löscht beide Cookies (`204`) |
 | `GET /api/session` | Session | Aktuelle Identität/Rolle für die UI-Initialisierung |
-| `POST /api/calculate` | Session + CSRF | Berechnung wie bisher; Eigentümer aus der Session |
-| `GET /api/history` | Session | Letzte Einträge gemäß Rollen-Leseregel |
-| `GET /api/results/{id}` | Session | Einzelabruf; `404` bei nicht vorhanden, fremd oder verborgen |
+| `POST /api/calculate` | Session + CSRF | Spezifikation: Berechnung wie bisher; in Restart v2 noch offen (TASK-61) |
+| `GET /api/history` | Session | Spezifikation: letzte Einträge gemäß Rollen-Leseregel; in Restart v2 noch offen (TASK-61) |
+| `GET /api/results/{id}` | Session | Spezifikation: Einzelabruf mit einheitlichem `404`; in Restart v2 noch offen (TASK-61) |
 | `GET /api/admin/users` | Session + Admin | Liste aller Nutzer (ohne Passwort-Hashes) |
 | `POST /api/admin/users` | Session + Admin + CSRF | Nutzer anlegen (`201`); `409` bei doppeltem Namen, `422` bei ungültigem Body |
 | `PATCH /api/admin/users/{id}` | Session + Admin + CSRF | Rolle, Status (`disabled`) und/oder Passwort ändern; `400` gegen Selbst-Aussperrung, `404` bei unbekannter ID, `422` bei ungültigem Body |
 | `DELETE /api/admin/users/{id}` | Session + Admin + CSRF | Nutzer löschen (`204`); `400` für das eigene Konto, `404` bei unbekannter ID |
-| `GET /api/otlp/token` | Session | *Spezifikation:* kurzlebigen OTLP-Token für direkt sendendes Browser-OTLP — im Code nicht vorhanden, stattdessen proxyt das Frontend (siehe Umsetzungsstand) |
+| `GET /api/otlp/token` | Session | Spezifikation für direkt sendendes Browser-OTLP; kein Restart-v2-Endpunkt (OTel-Gateway TASK-61 noch offen) |
 | `GET /api/health` | keine | Readiness/Liveness wie bisher |
 
 ### Admin-Endpunkte und Startnutzer-Seed
@@ -410,83 +417,53 @@ OTLP-Proxy) stehen in [Architektur](architecture.md).
 
 ## Umsetzungsstand
 
-### Umgesetzt
+Die folgenden Punkte beschreiben den **Restart v2**-Stand nach TASK-60. Sie
+ersetzen keine historischen Nachweise des früheren Auth-Meilensteins (TASK-27);
+dessen Stack- und E2E-Prüfungen belegen nicht automatisch den aktuellen
+Restart-v2-Stack.
 
-- **Login, Session, Logout und CSRF:** `POST /api/login` (einheitliche
-  `401`-Meldung bei unbekanntem, deaktiviertem Nutzer oder falschem
-  Passwort), `GET /api/session` und `POST /api/logout` (beendet die
-  aktuelle Session, löscht beide Cookies). Session-Store in PostgreSQL mit
-  Hash-only-Speicherung, absoluter Grenze, Inaktivitätsgrenze und
-  CSRF-Prüfung gegen das serverseitige Secret.
-- **Passwort-Hashing:** Argon2id über `argon2-cffi` mit den Parametern aus
-  dem Bedrohungsmodell; Verifikation liefert für leere/fremde Hashformate
-  `False` statt einer Ausnahme.
-- **Token-Aussteller und JWKS:** Das Frontend stellt RS256-Tokens mit
-  `typ=at+jwt` und je einer Audience aus (`aud=backend`,
-  `aud=otlp-collector`, `aud=calcops` über den Token-Exchange; `scope` wird
-  unterstützt) und veröffentlicht die öffentliche JWKS unter `GET /auth/jwks`
-  (intern; `webui` proxyt den Pfad nicht).
-- **Backend-Bearer-Prüfung:** Der gRPC-Service
-  `calculator.CalculatorService/SubmitCalculation` (Port `50051`) verlangt ein
-  `aud=backend`-Token in der Metadata `authorization`, prüft Signatur/Claims
-  selbst (JWKS-Abruf mit Reload-Cooldown bei unbekanntem `kid`, fail closed),
-  verlangt eine Rolle `admin` oder `user` und leitet `owner_sub`/`owner_name`
-  aus dem verifizierten Token ab. `create_backend_app` verwendet dafür
-  standardmäßig `JwksAuthValidator`; der JWKS-Abruf erfolgt nicht beim
-  Lifespan-Start, sondern erst bei der ersten Token-Prüfung. `AUTH_JWKS_URL`
-  (Standard `http://frontend:8000/auth/jwks`) und `AUTH_ISSUER` (Standard
-  `http://frontend:8000`) konfigurieren Endpunkt und erwarteten Issuer. Fehler
-  werden als gRPC-Status `UNAUTHENTICATED` bzw. `PERMISSION_DENIED` gemeldet.
-- **Browser-API-Schutz:** `POST /api/calculate` erfordert Session + CSRF,
-  lehnt unbekannte/deaktivierte Nutzer ab und mintet ein
-  `aud=backend`-Token für den gRPC-Aufruf. `GET /api/history` liefert die
-  rollenbasierte Historie (user: 10 eigene; admin: Union, max. 30).
-  `GET /api/results/{id}` liefert nur sichtbare Einträge und sonst
-  einheitlich `404`.
-- **Admin-Verwaltung und Startnutzer-Seed:** `GET`/`POST`/`PATCH`/`DELETE`
-  auf `/api/admin/users` (nur Admin-Session, zustandsändernd mit CSRF)
-  legen Nutzer an, ändern Rolle, Status und Passwort und löschen Konten;
-  Rollenwechsel, Deaktivierung und Passwortänderung löschen alle Sessions
-  des Zielnutzers. Die Startnutzer (`admin`, `user1`, `user2`) werden beim
-  Frontend-Start idempotent aus der lokalen Konfiguration geseedet;
-  vorhandene Konten bleiben unverändert (siehe
-  [Admin-Endpunkte und Startnutzer-Seed](#admin-endpunkte-und-startnutzer-seed)).
-- **OTLP-Browser-Pfad:** `POST /otel/v1/traces`, `/metrics` und `/logs`
-  erfordern eine gültige Session; das Frontend mintet je Weiterleitung ein
-  `aud=otlp-collector`-Token und begrenzt das Minting pro Nutzer
-  (30/60 s, `429` mit `Retry-After`). Der Endpunkt `GET /api/otlp/token`
-  aus der Spezifikation ist dafür nicht vorhanden; der Proxy-Pfad ist die
-  gewählte Variante bei gleichem Token-Vertrag.
-- **Collector-OIDC-Prüfung:** Die OTLP-Eingänge (gRPC 4317, HTTP 4318) sind
-  per TLS und OIDC-Authenticator geschützt (Issuer Frontend,
-  `aud=otlp-collector`, JWKS über
-  `GET /.well-known/openid-configuration`). Die Stack-Verifikation ist
-  erfolgt: ohne Bearer `401`, mit gültigem Token `200`, TLS end-to-end
-  belegt.
-- **calcops-Prüfung und Token-Exchange:** `POST /compute` verlangt
-  `aud=calcops` mit Scope `invoke` und prüft das Token selbst (fail
-  closed; `401` ohne gültiges Token, `403` bei unzureichendem Scope). Der
-  Worker tauscht das geprüfte Backend-Subjekt-Token per RFC-8693 am BFF
-  (`POST /auth/token-exchange`) gegen ein verengtes calcops-Token; kein
-  Passthrough des Backend-Tokens.
-- **Tests:** Unit-, Integrations-, Playwright-E2E- und Negativtests gemäß
-  der Teststrategie der Spezifikation (Abschnitt 9) sind vorhanden
-  (`tests/unit/`, `tests/integration/`, `tests/e2e/`; TASK-27.10,
-  TASK-27.10.1 und TASK-27.10.2 sind abgeschlossen).
+### Umgesetzt (TASK-60)
 
-### Geplant / offen
+- **Login, Session, Logout und CSRF:** `POST /api/login`, `GET /api/session`
+  und `POST /api/logout`. Die Session-ID liegt in einem `HttpOnly`-Cookie;
+  ein zweites Cookie stellt den CSRF-Wert bereit. Logout und zustandsändernde
+  Admin-Aufrufe verlangen den passenden `X-CSRF-Token`-Header. Fehlgeschlagene
+  Anmeldungen liefern eine einheitliche `401`-Meldung.
+- **Passwörter und Nutzer:** Argon2id über `argon2-cffi`. Die Migration
+  `002_users_and_sessions.sql` legt `users` und `sessions` mit Constraints,
+  Fremdschlüssel und Indizes an. Beim Start werden die fehlenden Konten
+  `admin`, `user1` und `user2` idempotent angelegt; bestehende Konten bleiben
+  unverändert.
+- **Admin-Endpunkte:** `GET`/`POST` auf `/api/admin/users` sowie
+  `PATCH`/`DELETE` auf `/api/admin/users/{user_id}` sind auf Admin-Sessions
+  beschränkt. Änderungen und Löschungen invalidieren Sessions des Zielnutzers;
+  Selbstsperre und Selbstlöschung werden abgewiesen.
+- **Token-Aussteller:** `GET /auth/jwks` veröffentlicht den öffentlichen
+  Schlüssel des lokalen RS256-Ausstellers. `POST /auth/workload-token` stellt
+  nach Client-Credentials-Prüfung kurzlebige Tokens mit
+  `aud=otlp-collector` aus; `POST /auth/token-exchange` prüft ein
+  Backend-Token und stellt ein auf `aud=calcops` und `scope=invoke`
+  eingeschränktes Token aus. Die Discovery-Antwort liegt unter
+  `GET /.well-known/openid-configuration`.
+- **Rate-Limits und Health:** Login ist auf 5 Versuche je 60 Sekunden pro
+  normalisiertem Benutzernamen begrenzt; Token-Exchange-Minting auf 30 je
+  60 Sekunden pro Subjekt. `429`-Antworten enthalten `Retry-After`.
+  `/healthz` und `/api/health` sind vorhanden.
+- **Tests:** Für den TASK-60-Stand wurden 470 Unit-Tests und grüne Pflichtgates
+  gemeldet; die historischen Nachweisdateien weiter unten stammen dagegen aus
+  einem früheren Stand.
 
-- **`pg_otel`-Ausnahme:** Die DB-Telemetrie sendet an den Receiver
-  `otlp/pg` (Port 4319, unauthentifiziert, nie am Host veröffentlicht,
-  erreichbar aus `core_net` und – wegen des Scraping-Zugangs – technisch
-  auch aus `edge_net`), weil `pg_otel` keine kurzlebigen OIDC-Tokens
-  erneuern kann. Das Restrisiko ist in
-  [`security.md`](security.md) und
-  [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md) dokumentiert.
-  Belegt sind nur statische Header per `otel.otlp_headers` (Superuser),
-  ohne Token-Refresh/OIDC-Client-Flow; die Prüfung der Eingänge
-  4317/4318 bleibt davon unberührt. Details in
-  [Observability](observability.md).
+### Noch offen (TASK-61/62/63)
+
+- **TASK-61:** Berechnungs-, Historien- und Ergebnis-API (`POST
+  /api/calculate`, `GET /api/history`, `GET /api/results/{id}`), gRPC-Aufruf
+  des Backends mit Ergebnisabholung sowie das OTel-Gateway für Browserdaten
+  sind nicht Teil des TASK-60-Frontends. Ebenfalls offen sind die
+  Client-Adressauflösung über den vertrauenswürdigen Proxy und die
+  strukturierte Logging-/OTel-Integration dieser Frontend-Flüsse.
+- **TASK-62:** WebUI mit Login-/Rollenoberfläche und Nginx-Reverse-Proxy.
+- **TASK-63:** Compose-/Container- und Collector-Integration sowie die
+  End-to-End- und Stack-Abnahme.
 
 ### Nachweise (historisch)
 
@@ -499,8 +476,9 @@ dieses Laufs, nicht den aktuellen Stand:
 - [`nachweise/auth-ruff.txt`](nachweise/auth-ruff.txt) (`All checks passed!`)
 - [`nachweise/auth-pyright.txt`](nachweise/auth-pyright.txt) (`0 errors, 0 warnings, 0 informations`)
 
-Der Testbestand ist seither gewachsen (zuletzt 588 Unit-Tests); für die
-Abnahme zählt der aktuelle `main`-Stand, nicht diese Dateien.
+Die Angabe von 588 Unit-Tests bezog sich auf den vorherigen Gesamtstand vor
+Restart v2. Sie ist kein Maß für den aktuellen Restart-v2-Testbestand; für
+TASK-60 wurden 470 Unit-Tests als bestanden gemeldet.
 
 ## Quellen
 

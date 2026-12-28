@@ -164,7 +164,7 @@ und die
 
 ## Status
 
-Momentaufnahme vom 2026-12-18; Details stehen im [`CHANGELOG.md`](CHANGELOG.md)
+Momentaufnahme vom 2026-12-28; Details stehen im [`CHANGELOG.md`](CHANGELOG.md)
 und in den verlinkten Dokumenten.
 
 - Milestone 1 (`v0.1.0`) ist abgeschlossen.
@@ -177,6 +177,12 @@ und in den verlinkten Dokumenten.
   `backend` (`aud=backend`) und `calcops` (`aud=calcops`, Scope `invoke`) sowie
   OTLP-Authentifizierung inklusive OIDC-Prüfung am Collector und TLS.
   Konzept und Bedrohungsmodell: [`docs/auth.md`](docs/auth.md).
+- Im Restart v2 ist TASK-60 umgesetzt: Das Frontend enthält Auth-BFF-Session-
+  und Admin-Endpunkte, Passwort-Hashing, Startnutzer-Seed sowie den lokalen
+  RS256/JWKS-Token-Aussteller. Berechnungs-/Historien-API und OTel-Gateway
+  (TASK-61), WebUI/Nginx (TASK-62) sowie Compose-Stack, Collector und
+  End-to-End-Abnahme (TASK-63) stehen noch aus; siehe
+  [`docs/auth.md`](docs/auth.md#umsetzungsstand).
 - Das Gesamtprojekt ist am 2026-12-18 durch Sascha abgenommen
   ([`docs/abnahme.md`](docs/abnahme.md): „abgenommen … ohne Einschränkungen");
   TASK-26 ist geschlossen.
