@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -34,6 +34,14 @@ class AdminUserCreateRequest(BaseModel):
     password: str = Field(min_length=1)
     role: Literal["admin", "user"]
 
+    @field_validator("username")
+    @classmethod
+    def _pruefe_username(cls, wert: str) -> str:
+        """Lehnt einen nur aus Leerraum bestehenden Benutzernamen ab."""
+        if not wert.strip():
+            raise ValueError("Der Benutzername darf nicht leer sein.")
+        return wert
+
 
 class AdminUserUpdateRequest(BaseModel):
     """Teilweises Update eines Nutzers; mindestens ein Feld muss gesetzt sein."""
@@ -43,6 +51,14 @@ class AdminUserUpdateRequest(BaseModel):
     role: Literal["admin", "user"] | None = None
     disabled: bool | None = None
     password: str | None = None
+
+    @field_validator("password")
+    @classmethod
+    def _pruefe_passwort(cls, wert: str | None) -> str | None:
+        """Lehnt ein leeres oder nur aus Leerraum bestehendes Passwort ab."""
+        if wert is not None and not wert.strip():
+            raise ValueError("Das Passwort darf nicht leer sein.")
+        return wert
 
     @model_validator(mode="after")
     def _require_at_least_one_field(self) -> AdminUserUpdateRequest:

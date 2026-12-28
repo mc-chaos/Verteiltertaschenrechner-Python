@@ -193,14 +193,14 @@ def _client_credentials_valid(services: AuthServices, client_id: str, geheim: st
         passen.
     """
     erwartete_id = services.settings.otlp_client_id or ""
-    if not hmac.compare_digest(client_id, erwartete_id):
+    if not hmac.compare_digest(client_id.encode("utf-8"), erwartete_id.encode("utf-8")):
         return False
     erwartetes_geheimnis = services.settings.otlp_client_secret or ""
-    if hmac.compare_digest(geheim, erwartetes_geheimnis):
+    if hmac.compare_digest(geheim.encode("utf-8"), erwartetes_geheimnis.encode("utf-8")):
         return True
     previous = services.settings.otlp_client_secret_previous
     if previous:
-        return hmac.compare_digest(geheim, previous)
+        return hmac.compare_digest(geheim.encode("utf-8"), previous.encode("utf-8"))
     return False
 
 

@@ -278,4 +278,6 @@ class PostgresSessionStore:
         """
         if header_value is None:
             return False
-        return hmac.compare_digest(header_value, session.csrf_secret)
+        return hmac.compare_digest(
+            header_value.encode("utf-8"), session.csrf_secret.encode("utf-8")
+        )

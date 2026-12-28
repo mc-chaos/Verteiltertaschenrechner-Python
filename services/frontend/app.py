@@ -93,13 +93,8 @@ async def _probe_sicher(pruefung: Awaitable[bool]) -> bool:
 
 async def _erstelle_pool(settings: FrontendSettings) -> asyncpg.Pool:
     """Baut den ``asyncpg``-Pool aus den Frontend-Einstellungen."""
-    pg_pw = settings.db_password or None
     return await asyncpg.create_pool(  # pyright: ignore[reportUnknownMemberType]
-        host=settings.db_host,
-        port=settings.db_port,
-        user=settings.db_user,
-        password=pg_pw,
-        database=settings.db_name,
+        dsn=settings.database_dsn(),
         min_size=settings.db_min_pool_size,
         max_size=settings.db_max_pool_size,
         reset=reset_stateless_pg_connection,
