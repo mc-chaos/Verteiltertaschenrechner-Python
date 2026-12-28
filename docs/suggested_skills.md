@@ -11,9 +11,11 @@ oh-my-opencode-Konfiguration versioniert (siehe [AGENTS.md](../AGENTS.md) und
 
 ## Herkunft
 
-Alle derzeit installierten Skills stammen aus den unten genannten externen
-GitHub-Quellen und sind in `skills-lock.json` mit Quelle und Commit gepinnt.
-Lokal gepflegte Skills sind dort derzeit nicht eingetragen.
+Der vollständige Stand mit Herkunft, Lizenz, Hash und Review-Status aller
+88 Skills steht im [Skill-Review-Register](skills-review.md). Die 84 Skills
+mit Upstream-Quelle sind in `skills-lock.json` mit Quelle und Commit gepinnt;
+die vier lokalen Skill-Kopien `agent-bus`, `bash-linux`, `bash-scripting`
+und `verification-planning` haben keinen Lock-Eintrag.
 
 ## Installierte Skills
 
@@ -34,16 +36,16 @@ Die Tabelle gibt den Stand dieses Projekts wieder. Lizenzen sind im
 | `python-testing-patterns` | extern: `wshobson/agents` | Testmuster mit `pytest` | unbekannt |
 | `python-type-safety` | extern: `wshobson/agents` | Typsicherheit mit Type Hints | unbekannt |
 | `python-uv` | extern: `Mindrally/skills` | Paket- und Umgebungsverwaltung mit `uv` | unbekannt |
-| `secrets-management` | extern: `wshobson/agents` | Umgang mit Secrets und Zugangsdaten | unbekannt |
+| `secrets-management` | extern: `wshobson/agents` | Umgang mit Secrets und Zugangsdaten | MIT |
 | `sql-optimization-patterns` | extern: `wshobson/agents` | SQL-Optimierung für PostgreSQL | unbekannt |
 | `supabase-postgres-best-practices` | extern: `supabase/agent-skills` | PostgreSQL-Best-Practices | unbekannt |
 | `temporal-python-testing` | extern: `wshobson/agents` | Testmuster für Temporal und Python | unbekannt |
 
 ## Empfohlene Skills (nicht installiert)
 
-Weitere Skills sind derzeit nicht eingetragen. Das Skills-Review-Register unter
-`docs/skills-review.md` wird mit TASK-50 nachgezogen; vor jeder künftigen
-Installation gilt der Review-Prozess aus dem Abschnitt „Governance“.
+Weitere Skills sind derzeit nicht eingetragen. Vor jeder künftigen
+Installation gilt der Review-Prozess aus [skills-review.md](skills-review.md)
+und dem Abschnitt „Governance“.
 
 ## Hinweise
 
