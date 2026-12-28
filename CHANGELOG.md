@@ -32,6 +32,15 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   29 neue Unit-Tests; RED-Nachweis unter
   `docs/nachweise/task-55-red.txt`.
 
+- Restart v2, gemeinsame Modelle und gRPC-Proto-Vertrag (TASK-56):
+  `SubmitCalculationCommand` validiert UUID, Operator und Decimal-Operanden
+  einschließlich Division-durch-Null-Prüfung. Das Proto-Schema definiert
+  `calculator.CalculatorService.SubmitCalculation` mit Request- und
+  Response-Feldern gemäß [ADR-013](docs/adr/ADR-013-grpc-statt-soap.md);
+  die generierten Python-Stubs sind eingecheckt. `grpcio` und `protobuf` sind
+  Laufzeitabhängigkeiten, `grpcio-tools` ist eine Dev-Abhängigkeit. 48 neue
+  Unit-Tests; RED-Nachweis unter `docs/nachweise/task-56-red.txt`.
+
 - Abgleich mit `_tpl_Project` (TASK-51): `AGENTS.md` an die Template-Struktur
   angeglichen (Abschnitte 0–6 mit deutschen Abschnittsüberschriften,
   Rechte- und Schreibhoheitsregeln, Backlog- und Worktree-Regeln,
