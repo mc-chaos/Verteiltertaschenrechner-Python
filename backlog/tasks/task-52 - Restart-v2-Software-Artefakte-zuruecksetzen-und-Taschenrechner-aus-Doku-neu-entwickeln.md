@@ -6,9 +6,9 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-12-28T14:44:42Z'
-updated_date: '2026-12-28T15:00:24Z'
+updated_date: '2026-12-28T15:47:33Z'
 field_updated_at:
-  content: '2026-12-28T15:00:24.376Z'
+  content: '2026-12-28T15:47:33.716Z'
 labels: []
 dependencies: []
 priority: high
@@ -17,6 +17,8 @@ ordinal: 213000
 workflow_history:
   - at: '2026-12-28T14:44:42Z'
     status: In Progress
+  - at: '2026-12-28T15:47:33Z'
+    checked: {ac: [1, 2, 3]}
 ---
 
 ## Description
@@ -27,9 +29,9 @@ Workroot TASK-2 (Neuer Testlauf / Restart v2). E2-Sync vor Beginn war erfuellt (
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 E2-Sync vor Beginn 0/0 geprueft; Branch nach Projektkonvention und isolierter Worktree angelegt
-- [ ] #2 Software-Artefakte des Taschenrechners entfernt; Doku, ADRs, PDRs, README, AGENTS.md, Workflow-/Pipeline-Vorgaben und Backlog-Basis erhalten; _tpl_Project/Workroot unberuehrt
-- [ ] #3 Gate- und Workflow-Infrastruktur nach dem Reset funktionsfaehig (Gates gruen bzw. dokumentiert angepasst)
+- [x] #1 E2-Sync vor Beginn 0/0 geprueft; Branch nach Projektkonvention und isolierter Worktree angelegt
+- [x] #2 Software-Artefakte des Taschenrechners entfernt; Doku, ADRs, PDRs, README, AGENTS.md, Workflow-/Pipeline-Vorgaben und Backlog-Basis erhalten; _tpl_Project/Workroot unberuehrt
+- [x] #3 Gate- und Workflow-Infrastruktur nach dem Reset funktionsfaehig (Gates gruen bzw. dokumentiert angepasst)
 - [ ] #4 Neuentwicklung aus den vorhandenen Spezifikationen gestartet: lauffaehiger Taschenrechner-Kern mit Tests und Doku gemaess Spezifikation
 - [ ] #5 Integration per PR/CI und Merge, Sync 0/0 am Ende, Backlog-Status gepflegt und Bericht an Workroot
 <!-- AC:END -->
@@ -43,5 +45,5 @@ Phase 1: Reset-Branch/Worktree, Bestandsanalyse und Klassifikation, Software-Art
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Reset-Phase abgeschlossen: Commits 44662ec, 6cf7735, 60bd949, 43bc839, 801fd8c, 3416736 auf Basis 465f568; PR #29, Merge 77de3ea. 132 Dateien geaendert (+85/-31053), 119 Software-/Stack-/Testdateien entfernt (services/**, Software-Tests, podman-compose.yml, .dockerignore, 7 Betriebsskripte); Doku/ADRs/PDRs/AGENTS/Workflow/Backlog erhalten. Gates 13/13 Exit 0; Sync 0/0. Neuentwicklung startet mit TASK-54 (Decimal-Kern + CalcOps).
+Reset-Phase abgeschlossen: Commits 44662ec, 6cf7735, 60bd949, 43bc839, 801fd8c, 3416736 auf Basis 465f568; PR #29, Merge 77de3ea. 132 Dateien geaendert (+85/-31053), 119 Software-/Stack-/Testdateien entfernt (services/**, Software-Tests, podman-compose.yml, .dockerignore, 7 Betriebsskripte); Doku/ADRs/PDRs/AGENTS/Workflow/Backlog erhalten. Gates 13/13 Exit 0; Sync 0/0. Phase 2: TASK-54 (Decimal-Kern + CalcOps-Service) umgesetzt und gemergt: Commits bfc8103..f2857f7, PR #31, Merge 547db62; 110 Unit-Tests gruen, 13/13 Gates, Sync 0/0. Weitere Inkremente (Backend/gRPC, Frontend/WebUI, Auth, Observability/Stack) folgen.
 <!-- SECTION:NOTES:END -->
