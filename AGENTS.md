@@ -31,7 +31,7 @@ unter [`docs/index.md`](docs/index.md).
   `.githooks/hooks/pre-push/010-prevent-main-push`); Änderungen gehen über
   einen Branch (`feature/TASK-<nr>-<slug>` oder `release/<name>`) und einen
   Pull Request. Direkte Commits auf lokalen `main` blockiert
-  `.githooks/hooks/pre-commit/020-protect-main`; Merge-Commits aus
+  `.githooks/hooks/pre-commit/090-main-commit-guard`; Merge-Commits aus
   `git merge` bleiben erlaubt. Das Projekt wird als öffentliches
   GitHub-Repository `https://github.com/mc-chaos/Verteiltertaschenrechner-Python`
   veröffentlicht (siehe [`docs/workflow.md`](docs/workflow.md)).
