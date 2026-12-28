@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from typing import Final
 
+from opentelemetry import trace
+
 _TRACEPARENT_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
 )
@@ -25,7 +27,8 @@ def current_traceparent() -> str:
     """Liefert den W3C-``traceparent`` des aktiven OTel-Spans.
 
     Gibt es keinen aktiven Span oder lässt sich sein Kontext nicht als
-    W3C-``traceparent`` serialisieren, wird ein leerer String zurückgegeben.
+    gültiger W3C-``traceparent`` serialisieren, wird ein leerer String
+    zurückgegeben.
 
     Returns:
         Der W3C-``traceparent`` im Format
@@ -37,7 +40,16 @@ def current_traceparent() -> str:
         >>> isinstance(traceparent, str)
         True
     """
-    raise NotImplementedError("TASK-57: noch nicht implementiert")
+    span_context = trace.get_current_span().get_span_context()
+    if not span_context.is_valid:
+        return ""
+    traceparent = (
+        f"00-{span_context.trace_id:032x}-{span_context.span_id:016x}-"
+        f"{int(span_context.trace_flags):02x}"
+    )
+    if _TRACEPARENT_PATTERN.fullmatch(traceparent) is None:
+        return ""
+    return traceparent
 
 
 def sql_with_traceparent(sql: str, traceparent: str | None = None) -> str:
@@ -64,4 +76,7 @@ def sql_with_traceparent(sql: str, traceparent: str | None = None) -> str:
         ... )
         "/*traceparent='00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'*/ SELECT 1"
     """
-    raise NotImplementedError("TASK-57: noch nicht implementiert")
+    effective = current_traceparent() if traceparent is None else traceparent
+    if _TRACEPARENT_PATTERN.fullmatch(effective) is None:
+        return sql
+    return f"/*traceparent='{effective}'*/ {sql}"

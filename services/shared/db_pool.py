@@ -62,4 +62,5 @@ async def reset_stateless_pg_connection(connection: PoolConnection) -> None:
         ...         return None
         >>> asyncio.run(reset_stateless_pg_connection(_FakeConnection()))
     """
-    raise NotImplementedError("TASK-57: noch nicht implementiert")
+    if connection.is_in_transaction():
+        await connection.execute("ROLLBACK")

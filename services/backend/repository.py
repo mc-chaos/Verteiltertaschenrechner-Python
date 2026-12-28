@@ -16,9 +16,16 @@ from __future__ import annotations
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import Final, Protocol
 
 from services.shared.models import SubmitCalculationCommand
+from services.shared.otel import sql_with_traceparent
+
+_INSERT_CALCULATION_SQL: Final[str] = (
+    "INSERT INTO calculations "
+    "(calculation_id, operand_a, operator, operand_b, result, owner_sub, owner_name) "
+    "VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at"
+)
 
 
 class DatabaseConnection(Protocol):
@@ -127,4 +134,18 @@ class CalculationRepository:
             ...     repository.insert_calculation(command, Decimal("16.5"), "u1", "Alice")
             ... )
         """
-        raise NotImplementedError("TASK-57: noch nicht implementiert")
+        sql = sql_with_traceparent(_INSERT_CALCULATION_SQL)
+        async with self._pool.acquire() as connection:
+            created_at = await connection.fetchval(
+                sql,
+                command.calculation_id,
+                command.operand_a,
+                command.operator,
+                command.operand_b,
+                result,
+                owner_sub,
+                owner_name,
+            )
+        if not isinstance(created_at, datetime):
+            raise RuntimeError("Die Datenbank lieferte keinen gültigen created_at-Zeitstempel.")
+        return created_at

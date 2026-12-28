@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from typing import Final, Protocol
 from uuid import UUID
 
+from services.shared.decimal_math import format_utc_timestamp
 from services.shared.models import CalculationRecord
 
 RESULT_STREAM_KEY_PREFIX: Final[str] = "calc:result:"
@@ -149,7 +150,21 @@ class ResultStreamPublisher:
             >>> import asyncio
             >>> asyncio.run(publisher.publish_success(record, "00-...-...-01"))
         """
-        raise NotImplementedError("TASK-57: noch nicht implementiert")
+        key = RESULT_STREAM_KEY_PREFIX + str(record.calculation_id)
+        fields: dict[str, str] = {
+            "status": "ok",
+            "calculation_id": str(record.calculation_id),
+            "operand_a": record.operand_a,
+            "operator": record.operator,
+            "operand_b": record.operand_b,
+            "result": record.result,
+            "created_at": format_utc_timestamp(record.created_at),
+            "traceparent": traceparent,
+        }
+        pipeline = self._client.pipeline(transaction=True)
+        pipeline.xadd(key, fields, maxlen=1, approximate=False)
+        pipeline.expire(key, RESULT_TTL_SECONDS)
+        await pipeline.execute()
 
     async def publish_error(
         self,
@@ -174,4 +189,14 @@ class ResultStreamPublisher:
             ...     publisher.publish_error(UUID("..."), "Berechnung fehlgeschlagen", "00-...")
             ... )
         """
-        raise NotImplementedError("TASK-57: noch nicht implementiert")
+        key = RESULT_STREAM_KEY_PREFIX + str(calculation_id)
+        fields: dict[str, str] = {
+            "status": "error",
+            "error_code": RESULT_ERROR_CODE,
+            "detail": detail,
+            "traceparent": traceparent,
+        }
+        pipeline = self._client.pipeline(transaction=True)
+        pipeline.xadd(key, fields, maxlen=1, approximate=False)
+        pipeline.expire(key, RESULT_TTL_SECONDS)
+        await pipeline.execute()
