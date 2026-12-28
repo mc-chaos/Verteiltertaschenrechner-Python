@@ -9,6 +9,9 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Neuer `pre-commit`-Hook `020-protect-main` blockiert direkte Commits auf
+  lokalem `main`; Merge-Commits aus `git merge` bleiben erlaubt.
+
 - Authentifizierungs-Spezifikation für Multi-User-Betrieb (Session-BFF,
   lokaler RS256-Token-Aussteller, Rollen `admin`/`user`, per-User-Historie)
   mit [ADR-009](docs/adr/ADR-009-lokale-session-auth-und-token-aussteller.md),
@@ -66,6 +69,14 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
   (Observability-Dokumentation) wurden nachgetragen.
 
 ### Changed
+
+- Neues Sync- und Push-Verfahren (Ticket `E2-2026-12-28-SYNC-REGEL`): Der lokale
+  `main` wird spätestens zum Abschluss eines Epics oder Meilensteins mit
+  `origin/main` synchronisiert; vor dem Start eines neuen Meilensteins liefert
+  `git fetch origin` und `git rev-list --left-right --count origin/main...main`
+  `0 0`. Push ist Teil des normalen Workflows (Freigabe-Vorbehalt gestrichen);
+  direkte Pushes auf `main` bleiben verboten, Änderungen gehen über Branch und
+  Pull Request.
 
 - gRPC ersetzt SOAP: Die interne Schnittstelle zwischen `frontend` und
   `backend` ist jetzt der gRPC-Service `calculator.CalculatorService` mit dem
