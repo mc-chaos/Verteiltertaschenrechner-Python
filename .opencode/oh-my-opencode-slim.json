@@ -906,6 +906,30 @@
         "ponytail",
         "caveman"
       ]
+    },
+    "documenter": {
+      "skills_add": [
+        "project-manager-backlog",
+        "documentation-writer",
+        "writing-plans",
+        "breakdown-epic-pm",
+        "breakdown-feature-prd",
+        "create-architectural-decision-record",
+        "prd",
+        "architecture-blueprint-generator"
+      ]
+    },
+    "chronicler": {
+      "skills_add": [
+        "project-manager-backlog",
+        "documentation-writer",
+        "writing-plans",
+        "breakdown-epic-pm",
+        "breakdown-feature-prd",
+        "create-architectural-decision-record",
+        "prd",
+        "architecture-blueprint-generator"
+      ]
     }
   },
   "disabled_agents": []

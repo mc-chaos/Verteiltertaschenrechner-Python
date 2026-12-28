@@ -1,11 +1,432 @@
 {
   "skills": {
+    "ai-agent-security": {
+      "commit": "0365f57a079b1332f95cf26e31dd2d5332a8399f",
+      "computedHash": "cedf10fd72261d42576dba890ce1686fa60736005e2bbb8a76fded2aa0686d62",
+      "license": "MIT",
+      "skillPath": "security/ai/ai-agent-security/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "BagelHole/DevOps-Security-Agent-Skills",
+      "sourceType": "github"
+    },
+    "api-design-principles": {
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "computedHash": "cd8889e86d651fbc7ec5f1cdf1920cdc0fa6bd2ca6ca01b8d93e9d2f6b54c7a6",
+      "license": "MIT",
+      "skillPath": "plugins/backend-development/skills/api-design-principles/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "architecture-blueprint-generator": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "c18a34455f2903858f25dd633049dd019fee0bafb7e5a4c431d7cdb9bbc9f32a",
+      "license": "MIT",
+      "skillPath": "skills/architecture-blueprint-generator/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
     "async-python-patterns": {
       "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
       "computedHash": "5ed4e3ea95b394323088b0754668d72d8d0f70905826be41bf3b440f71fa9f07",
       "skillPath": "plugins/python-development/skills/async-python-patterns/SKILL.md",
       "source": "wshobson/agents",
       "sourceType": "github"
+    },
+    "audit-integrity": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "c6592ec70f25ccdbf0e9b194a3bd4550e3c4cd09982a3881c7d809dbd190ceea",
+      "license": "MIT",
+      "skillPath": "skills/audit-integrity/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "bash-defensive-patterns": {
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "computedHash": "ef4e019e1278e21bf28219ebc715082eb42c2e019bd45d205591f2f76318f3d5",
+      "license": "MIT",
+      "skillPath": "plugins/shell-scripting/skills/bash-defensive-patterns/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "bats-testing-patterns": {
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "computedHash": "352fe7871adc33210cbb48836c6ac5378560a9f6925be61957d21303170a0434",
+      "license": "MIT",
+      "skillPath": "plugins/shell-scripting/skills/bats-testing-patterns/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "brainstorming": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "a7424777b7f81e3eb9b4556d29fe233553736d8255780d3e1feea190fef61fef",
+      "license": "MIT",
+      "localModification": true,
+      "localModificationNote": "Telemetrie-/Branding-Bild von primeradiant.com ist standardmäßig deaktiviert und wird nur bei ausdrücklich gesetztem SUPERPOWERS_ENABLE_BRAND_IMAGE oder SUPERPOWERS_ENABLE_TELEMETRY aktiviert; die Opt-out-Variablen gelten weiterhin. computedHash beschreibt den unveränderten Upstream-Stand am gepinnten Commit.",
+      "skillPath": "skills/brainstorming/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
+    "breakdown-epic-pm": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "4dbcfce6d8ff3898fcc895be890b9d3e9e7eb5b9efa9b9de75f7f0d11af0b56d",
+      "license": "MIT",
+      "skillPath": "skills/breakdown-epic-pm/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "breakdown-feature-prd": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "b4193e634ea5794b3af4865cc100a066bffb5f601bdac3606f249ae2abf418e7",
+      "license": "MIT",
+      "skillPath": "skills/breakdown-feature-prd/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "breakdown-test": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "782a89222dbe795e02addd0daee1ebfdd0283ec9adbad46ffd5b48e947c41f5d",
+      "license": "MIT",
+      "skillPath": "skills/breakdown-test/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "caveman": {
+      "commit": "41d4d9afb04a62a4ced3285326998b44895493b1",
+      "computedHash": "b51af74aacdadbc3c2d6bb79f05db58dc521854b87f7ffabd48faf286a81ed31",
+      "license": "Apache-2.0",
+      "localModification": true,
+      "localModificationNote": "Lokal an das Projekt-Template angepasst; computedHash beschreibt den unveränderten Upstream-Stand am gepinnten Commit.",
+      "skillPath": "skills/caveman/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "JuliusBrussee/caveman",
+      "sourceType": "github"
+    },
+    "caveman-commit": {
+      "commit": "41d4d9afb04a62a4ced3285326998b44895493b1",
+      "computedHash": "2c1472fb59eedd3cfba0b6512dc470a00287343ade421db55c21a6fb52afbe86",
+      "license": "Apache-2.0",
+      "localModification": true,
+      "localModificationNote": "Lokal an das Projekt-Template angepasst; computedHash beschreibt den unveränderten Upstream-Stand am gepinnten Commit.",
+      "skillPath": "skills/caveman-commit/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "JuliusBrussee/caveman",
+      "sourceType": "github"
+    },
+    "ci-cd-security": {
+      "commit": "cec5c9d99a86ae81041a89eee60f72ecb4d9cb1e",
+      "computedHash": "e867152a9265bd92de6752b5a787902a8f5f724432f37f584151c0dbccbd2894",
+      "license": "MIT",
+      "skillPath": "skills/ci-cd-security/SKILL.md",
+      "source": "superagent-ai/skills",
+      "sourceType": "github"
+    },
+    "code-review-excellence": {
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "computedHash": "1cc17f0cc82c1bcf1282b7a2de968ed9509f93c78f01fe511b2b4a36a79ffa08",
+      "license": "MIT",
+      "skillPath": "plugins/developer-essentials/skills/code-review-excellence/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "codeql": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "6423300c8b76515c71949224f2c53e51f4353b54cc8d4973aaa82ed244d70b7c",
+      "license": "MIT",
+      "skillPath": "skills/codeql/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "container-hardening": {
+      "commit": "0365f57a079b1332f95cf26e31dd2d5332a8399f",
+      "computedHash": "66d7207f8ed9af2bc11e3da7bfb17f7c1766c5a5d198c88521383cfb5f082114",
+      "license": "MIT",
+      "skillPath": "security/hardening/container-hardening/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "BagelHole/DevOps-Security-Agent-Skills",
+      "sourceType": "github"
+    },
+    "container-scanning": {
+      "commit": "0365f57a079b1332f95cf26e31dd2d5332a8399f",
+      "computedHash": "8be500a1655fa44f1d5201d9bce935ebbb2710ff352a20c6adaf35a288b65cb0",
+      "license": "MIT",
+      "skillPath": "security/scanning/container-scanning/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "BagelHole/DevOps-Security-Agent-Skills",
+      "sourceType": "github"
+    },
+    "create-architectural-decision-record": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "39fdd31681a04208dd54e0705a22803fdf40afa0a2d6f1b3b6d34adf00e5cecf",
+      "license": "MIT",
+      "skillPath": "skills/create-architectural-decision-record/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "create-implementation-plan": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "c84cea419c511dc4f1959c3c097d1aa9a0690269c1d1c05f3e1ece5d8b483710",
+      "license": "MIT",
+      "skillPath": "skills/create-implementation-plan/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "dependabot": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "e7dcdefae4267b43969c776e1837e7a597d9a3c1842bf49f0e5fa76fc6352f3c",
+      "license": "MIT",
+      "skillPath": "skills/dependabot/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "docker-compose": {
+      "commit": "0365f57a079b1332f95cf26e31dd2d5332a8399f",
+      "computedHash": "825190e3b81ab70e90ac88c87323f2ca1db3336f35b407913783539801acdb19",
+      "license": "MIT",
+      "skillPath": "devops/containers/docker-compose/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "BagelHole/DevOps-Security-Agent-Skills",
+      "sourceType": "github"
+    },
+    "documentation-writer": {
+      "commit": "43a11657b19afaa96568f4736a14f80583b8f583",
+      "computedHash": "b2de0a266264b7a994d9bf1b771d3b35ab3780d16ccd658ffceb2936d3df1db6",
+      "license": "MIT",
+      "localModification": true,
+      "localModificationNote": "Lokal an das Projekt-Template angepasst; computedHash beschreibt den unveränderten Upstream-Stand am gepinnten Commit.",
+      "skillPath": "skills/documentation-writer/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "e2e-testing-patterns": {
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "computedHash": "4cbd1f5464140eceee76fb75df11e3a30a4d6b3386bfc51af062688aaa425d92",
+      "license": "MIT",
+      "skillPath": "plugins/developer-essentials/skills/e2e-testing-patterns/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "editorconfig": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "e2950e14f775819f269def98c25bb422da0fe77a83626da9af9347a119d1ddf5",
+      "license": "MIT",
+      "skillPath": "skills/editorconfig/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "fedora-linux-triage": {
+      "commit": "162f673bfd07588d9b5ae48517b5327cbe93dc54",
+      "computedHash": "96f363d593ab9f544638927665ffc5f11dc3dc0ace5d3bf6d23439624e00f0dd",
+      "license": "MIT",
+      "skillPath": "skills/fedora-linux-triage/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "frontend-craft": {
+      "commit": "aca31562a7306bc734772ef1fedf9173a1ec913c",
+      "computedHash": "08b00d4b0b31b2b1a51d3679a0a3be43cc8061f7bdeceeb8ba06575527100ef3",
+      "license": "MIT",
+      "skillPath": "skills/frontend-craft/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "sentimony/skills",
+      "sourceType": "github"
+    },
+    "frontend-design": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "license": "Apache-2.0",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "gh-cli": {
+      "commit": "d8226adbaca09f5b282d20dd91c6ead62f98305c",
+      "computedHash": "cc2f7d1ec6459f28948ba98117f3ce8f7d8b38d70c1821abff798d8461d04827",
+      "license": "MIT",
+      "localModification": true,
+      "localModificationNote": "Lokal an das Projekt-Template angepasst; computedHash beschreibt den unveränderten Upstream-Stand am gepinnten Commit.",
+      "skillPath": "skills/gh-cli/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "logicrw/gh-cli-skill",
+      "sourceType": "github"
+    },
+    "git-guardrails-claude-code": {
+      "commit": "9169c92c5e536f285f006f878095963b4afc675e",
+      "computedHash": "7aa92e9d469c6cd0b24ed8accb2e4be681c44c1524d71604c06b4055b7b56482",
+      "license": "MIT",
+      "skillPath": "skills/misc/git-guardrails-claude-code/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "github-actions-hardening": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "ce7df8e90622480a41ffae4a81c78dbf4de3a6965cc21a91693efdf15fb3284c",
+      "license": "MIT",
+      "skillPath": "skills/github-actions-hardening/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "grilling": {
+      "commit": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e",
+      "computedHash": "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40",
+      "license": "MIT",
+      "skillPath": "skills/productivity/grilling/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "javascript-testing-patterns": {
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "computedHash": "df9a91c014dd91ee65d7008cd23929cbe4b9e2087d67cdb31ebd0ab3831134af",
+      "license": "MIT",
+      "skillPath": "plugins/javascript-typescript/skills/javascript-testing-patterns/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "judge": {
+      "commit": null,
+      "computedHash": null,
+      "license": "projekteigen",
+      "skillPath": ".agents/skills/judge/SKILL.md",
+      "skillPathScope": "project",
+      "source": "./lokal, keine externe Quelle dokumentiert",
+      "sourceType": "local"
+    },
+    "k8s-security-policies": {
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "computedHash": "e53f7f282fa29a7581d06479e02f92819fce278219edb1e5f7a2d8dfe40fa5c9",
+      "license": "MIT",
+      "skillPath": "plugins/kubernetes-operations/skills/k8s-security-policies/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "linux-administration": {
+      "commit": "0365f57a079b1332f95cf26e31dd2d5332a8399f",
+      "computedHash": "d51da00919a71de8c94f57b05bd8d871179b23f63785d9d62a80376f53483267",
+      "license": "MIT",
+      "skillPath": "infrastructure/servers/linux-administration/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "BagelHole/DevOps-Security-Agent-Skills",
+      "sourceType": "github"
+    },
+    "linux-hardening": {
+      "commit": "0365f57a079b1332f95cf26e31dd2d5332a8399f",
+      "computedHash": "1d8e460d214502c209dfc0ac552ab23ea11f0bda96e0f17a77aa41b9ca67548a",
+      "license": "MIT",
+      "skillPath": "security/hardening/linux-hardening/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "BagelHole/DevOps-Security-Agent-Skills",
+      "sourceType": "github"
+    },
+    "mcp-server-security": {
+      "commit": "0365f57a079b1332f95cf26e31dd2d5332a8399f",
+      "computedHash": "f69ce1fab34dc3a40b0f23f29868829e48cb02b24773aef63c8c6c9a5695b246",
+      "license": "MIT",
+      "skillPath": "security/ai/mcp-server-security/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "BagelHole/DevOps-Security-Agent-Skills",
+      "sourceType": "github"
+    },
+    "multi-stage-dockerfile": {
+      "commit": "162f673bfd07588d9b5ae48517b5327cbe93dc54",
+      "computedHash": "c74ad7dbfdc563e9a95308b7ff812882fa79872a097a2950c4f8346c815bdab6",
+      "license": "MIT",
+      "skillPath": "skills/multi-stage-dockerfile/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "omoslim-free-model-config": {
+      "commit": "432fb4eae1c56e1dd89df8b9d8d05d84efb3451c",
+      "computedHash": null,
+      "license": "MIT",
+      "localModification": true,
+      "localModificationNote": "Lokal an das Schema der installierten oh-my-opencode-slim-Version angepasst (validate_config.py und SKILL.md); computedHash wurde nicht berechnet. Die Quelle führt ihr SKILL.md im Repository-Wurzelverzeichnis; skillPath: \"SKILL.md\" weicht deshalb von der Konvention der übrigen Einträge ab.",
+      "skillPath": "SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "yekai1024/omoslim-free-model-config",
+      "sourceType": "github"
+    },
+    "opentelemetry": {
+      "commit": "8fb72a527961f05e708f53d2a0500709e12d7970",
+      "computedHash": "e4302d3369cb60e2cfc300624b8f686537251f13a6dc3f0c86d1b16e3c7d0b22",
+      "license": "Apache-2.0",
+      "skillPath": "skills/grafana-core/opentelemetry/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "grafana/skills",
+      "sourceType": "github"
+    },
+    "playwright-best-practices": {
+      "commit": "0b75b5835a87de1fdd202ba965f3bc5a27738fdf",
+      "computedHash": "111e9d3e9d63dea34814120fb6583c0b28ee45371662801d8e8d8bdf4b05dcb0",
+      "license": "MIT",
+      "skillPath": "playwright-best-practices/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "currents-dev/playwright-best-practices-skill",
+      "sourceType": "github"
+    },
+    "podman": {
+      "commit": "0365f57a079b1332f95cf26e31dd2d5332a8399f",
+      "computedHash": "7495b1893fde4bdf8116a95f13b71fc556bce7c6082c947e6e61f13cb4cd540f",
+      "license": "MIT",
+      "skillPath": "devops/containers/podman/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "BagelHole/DevOps-Security-Agent-Skills",
+      "sourceType": "github"
+    },
+    "podman-fedora-rootless": {
+      "commit": null,
+      "computedHash": null,
+      "license": "MIT",
+      "skillPath": ".agents/skills/podman-fedora-rootless/SKILL.md",
+      "skillPathScope": "project",
+      "source": "./lokal, keine externe Quelle dokumentiert",
+      "sourceType": "local"
+    },
+    "ponytail": {
+      "commit": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+      "computedHash": "56d72677aca02689ac89bd48734e8c19b40ab86716d1257eaf5f1238b43cda6b",
+      "license": "MIT",
+      "localModification": true,
+      "localModificationNote": "Lokal an das Projekt-Template angepasst; computedHash beschreibt den unveränderten Upstream-Stand am gepinnten Commit.",
+      "skillPath": "skills/ponytail/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "DietrichGebert/ponytail",
+      "sourceType": "github"
+    },
+    "postgresql-code-review": {
+      "commit": "ddc1b0bf3722e2e08edf8178bf9a53b7b72f3268",
+      "computedHash": "a847ed08b9b1f786e9e7048e93a701f0fe20a92717d96b02b21b87301c8a4edf",
+      "license": "MIT",
+      "skillPath": "skills/postgresql-code-review/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "prd": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "424b3e518d548708e4a2d3124ab9b7b57c0f0d9261bef6e7c91ad4dd7c9e0840",
+      "license": "MIT",
+      "skillPath": "skills/prd/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "project-manager-backlog": {
+      "commit": null,
+      "computedHash": null,
+      "license": "MIT",
+      "skillPath": ".agents/skills/project-manager-backlog/SKILL.md",
+      "skillPathScope": "project",
+      "source": "./lokal, keine externe Quelle dokumentiert",
+      "sourceType": "local"
     },
     "python-anti-patterns": {
       "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
@@ -77,11 +498,118 @@
       "source": "Mindrally/skills",
       "sourceType": "github"
     },
+    "repo-standardizer": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "617dc57f35224ef2e1f717c0f2a3ad89cf17dd58e200843984409ee43055fd65",
+      "license": "MIT",
+      "skillPath": "skills/repo-standardizer/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "rf-browser": {
+      "commit": "b1d5f82f8ade01419f3e76d33c4abadf867cbfc0",
+      "computedHash": "753d41ee82f6268948233af700383ef83defa64d5c7515be6fcc9a06de21e0d9",
+      "license": "Apache-2.0",
+      "skillPath": "skills/rf-browser/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "manykarim/robotframework-agentskills",
+      "sourceType": "github"
+    },
+    "rf-language": {
+      "commit": "b1d5f82f8ade01419f3e76d33c4abadf867cbfc0",
+      "computedHash": "9f82f4c4a6c0cbe9409b51ecbbd0c28fd02677655ed033c49c842fca06515eca",
+      "license": "Apache-2.0",
+      "skillPath": "skills/rf-language/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "manykarim/robotframework-agentskills",
+      "sourceType": "github"
+    },
+    "rf-python-library": {
+      "commit": "b1d5f82f8ade01419f3e76d33c4abadf867cbfc0",
+      "computedHash": "726ea07a28898a5beec1ef8522281e6bf03ddd4efe85c0ef29f207e647114dfe",
+      "license": "Apache-2.0",
+      "skillPath": "skills/rf-python-library/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "manykarim/robotframework-agentskills",
+      "sourceType": "github"
+    },
+    "rf-requests": {
+      "commit": "b1d5f82f8ade01419f3e76d33c4abadf867cbfc0",
+      "computedHash": "2e1a71700b72a20008863d255c2c7c1ce12539d4fbe9972b47ce47c4e65c327e",
+      "license": "Apache-2.0",
+      "skillPath": "skills/rf-requests/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "manykarim/robotframework-agentskills",
+      "sourceType": "github"
+    },
+    "rf-restinstance": {
+      "commit": "b1d5f82f8ade01419f3e76d33c4abadf867cbfc0",
+      "computedHash": "5d9d5e1b26596ae050a225f3abf9bcce0dd71ea6d0bf4ec14e54a69445b2af21",
+      "license": "Apache-2.0",
+      "skillPath": "skills/rf-restinstance/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "manykarim/robotframework-agentskills",
+      "sourceType": "github"
+    },
+    "rf-setup": {
+      "commit": "b1d5f82f8ade01419f3e76d33c4abadf867cbfc0",
+      "computedHash": "a9afd3604efc26973d3f7a59061130f506d5a109ec341749133204a44dc59323",
+      "license": "Apache-2.0",
+      "skillPath": "skills/rf-setup/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "manykarim/robotframework-agentskills",
+      "sourceType": "github"
+    },
+    "secret-hygiene": {
+      "commit": "aca31562a7306bc734772ef1fedf9173a1ec913c",
+      "computedHash": "f0999f70028d4946e20e2d8504f61547e5224245a765332ff4eeed7abe64e747",
+      "license": "MIT",
+      "skillPath": "skills/secret-hygiene/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "sentimony/skills",
+      "sourceType": "github"
+    },
+    "secret-scanning": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "8dde2bc195cf4d55a960d49bab4b75ac6e8d207825bd0d5c0e5c754655c46169",
+      "license": "MIT",
+      "skillPath": "skills/secret-scanning/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
     "secrets-management": {
-      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
       "computedHash": "29151cb60e6494d6528526fc32ccef4d21758c220283c87dbcde41b406a68599",
+      "license": "MIT",
       "skillPath": "plugins/cicd-automation/skills/secrets-management/SKILL.md",
+      "skillPathScope": "upstream",
       "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "security-review": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "17a664332a57b2f83c08906e5d8eeb07da112b77466e7e7fca782bfd4e713695",
+      "license": "MIT",
+      "skillPath": "skills/security-review/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "shellcheck-configuration": {
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "computedHash": "e4a65482cd932438bf6d98cc404814ad3cb8e21b13ad3589215489db1bd9df63",
+      "license": "MIT",
+      "skillPath": "plugins/shell-scripting/skills/shellcheck-configuration/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "sql-code-review": {
+      "commit": "ddc1b0bf3722e2e08edf8178bf9a53b7b72f3268",
+      "computedHash": "843182cd2360bbcfd6b6d96e465681a6744e85ccc6c61e85637911218fca200b",
+      "license": "MIT",
+      "skillPath": "skills/sql-code-review/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "github/awesome-copilot",
       "sourceType": "github"
     },
     "sql-optimization-patterns": {
@@ -91,6 +619,30 @@
       "source": "wshobson/agents",
       "sourceType": "github"
     },
+    "structured-autonomy-generate": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "b087f589e439fa9b64ce8eebfae59334140f03445e34b45b795ebbf38cf252be",
+      "license": "MIT",
+      "skillPath": "skills/structured-autonomy-generate/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "structured-autonomy-implement": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "daafe6123fc133c17a4dec489cbad0542902ce6b7aa24d42cb1142846a92f991",
+      "license": "MIT",
+      "skillPath": "skills/structured-autonomy-implement/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "structured-autonomy-plan": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "914dcf21c0bd390d380b61b07105bddd40fd8aed0e29db9bd4717f900e06fd3a",
+      "license": "MIT",
+      "skillPath": "skills/structured-autonomy-plan/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
     "supabase-postgres-best-practices": {
       "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
       "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505",
@@ -98,11 +650,76 @@
       "source": "supabase/agent-skills",
       "sourceType": "github"
     },
+    "systematic-debugging": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "79ff0583175346e39431b0dc713b223edd1bd7a7ea2b6c8b78b2fb9a3fed6782",
+      "license": "MIT",
+      "localModification": true,
+      "localModificationNote": "Hinweis zu nicht installierten Sub-Skills (superpowers:test-driven-development, superpowers:verification-before-completion) direkt nach dem Frontmatter ergänzt; die Verweise selbst bleiben unverändert. computedHash beschreibt den unveränderten Upstream-Stand am gepinnten Commit.",
+      "skillPath": "skills/systematic-debugging/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
+    "tdd": {
+      "commit": "9169c92c5e536f285f006f878095963b4afc675e",
+      "computedHash": "e3e0f78ff1c2d52ffefa0378baa1e80e129d359288cf9a56f4e59afcd2aac86c",
+      "license": "MIT",
+      "skillPath": "skills/engineering/tdd/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
     "temporal-python-testing": {
       "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
       "computedHash": "f51b09d5fb63aaa06f3e59041b0377e4ee1e5fb7aca3c352ddd3f8671145429e",
       "skillPath": "plugins/backend-development/skills/temporal-python-testing/SKILL.md",
       "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "test-gap-audit": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "e8bd97ba89afb424c9179d8c0a4478ecb90e8b85fe2e6d236c26b65a59aa0028",
+      "license": "MIT",
+      "skillPath": "skills/test-gap-audit/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "threat-model-analyst": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "bb880dee7f9036583a2d28d1d44a8e4d109abcec1e60171238758b62f55e7174",
+      "license": "MIT",
+      "skillPath": "skills/threat-model-analyst/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "web-design-reviewer": {
+      "commit": "ddc1b0bf3722e2e08edf8178bf9a53b7b72f3268",
+      "computedHash": "73ae10d780502c1e9269ca461622362839a855fcd4ec0d3091fed4b506110b3b",
+      "license": "MIT",
+      "skillPath": "skills/web-design-reviewer/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "webapp-testing": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "computedHash": "48cd9a742a59250edec6db89cf081ef5465f365e2133f6d6c5e29c380b754b7d",
+      "license": "Apache-2.0",
+      "skillPath": "skills/webapp-testing/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "writing-plans": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "ef082ddb5354d736059397133b3682e8a0c85c57906affe47c9da354cbb7c91e",
+      "license": "MIT",
+      "localModification": true,
+      "localModificationNote": "Hinweis zu nicht installierten Sub-Skills (superpowers:using-git-worktrees, superpowers:subagent-driven-development, superpowers:executing-plans) direkt nach dem Frontmatter ergänzt; die Verweise selbst bleiben unverändert. computedHash beschreibt den unveränderten Upstream-Stand am gepinnten Commit.",
+      "skillPath": "skills/writing-plans/SKILL.md",
+      "skillPathScope": "upstream",
+      "source": "obra/superpowers",
       "sourceType": "github"
     }
   },
