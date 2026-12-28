@@ -21,7 +21,10 @@ Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, 
 > (`services/calcops/`) gemäß der
 > [calcops-Spezifikation](docs/superpowers/specs/2026-12-09-calcops-design.md)
 > wieder her. TASK-55 ergänzt den Backend-Dispatch mit einem HTTP-Client für
-> die Berechnungsdienste; Stack-Integration und übrige Komponenten folgen.
+> die Berechnungsdienste. TASK-56 ergänzt das gemeinsame Berechnungsmodell und
+> den gRPC/Protobuf-Vertrag mit generierten Stubs gemäß
+> [ADR-013](docs/adr/ADR-013-grpc-statt-soap.md); Stack-Integration und übrige
+> Komponenten folgen.
 
 ## Architektur in einem Satz
 
