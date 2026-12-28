@@ -11,6 +11,7 @@ vier Operatoren ``+``, ``-``, ``*`` oder ``/``. Ungültige Eingaben — darunter
 eine Division durch null — werfen einen ``ValidationError``.
 """
 
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -55,3 +56,33 @@ class SubmitCalculationCommand(BaseModel):
         if self.operator == "/" and self.operand_b == 0:
             raise ValueError("Division durch Null ist nicht erlaubt.")
         return self
+
+
+class CalculationRecord(BaseModel):
+    """Der persistierte Berechnungsdatensatz für die MQ-Veröffentlichung.
+
+    Das Modell bildet einen erfolgreich gespeicherten Datensatz ab: die
+    ``calculation_id``, beide Operanden als Festkomma-Strings, den Operator,
+    den formatierten Ergebnis-String und den von PostgreSQL gelieferten
+    ``created_at``-Zeitstempel.
+
+    Beispiel:
+        >>> CalculationRecord(
+        ...     calculation_id="f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
+        ...     operand_a="12.5",
+        ...     operator="+",
+        ...     operand_b="4",
+        ...     result="16.5",
+        ...     created_at="2026-12-09T10:00:00Z",
+        ... )
+        CalculationRecord(...)
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    calculation_id: UUID
+    operand_a: str
+    operator: Operator
+    operand_b: str
+    result: str
+    created_at: datetime

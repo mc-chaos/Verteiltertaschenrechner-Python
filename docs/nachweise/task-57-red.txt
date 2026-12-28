@@ -1,0 +1,12 @@
+Datum: 2026-12-28
+Git-HEAD: 73bf39f (Branch: feature/TASK-57-restart-backend-db-mq)
+Befehl: .venv/bin/pytest tests/unit/test_migrations.py tests/unit/test_calculation_repository.py tests/unit/test_result_publisher.py -q
+Exit-Code: 1
+Erwarteter Zustand: fehlgeschlagen (RED gegen das Geruest mit NotImplementedError und SQL-Platzhaltern; CalculationRecord-Datentyp-Tests gruen)
+Beispiel-Test: tests/unit/test_migrations.py:229 — test_ausstehende_migrationen_werden_sortiert_angewendet
+
+--- AUSGABE (Auszug) ---
+services/shared/migrations.py:90: NotImplementedError
+NotImplementedError: TASK-57: noch nicht implementiert
+=========================== short test summary info ============================
+36 failed, 4 passed in 0.31s
