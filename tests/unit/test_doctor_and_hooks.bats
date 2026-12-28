@@ -19,6 +19,10 @@ teardown() {
   if [ -n "${FAKE_PODMAN_DIR:-}" ]; then
     rm -rf "${FAKE_PODMAN_DIR}"
   fi
+  # Wegwerf-Repo der protect-main-Tests entfernen, auch bei Fehlschlag (TASK-47).
+  if [ -n "${PROTECT_MAIN_REPO:-}" ]; then
+    rm -rf "${PROTECT_MAIN_REPO}"
+  fi
 }
 
 @test "010-prevent-main-push blockiert Push auf refs/heads/main" {
@@ -487,4 +491,116 @@ EOF
 
   [ "$status" -eq 0 ]
   [ "$output" = "$(git rev-parse --show-toplevel)|task list --plain" ]
+}
+
+# --- TASK-47: pre-commit-Hook 020-protect-main (RED, Implementierung folgt) ---
+
+# Git-Aufrufe in Wegwerf-Repos mit fester Identitaet und explizitem hooksPath,
+# damit globale Konfiguration (user.*, init.templateDir, core.hooksPath)
+# die Faelle nicht verfaelscht.
+_pm_git() {
+  git -c user.name=Test -c user.email=test@example.invalid \
+    -c core.hooksPath=.git/hooks "$@"
+}
+
+# Hermetisches Wegwerf-Repository auf main mit einem Initial-Commit.
+# teardown() raeumt PROTECT_MAIN_REPO auch bei Fehlschlag ab.
+_make_main_repo() {
+  local repo="$1"
+  rm -rf "${repo}"
+  PROTECT_MAIN_REPO="${repo}"
+  git init -q -b main "${repo}"
+  printf 'basis\n' > "${repo}/basis.txt"
+  _pm_git -C "${repo}" add basis.txt
+  _pm_git -C "${repo}" commit -q -m init
+}
+
+@test "020-protect-main existiert und ist ausfuehrbar" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/020-protect-main"
+  [ -f "${hook}" ]
+  [ -x "${hook}" ]
+}
+
+@test "020-protect-main lehnt direkten Commit auf main ab" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/020-protect-main"
+  # Vorbedingung: ohne ausfuehrbaren Hook waere die Ablehnung unten vacuous
+  # (bash meldet 127 samt Pfad im Fehlertext).
+  [ -x "${hook}" ]
+  repo="${TMPDIR}/protect-main-deny"
+  _make_main_repo "${repo}"
+
+  run bash -c 'cd "$1" && "$2"' _ "${repo}" "${hook}"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *protect-main* || "$output" == *main* ]]
+}
+
+@test "020-protect-main erlaubt Feature-Branch" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/020-protect-main"
+  [ -x "${hook}" ]
+  repo="${TMPDIR}/protect-main-feature"
+  _make_main_repo "${repo}"
+  _pm_git -C "${repo}" checkout -q -b feature/TASK-99-test
+
+  run bash -c 'cd "$1" && "$2"' _ "${repo}" "${hook}"
+  [ "$status" -eq 0 ]
+}
+
+@test "020-protect-main erlaubt Merge-Commit auf main (MERGE_HEAD)" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/020-protect-main"
+  [ -x "${hook}" ]
+  repo="${TMPDIR}/protect-main-merge"
+  _make_main_repo "${repo}"
+  _pm_git -C "${repo}" checkout -q -b feature/TASK-99-merge
+  printf 'merge\n' > "${repo}/merge.txt"
+  _pm_git -C "${repo}" add merge.txt
+  _pm_git -C "${repo}" commit -q -m feature
+  _pm_git -C "${repo}" checkout -q main
+  _pm_git -C "${repo}" merge --no-commit --no-ff feature/TASK-99-merge
+
+  # Echter Merge-Zustand: MERGE_HEAD existiert, noch kein Commit erzeugt.
+  run git -C "${repo}" rev-parse -q --verify MERGE_HEAD
+  [ "$status" -eq 0 ]
+
+  run bash -c 'cd "$1" && "$2"' _ "${repo}" "${hook}"
+  [ "$status" -eq 0 ]
+}
+
+@test "020-protect-main blockiert main-Commit Ende-zu-Ende und erlaubt Feature-Commit" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/020-protect-main"
+  [ -x "${hook}" ]
+  repo="${TMPDIR}/protect-main-e2e"
+  _make_main_repo "${repo}"
+  mkdir -p "${repo}/.git/hooks"
+  cp "${hook}" "${repo}/.git/hooks/pre-commit"
+  chmod +x "${repo}/.git/hooks/pre-commit"
+  printf 'direkt\n' > "${repo}/direkt.txt"
+  _pm_git -C "${repo}" add direkt.txt
+
+  # Direkter Commit auf main scheitert am installierten Hook (kein --no-verify).
+  run _pm_git -C "${repo}" commit -m direct
+  [ "$status" -ne 0 ]
+
+  # Derselbe gestagte Inhalt auf dem Feature-Branch wird committet.
+  _pm_git -C "${repo}" checkout -q -b feature/TASK-99-test
+  run _pm_git -C "${repo}" commit -m feature
+  [ "$status" -eq 0 ]
+  run git -C "${repo}" log -1 --format=%s
+  [ "$status" -eq 0 ]
+  [ "$output" = "feature" ]
+}
+
+@test "020-protect-main veraendert auf main nichts (HEAD unveraendert)" {
+  hook="$(pwd)/.githooks/hooks/pre-commit/020-protect-main"
+  [ -x "${hook}" ]
+  repo="${TMPDIR}/protect-main-readonly"
+  _make_main_repo "${repo}"
+  before="$(git -C "${repo}" rev-parse HEAD)"
+
+  run bash -c 'cd "$1" && "$2"' _ "${repo}" "${hook}"
+
+  # Der Hook prueft nur: kein neuer Commit, kein geaenderter Arbeitsbaum/Index.
+  [ "$(git -C "${repo}" rev-parse HEAD)" = "${before}" ]
+  run git -C "${repo}" status --porcelain
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
