@@ -262,8 +262,8 @@ Wert aus `OTLP_CLIENT_SECRET_PREVIOUS`. Der Ablauf steht unter
 
 ### Datenmodell
 
-Die Tabellen entstehen über die Migrationen in
-[`services/db/migrations/`](../services/db/migrations/):
+Die Tabellen entstehen über die Migrationen unter
+`services/db/migrations/`:
 
 - **`users`** (Migration 002): `id` (BIGSERIAL), `username` (eindeutig),
   `password_hash` (Argon2id, kein Klartext), `role` (`admin` oder `user`,
