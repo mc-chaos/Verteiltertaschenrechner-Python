@@ -20,7 +20,8 @@ Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, 
 > (`services/shared/decimal_math.py`) und den CalcOps-Service
 > (`services/calcops/`) gemäß der
 > [calcops-Spezifikation](docs/superpowers/specs/2026-12-09-calcops-design.md)
-> wieder her; Stack und übrige Komponenten folgen.
+> wieder her. TASK-55 ergänzt den Backend-Dispatch mit einem HTTP-Client für
+> die Berechnungsdienste; Stack-Integration und übrige Komponenten folgen.
 
 ## Architektur in einem Satz
 
