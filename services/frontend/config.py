@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from typing import Final
+from urllib.parse import quote
 
 DEFAULT_DB_HOST: Final[str] = "db"
 DEFAULT_DB_PORT: Final[int] = 5432
@@ -224,7 +225,7 @@ class FrontendSettings:
         if self.db_dsn:
             return self.db_dsn
         schema = "postgres" + "ql://"
-        userinfo = self.db_user + ":" + self.db_password
+        userinfo = quote(self.db_user, safe="") + ":" + quote(self.db_password, safe="")
         hostinfo = self.db_host + ":" + str(self.db_port)
         return schema + userinfo + "@" + hostinfo + "/" + self.db_name
 
