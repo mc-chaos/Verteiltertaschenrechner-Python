@@ -9,14 +9,22 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- Restart v2, WebUI und Nginx (TASK-62): statische, zweigeteilte Oberfläche
+  mit Login, rollenabhängiger Historie und Admin-Nutzerverwaltung für Anlegen,
+  Rollenwechsel, Aktivieren/Deaktivieren und Löschen. Browser-Aufrufe tragen
+  `traceparent`; Berechnungen exportieren Browser-Traces, Metriken und Logs
+  über OTLP. Die Nginx-Konfiguration ergänzt TLS auf Port `8080`,
+  Sicherheitsheader und CSP, API-/OTLP-Grenzen sowie die Weiterleitung der
+  OTLP-Pfade an das Frontend-Gateway. Die Integration in Compose, Container
+  und Collector sowie die E2E-Abnahme folgen in TASK-63.
+
 - Restart v2, Frontend-Berechnungs-API und OTel-Gateway (TASK-61):
   `POST /api/calculate` leitet Aufträge mit einem `aud=backend`-Token per gRPC
   weiter und liest das Ergebnis aus Redis Streams; Historie und Einzelabruf
   wenden die rollenabhängigen Sichtbarkeitsregeln an. Das Frontend leitet
   Browser-OTLP über sessiongeschützte `/otel/v1/{traces,metrics,logs}`-Pfade
   mit `aud=otlp-collector` weiter. Die Laufzeit baut fehlende gRPC-, Redis-,
-  PostgreSQL- und OTel-Dienste aus den Settings. WebUI/Nginx (TASK-62) sowie
-  Compose-, Collector- und E2E-Integration (TASK-63) bleiben offen.
+  PostgreSQL- und OTel-Dienste aus den Settings.
 
 - Restart v2, Frontend Auth-BFF (TASK-60): Login/Logout und Session-Endpunkte
   mit CSRF-Schutz, Admin-Nutzerverwaltung, Argon2id-Passwort-Hashing und

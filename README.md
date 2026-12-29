@@ -1,13 +1,15 @@
 # Verteilter Taschenrechner (Python)
 
-Ein vollständig containerisierter, selbstgeschlossener verteilter Taschenrechner als
-Referenz- und Testprojekt für Spec-Driven Development, isolierte Git-Worktrees und
-durchgängige OpenTelemetry-Instrumentierung mit Traces, Metriken und Logs.
+Ein verteiltes Taschenrechner-Projekt als Referenz- und Testprojekt für
+Spec-Driven Development und isolierte Git-Worktrees. Ziel ist ein vollständig
+containerisierter, selbstgeschlossener Stack mit durchgängiger
+OpenTelemetry-Instrumentierung für Traces, Metriken und Logs.
 
-Die Anwendung besteht aus neun Fachkomponenten (`webui`, `frontend`, `backend`,
+Der Ziel-Stack besteht aus neun Fachkomponenten (`webui`, `frontend`, `backend`,
 `calc-add`, `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`) sowie einem
-Observability-Stack (`otel-collector`, `oteltui`). Einziger zum Host exponierter
-Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, TLS).
+Observability-Stack (`otel-collector`, `oteltui`). Vorgesehener Hostzugang ist
+die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, TLS);
+die Restart-v2-Einbindung dieses Stacks steht noch aus (TASK-63).
 
 Öffentliches Repository: <https://github.com/mc-chaos/Verteiltertaschenrechner-Python>
 
@@ -32,23 +34,28 @@ Port ist die WebUI auf `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`, 
 > `telemetry.py`, `auth.py`). TASK-59 ergänzt den Backend-Standardvalidator,
 > der Dienst-Tokens gegen die JWKS prüft. TASK-60 ergänzt das Auth-BFF;
 > TASK-61 ergänzt die Frontend-Berechnungs- und Historien-API sowie das
-> sessiongeschützte OTel-Gateway. WebUI/Nginx folgen in TASK-62, die
-> Compose-/Collector-Integration und E2E-Abnahme in TASK-63. Details stehen in
+> sessiongeschützte OTel-Gateway. TASK-62 ergänzt die statische WebUI und die
+> Nginx-Konfiguration mit TLS auf internem Port `8080`. Im Worktree sind
+> 726 Unit-Tests grün; Ruff, Format-Check und Pyright sind ohne Befund.
+> Compose-/Container-/Collector-Integration und E2E-Abnahme folgen in TASK-63;
+> erst dann ist der vorgesehene Hostzugang `https://localhost:8110` in den
+> Restart-v2-Stack eingebunden. Details stehen in
 > [`docs/auth.md`](docs/auth.md#umsetzungsstand).
 
-## Architektur in einem Satz
+> **Hinweis zum Stack-Abschnitt:** Die folgenden Container- und E2E-Befehle
+> beschreiben den früheren Stack-Stand. Die aktuelle Restart-v2-Einbindung
+> folgt in TASK-63.
 
-Die WebUI reicht JSON per HTTP an das `frontend` weiter; das `frontend` übergibt die
-Berechnung per gRPC an das `backend`. Dieses leitet sie je nach
-Operator an `calc-add`, `calc-sub`, `calc-mul` oder `calc-div` weiter, persistiert
-das Ergebnis zuerst in PostgreSQL und stellt es danach über Redis Streams bereit.
-Das `frontend` liest das Ergebnis ab und liefert es an die WebUI zurück;
-Browser und
-Anwendungsdienste exportieren Traces, Metriken und Logs an den internen
-`otel-collector` und `oteltui`. PostgreSQL ergänzt SQL-Traces und Logs über
-`pg_otel`; seine Servermetriken werden ebenfalls im Collector erfasst.
-Browser-Spans einer Interaktion werden gebündelt übertragen, und SQLCommenter
-verknüpft PostgreSQL-Spans mit dem aufrufenden Trace.
+## Zielarchitektur
+
+Im Ziel-Stack reicht die WebUI JSON per HTTP an das `frontend` weiter; dieses
+übergibt Berechnungen per gRPC an das `backend`. Das Backend leitet sie je nach
+Operator an `calc-add`, `calc-sub`, `calc-mul` oder `calc-div` weiter,
+persistiert Ergebnisse in PostgreSQL und stellt sie über Redis Streams bereit.
+Die Compose-/Collector-Einbindung dieses Datenflusses folgt in TASK-63.
+Die UI lädt nach der Anmeldung den Verlauf und für Admins die Nutzerliste.
+Berechnungsaufrufe übernehmen den Trace-Kontext und exportieren Browser-
+Traces, Metriken und Logs; die Verbindung zum Collector folgt in TASK-63.
 
 ## Schnellstart (Entwicklung)
 
@@ -69,7 +76,7 @@ bats tests/unit/pre-commit-main-guard.bats tests/unit/autohook.bats \
   tests/unit/test_doctor_and_hooks.bats tests/unit/test_clean_tmp.bats
 ```
 
-## Kompletter Container-Stack
+## Container-Stack (früherer Stand; Restart-v2-Integration in TASK-63)
 
 ```bash
 # 1. Stack starten; fehlende lokale Secrets werden ergänzt.
@@ -180,13 +187,13 @@ und in den verlinkten Dokumenten.
   `backend` (`aud=backend`) und `calcops` (`aud=calcops`, Scope `invoke`) sowie
   OTLP-Authentifizierung inklusive OIDC-Prüfung am Collector und TLS.
   Konzept und Bedrohungsmodell: [`docs/auth.md`](docs/auth.md).
-- Im Restart v2 sind TASK-60 und TASK-61 umgesetzt: Das Frontend enthält
+- Im Restart v2 sind TASK-60, TASK-61 und TASK-62 umgesetzt: Das Frontend enthält
   Auth-BFF-Session- und Admin-Endpunkte, Passwort-Hashing, Startnutzer-Seed,
   den lokalen RS256/JWKS-Token-Aussteller, Berechnungs-/Historien-API und
-  OTel-Gateway. Für TASK-61 sind 641 Unit-Tests sowie Ruff, Format-Check und
-  Pyright ohne Befund gemeldet. WebUI/Nginx (TASK-62) sowie Compose-Stack,
-  Collector-Integration und End-to-End-Abnahme (TASK-63) stehen noch aus;
-  siehe
+  OTel-Gateway; TASK-62 ergänzt WebUI und Nginx-Quellkonfiguration. Für den
+  TASK-62-Stand sind 726 Unit-Tests sowie Ruff, Format-Check und Pyright ohne
+  Befund gemeldet. Compose-/Container-/Collector-Integration und
+  End-to-End-Abnahme (TASK-63) stehen noch aus; siehe
   [`docs/auth.md`](docs/auth.md#umsetzungsstand).
 - Das Gesamtprojekt ist am 2026-12-18 durch Sascha abgenommen
   ([`docs/abnahme.md`](docs/abnahme.md): „abgenommen … ohne Einschränkungen");

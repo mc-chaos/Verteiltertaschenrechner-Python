@@ -2,11 +2,18 @@
 
 ## Leitlinien
 
-1. **Minimale Exposition:** Einziger vom Compose-Stack exponierter Port ist die
-   WebUI auf Loopback (`http://localhost:8080`). Der optionale Host-Port `4319`
-   gehört zum Debug-Werkzeug `otel-mcp` und nicht zur Anwendungstopologie; er ist
-   nicht zu verwechseln mit dem Container-Port `4319` des Collector-Receivers
-   `otlp/pg` und separat dokumentiert
+Angaben zu Netzmitgliedschaften, Container-Härtung und Host-Portbindung
+beschreiben die frühere vollständige Stack-Integration beziehungsweise die
+Zieltopologie. Der Restart-v2-Compose-/Container-Stack wird erst in TASK-63
+eingebunden.
+
+1. **Minimale Exposition:** Der vorgesehene Hostzugang der WebUI ist
+   `https://localhost:8110` (`WEBUI_PORT`, Standard `8110`); Nginx verwendet
+   intern TLS auf Port `8080`. Die Restart-v2-Compose-/Container-Einbindung
+   dieses Ports folgt in TASK-63. Der optionale Host-Port `4319` gehört zum
+   Debug-Werkzeug `otel-mcp` und nicht zur Anwendungstopologie; er ist nicht zu
+   verwechseln mit dem Container-Port `4319` des Collector-Receivers `otlp/pg`
+   und separat dokumentiert
    ([ADR-004](adr/ADR-004-otel-mcp-debug-exporter.md)). `frontend`, `backend`, `calc-add`,
    `calc-sub`, `calc-mul`, `calc-div`, `db`, `mq`, `otel-collector` und
    `oteltui` sind nur intern erreichbar. Die vier calcops-Dienste erhalten
@@ -31,17 +38,18 @@
    ignoriert. Die Schreibhoheit liegt bei `warden`
    ([workflow.md](workflow.md#schreibhoheit)).
 
-Der `stub_status` ist ausschließlich im internen Netz erreichbar: `webui`
-liefert ihn auf dem zweiten Listener `8081` unter `location = /stub_status`;
-alle anderen Pfade auf diesem Port antworten mit `404`, und Port `8081` wird
-nicht am Host veröffentlicht. Die Mitgliedschaft des `otel-collector` im
-`edge_net` ist rein für dieses Scraping nötig (`nginx`-Receiver,
-`webui:8081/stub_status`, 30 s). Daraus entsteht keine neue Host-Angriffsfläche;
-der Collector veröffentlicht weiterhin keinen Port.
+Die TASK-62-Nginx-Konfiguration stellt `stub_status` auf dem zweiten Listener
+`8081` unter `location = /stub_status` bereit; alle anderen Pfade auf diesem
+Listener antworten mit `404`. Dass `8081` nicht am Host veröffentlicht wird,
+muss der Compose-Stack in TASK-63 sicherstellen. Die Mitgliedschaft des
+`otel-collector` im `edge_net` dient in der Zieltopologie dem Scraping dieses
+Endpunkts.
 
-## Container-Härtung
+## Container-Härtung im früheren Stack
 
-Die Härtung ist dienstspezifisch konfiguriert:
+Die folgende Härtung stammt aus der früheren Stack-Integration; für
+Restart v2 sind Image, Container-Runtime und Compose-Einbindung noch TASK-63.
+Die Härtung war dienstspezifisch konfiguriert:
 
 - `webui`, `frontend` und `backend` verwenden ein schreibgeschütztes Root-
   Dateisystem mit `/tmp` als `tmpfs`, verwerfen alle Linux-Capabilities und
@@ -66,8 +74,21 @@ Die Härtung ist dienstspezifisch konfiguriert:
   `calc-sub`, `calc-mul`, `calc-div`) haben Compose-Healthchecks. `webui`
   stellt außerdem `/healthz` bereit.
 
-`webui` nutzt ein unprivilegiertes Nginx-Image (`1.27.5-alpine-otel`) mit
-`server_tokens off`.
+Die frühere Stack-Integration verwendete ein unprivilegiertes Nginx-Image
+(`1.27.5-alpine-otel`). TASK-62 stellt die Nginx-Konfiguration bereit,
+`server_tokens off` ist gesetzt; Container-Image und Einbindung gehören zu
+TASK-63.
+
+Die TASK-62-Nginx-Konfiguration setzt TLS 1.2/1.3 voraus und erwartet
+Zertifikat und Schlüssel unter `/etc/nginx/tls/server.crt` und
+`/etc/nginx/tls/server.key`. Sie setzt `X-Content-Type-Options`,
+`X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` und eine CSP mit
+same-origin-Ressourcen, ohne Objekt-Einbettung und ohne Frame-Einbettung.
+Bei API- und OTLP-Proxy-Aufrufen setzt Nginx `X-Forwarded-For` auf
+`$remote_addr` und `X-Forwarded-Proto` auf `$scheme`; die Verwendung dieser
+Werte zur Client-Adressauflösung im Frontend ist damit nicht belegt.
+Bereitstellung und Mount der Zertifikate sowie die Portveröffentlichung sind
+Teil der noch offenen TASK-63-Integration.
 
 Die eigenen `frontend`-, `backend`- und calcops-Images laufen mit UID `10001`;
 `webui` läuft mit UID `101`. Der `otel-collector` wird in `podman-compose.yml`
@@ -75,9 +96,9 @@ explizit mit `user: "10001:10001"` gestartet.
 
 ## API-Rate-Limit
 
-Die folgenden Nginx-Grenzen beschreiben die bisherige Gateway-Konfiguration;
-ihre Einbindung in Restart v2 steht mit WebUI/Nginx noch aus (TASK-62).
-Unabhängig davon erzwingt die in TASK-61 implementierte Frontend-API für das
+Die TASK-62-Nginx-Konfiguration setzt die Gateway-Grenzen um; ihre
+Compose-/Container-Einbindung steht noch in TASK-63 aus. Unabhängig davon
+erzwingt die in TASK-61 implementierte Frontend-API für das
 Minting von OTLP-Collector-Tokens ein Limit von 30 Anfragen je 60 Sekunden pro
 Nutzer (`429` mit `Retry-After`); Details stehen in
 [`auth.md`](auth.md#umgesetzt-task-61).
@@ -165,7 +186,7 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
   `edge_net`, der unter fremder Kontrolle steht; er erreicht benachbarte,
   unauthentifizierte Ports.
 - **Angreifer aus dem Host-Loopback:** ein lokaler Prozess auf dem Host, der
-  den einzigen veröffentlichten Port (`localhost:8080`) oder den optionalen
+  den vorgesehenen WebUI-Port (`https://localhost:8110`) oder den optionalen
   Debug-Host-Port `4319` (`otel-mcp`) erreicht.
 - **Supply-Chain-Angreifer:** kompromittiert Images, Python-Pakete oder
   Upstream-Quellen (etwa `pg_otel`) vor dem Bau.
@@ -175,9 +196,13 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
 
 ### Trust Boundaries
 
+Die folgende Netz- und Collector-Tabelle beschreibt die frühere vollständige
+Stack-Topologie. In Restart v2 sind die WebUI-/Nginx-Quellen vorhanden; die
+Compose-/Container-/Collector-Einbindung bleibt TASK-63.
+
 | Grenze | Verlauf | Schutz durch |
 |---|---|---|
-| Host ↔ `webui` | einziger veröffentlichter Port, standardmäßig Loopback `localhost:8080` | Loopback-Bindung, Nginx als reiner Proxy, CSP und Security-Header (`services/webui/nginx.conf`) |
+| Host ↔ `webui` | vorgesehener Loopback-Zugang `https://localhost:8110`; Nginx-intern TLS auf `8080` (Host-Mapping TASK-63) | Loopback-Bindung im Ziel-Stack, Nginx als reiner Proxy, TLS, CSP und Security-Header (`services/webui/nginx.conf`) |
 | `webui` (`edge_net`) ↔ `frontend` | `/api/*` und die `/otel/v1/*`-Pfade per Reverse-Proxy; der Nginx-OTel-Exporter sendet gRPC an `frontend:4317` | `frontend` ist die einzige Session- und Token-Autorität; Rate- und Größenlimits am Gateway. Der Relay-Listener auf `4317` ist ein transparenter Klartext-Weiterleiter (kein TLS, kein Token) mit Ziel `otel-collector:4320`, vorgesehen für Nginx im `edge_net` |
 | `frontend` ↔ `core_net` | `frontend` liegt in beiden Netzen und ist das kontrollierte Gateway | Netzsegmentierung; Backend, calcops und Collector prüfen Tokens selbst (calcops: `aud=calcops`, Scope `invoke`) |
 | Collector | `core_net` und `edge_net`; `4317`/`4318` mit TLS und OIDC, `4319` (`otlp/pg`, Container-Port) und `4320` (`otlp/nginx`, gRPC, nur Traces) ohne Auth und ohne Host-Port (für `pg_otel` bzw. die Nginx-Telemetrie vorgesehen) | OIDC-Authenticator, TLS für die Haupteingänge, keine Host-Ports (`services/otel/otel-collector-config.yaml`) |
@@ -186,6 +211,9 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
 | `otel-mcp` | Host-Loopback `4319` (Host-Port), nur bei aktivem Debug-Exporter | Loopback-Bindung, standardmäßig deaktivierter Toggle ([ADR-004](adr/ADR-004-otel-mcp-debug-exporter.md)) |
 
 ### Bedrohungen (STRIDE)
+
+Die folgenden Laufzeit- und Netzannahmen beziehen sich auf die frühere
+vollständige Stack-Topologie; die Restart-v2-Einbindung bleibt TASK-63.
 
 | Kategorie | Bedrohung | Betroffene Komponente | Bestehende Mitigation | Restrisiko |
 |---|---|---|---|---|
@@ -210,10 +238,11 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit (A)
 
 ### Bewusste und verworfene Risiken
 
-- **Kein TLS-Zwang lokal:** In der Entwicklung zählt der Loopback-Zugang; das
-  `Secure`-Attribut setzt das Cookie nur über TLS. Für gehärteten Betrieb ist
-  eine TLS-Terminierung vorzusehen
-  ([auth.md](auth.md#restrisiken-und-offene-punkte)).
+- **TLS-Bereitstellung:** TASK-62 konfiguriert TLS in Nginx; Zertifikat,
+  Schlüssel-Mount und Host-Portbindung sind noch in TASK-63 einzubinden. Ohne
+  diese Stack-Integration ist der vorgesehene `https://localhost:8110`-Zugang
+  nicht als laufender Restart-v2-Pfad belegt
+  ([Auth](auth.md#umsetzungsstand)).
 - **`4319` (`otlp/pg`) ohne Authentifizierung:** `pg_otel` kann keine
   kurzlebigen OIDC-Tokens erneuern; der Port ist ausschließlich für `pg_otel`
   im `core_net` gedacht und wird nie am Host veröffentlicht. Die Haupteingänge
