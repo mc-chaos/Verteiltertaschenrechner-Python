@@ -1,30 +1,33 @@
 ---
+updated_date: '2026-12-29T22:49:48Z'
 id: decision-2
 title: 'Q1: Interpretation der M2-Planning-Gate-Angabe'
 date: '2026-12-29T21:54:42Z'
-status: proposed
+status: accepted
 ---
 ## Context
 
 <!-- SECTION:CONTEXT:BEGIN -->
-Mensch hat am 2026-12-29 OpenAI Routing als ausdrücklich autorisierte M2-Baseline-Ausnahme freigegeben. Der Milestone m-2 wurde mit Planning-Gate-Status: PENDING angelegt, bevor TASK-68.3.1 geprüft wurde. TASK-68.3.1 ist inzwischen Done und dokumentiert Planning-Gate: PASS; milestone list zeigt m-2 aktiv. Die aktuelle CLI-Hilfe enthält keinen Milestone-Edit- oder Beschreibungs-Update-Befehl.
+Der Mensch hat OpenAI Routing am 2026-12-29 ausdrücklich als M2-Baseline-Ausnahme autorisiert. Milestone m-2 wurde mit Planning-Gate-Status: PENDING angelegt, bevor TASK-68.3.1 geprüft wurde. TASK-68.3.1 ist Done und dokumentiert Planning-Gate: PASS; `milestone list` zeigt m-2 aktiv. Die CLI bietet keinen Befehl zum Bearbeiten der Milestone-Beschreibung.
+
+Council-Q1-Ablauf: Am 2026-12-29 um 22:02:07 UTC wurde versehentlich ein zweiter, identischer Rundruf gesendet; die Prozessabweichung ist in TASK-68.1.1 vermerkt. Die 15-Minuten-Frist ab dem letzten Rundruf endete um 22:17 UTC. Fristgerechte Voten: orchestrator — ja (21:56:42 UTC); Verteilter-Taschenrechner-Golang — ja (22:07:17 UTC); Verteilter-Taschenrechner-rust — nein (22:07:19 UTC); _tpl_Project — ja (22:07:23 UTC). Verspätete und nicht gezählte Voten: Verteilter-Taschenrechner-Java — ja (22:21:14 UTC); Verteilter-Taschenrechner-Elixir — ja (22:21:16 UTC); Verteilter-Taschenrechner-nodejs — ja (22:21:21 UTC). Vom Workroot `opencode-slim-test` ging bis Fristende kein Votum ein. Ergebnis: 3 ja, 1 nein; Mehrheit unter den fristgerechten Voten.
 <!-- SECTION:CONTEXT:END -->
 
 ## Decision
 
 <!-- SECTION:DECISION:BEGIN -->
-Q1: Ist PENDING im Milestone-Text als Erstellungs-Snapshot zu behandeln oder als aktueller Gate-Status, der M2 blockiert?
+PENDING in der Milestone-Beschreibung ist ein Erstellungs-Snapshot und nicht der aktuelle Planning-Gate-Status. TASK-68.3.1 PASS ist der aktuelle Gate-Nachweis. Die Milestone-Datei wird nicht direkt geändert; der alte Snapshot bleibt offengelegt.
 <!-- SECTION:DECISION:END -->
 
 ## Consequences
 
 <!-- SECTION:CONSEQUENCES:BEGIN -->
-Wenn Erstellungs-Snapshot: Task-Gate bleibt die aktuelle Quelle und M2-Dokumentations-/Changelog-Arbeit kann fortgesetzt werden, ohne die Milestone-Datei direkt zu editieren. Wenn aktueller Status: M2 bleibt blockiert, bis ein unterstützter CLI-Updateweg für die Beschreibung gefunden oder freigegeben ist. Keine direkte Backlog-Dateiänderung wird hiermit autorisiert.
+Die M2-Dokumentations- und Changelog-Aufgaben dürfen auf Grundlage des abgeschlossenen TASK-68.3.1-PASS fortgesetzt werden. Die Milestone-Beschreibung selbst bleibt mangels unterstütztem CLI-Änderungsweg unverändert. Snapshot-Auslegung und aktuellen PASS-Nachweis weiterhin ausdrücklich nennen; M3–M9 bleiben unverändert.
 <!-- SECTION:CONSEQUENCES:END -->
 
 ## Alternatives
 
 <!-- SECTION:ALTERNATIVES:BEGIN -->
-A: PENDING ist ein historischer Wert zum Erstellungszeitpunkt; TASK-68.3.1 PASS ist aktuell. B: PENDING gilt als aktueller Widerspruch; M2 bleibt bis zu einem unterstützten Updateweg blockiert.
+Abgelehnt: PENDING als aktuellen Gate-Status behandeln und M2 bis zu einem unterstützten Änderungsweg für die Milestone-Beschreibung blockieren.
 <!-- SECTION:ALTERNATIVES:END -->
 
