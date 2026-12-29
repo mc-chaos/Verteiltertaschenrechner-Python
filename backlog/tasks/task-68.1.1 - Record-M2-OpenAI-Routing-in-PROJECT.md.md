@@ -5,10 +5,10 @@ status: In Progress
 assignee:
   - '@chronicler'
 created_date: '2026-12-29T21:44:11Z'
-updated_date: '2026-12-29T21:55:44Z'
+updated_date: '2026-12-29T22:03:16Z'
 field_updated_at:
   status: '2026-12-29T21:47:41.451Z'
-  content: '2026-12-29T21:55:44.808Z'
+  content: '2026-12-29T22:03:16.154Z'
 labels: []
 milestone: m-2
 dependencies:
@@ -75,6 +75,15 @@ created: 2026-12-29T21:55:44Z
 ---
 
 Judge-Gate: FAIL — F1: Der Milestone m-2 nennt Planning-Gate-Status: PENDING ohne historische Kennzeichnung, während TASK-68.3.1 Planning-Gate: PASS dokumentiert. PROJECT.md selbst behauptet keinen Gate-Status. Die CLI-Hilfe bietet keinen Milestone-Description-Update-Befehl; kein unterstützter Updateweg ist derzeit belegt.
+
+---
+
+author: orchestrator
+created: 2026-12-29T22:03:16Z
+
+---
+
+Council-Q1-Prozesshinweis: Um 22:02 UTC wurde versehentlich ein zweiter Rundruf mit derselben Frage-ID versandt, obwohl pro Frage-ID nur ein Rundruf vorgesehen ist. Es folgen keine weiteren Rundrufe; Auswertung erfolgt anhand fristgerechter Voten nach 15 Minuten ab dem letzten Rundruf. Diese Abweichung wird hier transparent festgehalten.
 
 ---
 <!-- COMMENTS:END -->
