@@ -1,17 +1,20 @@
 # Architektur
 
-> **Restart v2:** TASK-61 implementiert die Berechnungs-, Historien- und
-> Ergebnisrouten sowie das OTel-Gateway im Frontend-Code. Die folgenden
-> Komponenten- und Datenflussdiagramme beschreiben weiterhin die vollständige
-> Stack-Architektur; sie belegen nicht, dass die Restart-v2-WebUI/Nginx-
-> (TASK-62) oder Compose-/Collector-Verbindungen bereits integriert und
-> end-to-end geprüft sind (TASK-63).
+> **Restart v2:** TASK-60 bis TASK-62 stellen Auth-/Berechnungs-APIs sowie
+> WebUI-Assets und Nginx-Konfiguration bereit. Die Komponenten- und
+> Datenflussdiagramme beschreiben die Ziel- bzw. frühere vollständige
+> Stack-Architektur; Compose-/Container-/Collector-Einbindung und E2E-Prüfung
+> stehen in TASK-63 noch aus. Der vorgesehene Hostzugang ist
+> `https://localhost:8110`; die Nginx-Konfiguration verwendet intern TLS auf
+> `8080` und `stub_status` auf `8081`. `GET /api/health` liefert im aktuellen
+> Frontend-Code nur `status` und `db`, nicht die weiter unten beschriebenen
+> Collector-Zähler.
 
 ## Komponenten
 
 | Dienst | Rolle | Interner Port | Netz |
 |---|---|---|---|
-| `webui` | Nginx mit statischen Assets, einziger Host-Port | `8080`, `8081` (intern) | `edge_net` |
+| `webui` | Nginx mit statischen Assets; vorgesehener Host-Port `8110` | `8080` (TLS), `8081` (intern) | `edge_net` |
 | `frontend` | FastAPI REST-API, gRPC-Client zum Backend, OTel-Gateway, gRPC-Relay | `8000`, `4317` (Relay) | `edge_net`, `core_net` |
 | `backend` | FastAPI HTTP-Health und gRPC-Server (`CalculatorService`) mit Async-Worker | `50051` (gRPC), `8001` (HTTP-Health) | `core_net` |
 | `calc-add` | Addition per internem HTTP/JSON-Vertrag | `8002` | `core_net` |
@@ -23,8 +26,11 @@
 | `otel-collector` | OTLP-Receiver, Prozessoren, Exporter | `4317`, `4318`, `4319` (`otlp/pg`), `4320` (`otlp/nginx`), `13133`, `8888` | `core_net`, `edge_net` |
 | `oteltui` | Terminal-UI für Traces, Metriken und Logs | `4317` | `core_net` |
 
-Der `otel-collector` ist zusätzlich zum `core_net` Mitglied im `edge_net`, um
-den nur intern erreichbaren Nginx-`stub_status` unter
+Die Nginx-Quellkonfiguration ist in TASK-62 vorhanden; ihre Compose-
+Einbindung und der Host-Port `8110` sind noch nicht Teil des Restart-v2-
+Stacks. In der Zieltopologie ist der `otel-collector` zusätzlich zum
+`core_net` Mitglied im `edge_net`, um den nur intern erreichbaren
+Nginx-`stub_status` unter
 `webui:8081/stub_status` alle 30 s zu scrapen. Nginx bietet diesen Endpunkt auf
 einem zweiten Listener an; der Port `8081` wird nicht am Host veröffentlicht.
 
@@ -47,10 +53,12 @@ stehen in [Observability](observability.md).
 
 ## Architekturzeichnungen
 
-Das folgende Diagramm zeigt die Netze, die Dienste und den einzigen Host-Port.
-`frontend` und `otel-collector` sind Mitglied in beiden Netzen; alle übrigen
-Dienste gehören jeweils einem Netz an. Nur `webui` veröffentlicht einen
-Host-Port (`8080` auf Loopback).
+Das folgende Diagramm zeigt die Zieltopologie, Netze, Dienste und den
+vorgesehenen Host-Port. Der aktuelle Restart-v2-Stack ist noch nicht integriert.
+`frontend` und `otel-collector` sind in der Zieltopologie Mitglieder beider
+Netze; alle übrigen Dienste gehören jeweils einem Netz an. Nur `webui` soll
+den Host-Port `8110` auf Loopback veröffentlichen und intern auf Nginx-Port
+`8080` (TLS) abbilden.
 
 ```mermaid
 flowchart LR
@@ -69,7 +77,7 @@ flowchart LR
         collector["otel-collector<br/>4317/4318 TLS+OIDC<br/>4319 otlp/pg · 4320 otlp/nginx<br/>8888 · 13133<br/>(auch edge_net)"]
         oteltui["oteltui<br/>4317"]
     end
-    browser -->|"http://localhost:8080<br/>Loopback, einziger Host-Port"| webui
+    browser -->|"https://localhost:8110<br/>vorgesehen, Loopback (TASK-63)"| webui
     webui -->|"8000"| frontend
     webui -->|"OTLP/gRPC 4317"| frontend
     frontend -->|"TCP-Relay 4320"| collector
@@ -107,7 +115,7 @@ flowchart LR
    Redis Streams bereit (`XADD calc:result:<calculation_id>` mit `EXPIRE 60`).
    `XADD` und `EXPIRE` laufen gemeinsam in einer transaktionalen
    Redis-Pipeline (`MULTI`/`EXEC`) und damit atomar in einem Round-Trip
-   ([Observability](observability.md#laufzeitoptimierungen)).
+   ([Observability](observability.md#laufzeitoptimierungen-im-früheren-stack)).
 6. Das `frontend` wartet mit `XREAD COUNT 1 BLOCK 5000 STREAMS ... 0-0` auf das
    Ergebnis und gibt es an die WebUI zurück.
 7. Für den unteren UI-Bereich liest das `frontend` die Historie direkt aus
@@ -253,6 +261,37 @@ bildet die Statuscodes wie folgt ab:
   fehlt).
 - **`INTERNAL` sowie Transport- oder Protokollfehler:** `HTTP 502`.
 
+## WebUI und Nginx (TASK-62)
+
+`services/webui/static/` enthält HTML, CSS und JavaScript für Login,
+Berechnung, Verlauf und eine Admin-Ansicht. Nach erfolgreicher Session-Prüfung
+lädt die UI den Verlauf und für Admins auch die Nutzerliste. Admin-Nutzerzeilen
+bieten Rollenwechsel, Aktivieren/Deaktivieren und Löschen; das Formular legt
+Nutzer an. Zustandsändernde Browseraufrufe übernehmen den `calc_csrf`-Cookie
+als `X-CSRF-Token`. Bei Division durch Null wird die Berechnungsschaltfläche
+bereits bei Änderung von Operand oder Operator deaktiviert; die Submit-
+Verarbeitung prüft den Divisor zusätzlich.
+
+Die Nginx-Konfiguration lauscht intern mit TLS auf `8080`; Zertifikat und
+Schlüssel werden unter `/etc/nginx/tls/server.crt` und
+`/etc/nginx/tls/server.key` erwartet. `/api/` und die exakten Pfade
+`/otel/v1/traces`, `/otel/v1/metrics` und `/otel/v1/logs` werden an das
+Frontend weitergeleitet. `/auth/*` sowie nicht registrierte `/otel/*`-Pfade
+antworten mit `404`. Die drei OTLP-Pfade akzeptieren nur POST, begrenzen den
+Request-Body auf 256 KiB und teilen sich ein Rate-Limit. `8081` bietet intern
+nur `stub_status`; andere Pfade antworten dort mit `404`.
+
+Nginx setzt Security-Header einschließlich CSP, fügt den Trace-Kontext per
+`sub_filter` in die HTML-Meta-Angabe ein und schaltet Tracing für statische
+Assets und OTLP-Ingest aus. `apiFetch` hängt den Trace-Kontext aus der
+HTML-Meta-Angabe an Browser-API-Aufrufe. Nach einer Berechnung exportiert die
+UI einen Browser-Span, einen Metrik-Datenpunkt und ein LogRecord mit
+`traceId`/`spanId`; fehlgeschlagene Exporte blockieren die UI nicht.
+Compose-/Container- und Collector-Einbindung bleiben TASK-63; nähere
+Statusangaben stehen in
+[`auth.md`](auth.md#umsetzungsstand) und
+[`observability.md`](observability.md).
+
 ## API-Versionierung und Stabilität
 
 Die HTTP-Verträge tragen derzeit kein gemeinsames Versions-Präfix:
@@ -384,25 +423,23 @@ wird nur bei tatsächlich offener Transaktion mit `ROLLBACK` zurückgesetzt.
 Für die zustandslosen Projektabfragen entsteht beim normalen Zurücklegen kein
 zusätzlicher SQL-Round-Trip.
 
-`GET /api/health` führt Readiness-Prüfungen für Datenbank, Redis und Collector
-parallel aus. Die JSON-Antwort enthält `db`, `mq`, `collector_healthy` sowie
-`accepted_spans`, `accepted_spans_by_receiver` (Aufschlüsselung von
-`accepted_spans` je `receiver`-Label), `failed_spans`, `refused_spans`,
-`accepted_metric_points` und `accepted_log_records`. `status` und
-HTTP-Statuscode richten sich nach Datenbank und Redis; der Collector-Zustand
-bleibt separat sichtbar.
+Im aktuellen Restart-v2-Frontend prüft `GET /api/health` nur die Datenbank
+und liefert `status` sowie `db`; bei nicht erreichbarer Datenbank antwortet es
+mit `503`. Redis- und Collector-Prüfungen sowie Felder wie `mq`,
+`collector_healthy`, `accepted_spans`, `failed_spans`,
+`accepted_metric_points` und `accepted_log_records` gehören zur früheren
+Stack-Implementierung und sind in Restart v2 offen (TASK-63).
 
 ## Observability-Datenfluss
 
-Der Browser überträgt die Spans einer UI-Interaktion gemeinsam über einen
-einzigen POST an `POST /otel/v1/traces`; Metriken und trace-korrelierte Logs
-laufen über `POST /otel/v1/metrics` und `POST /otel/v1/logs`. Nginx reicht alle
-drei Signalpfade an das interne Frontend-Gateway weiter, das die OTLP-Payloads
-zum Collector leitet. Die Nginx-Spans des WebUI selbst nimmt der OTel-Exporter
-der Nginx-Seite per gRPC an `frontend:4317` ab; das Frontend-Relay reicht sie
-transparent an den unauthentifizierten Collector-Receiver `otlp/nginx` auf
-`4320` weiter (nur Traces). FastAPI schließt die ASGI-Span-Arten `receive` und
-`send` aus und der Ingest selbst wird nicht instrumentiert.
+Die Nginx-Konfiguration enthält Exporter- und Trace-Einstellungen und
+adressiert den Exporter an `frontend:4317`; die Annahme der Nginx-Telemetrie
+durch Relay und Collector ist erst mit TASK-63 integriert. Sie schaltet
+Nginx-Tracing und Trace-Kontext-Verarbeitung für OTLP-Ingest ab. Browser-API-
+Aufrufe propagieren den im HTML injizierten `traceparent`. Nach Berechnungen
+sendet die UI einen Browser-Span sowie je einen OTLP-Metrik-Datenpunkt und ein
+LogRecord mit derselben `traceId` und `spanId`. Die tatsächliche Zustellung
+über das Frontend-Gateway an den Collector ist erst mit TASK-63 integriert.
 
 Frontend-, Backend- und calcops-Python-Logs übernehmen Trace- und Span-ID des
 aktiven Kontexts. Das Backend erzeugt für die Weiterleitung den Span

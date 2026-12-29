@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="otel-traceparent" content="">
+  <title>Verteilter Taschenrechner</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/otel-browser.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1 id="project-name">Verteilter Taschenrechner — Python</h1>
+  </header>
+
+  <main>
+    <section id="login-view">
+      <form id="login-form" novalidate>
+        <label for="login-username">Benutzername</label>
+        <input id="login-username" name="username" autocomplete="username" required>
+        <label for="login-password">Passwort</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        <button id="login-submit" type="submit">Anmelden</button>
+        <p id="login-error" role="alert" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section id="app-view" hidden>
+      <div id="current-user"></div>
+      <button id="logout-btn" type="button">Abmelden</button>
+
+      <section id="top-calculator-pane">
+        <form id="calculator-form" novalidate>
+          <label for="operand-a">Operand A</label>
+          <input id="operand-a" name="operand_a" inputmode="decimal" required>
+          <label for="operator">Operator</label>
+          <select id="operator" name="operator">
+            <option value="+">+</option>
+            <option value="-">-</option>
+            <option value="*">*</option>
+            <option value="/">/</option>
+          </select>
+          <label for="operand-b">Operand B</label>
+          <input id="operand-b" name="operand_b" inputmode="decimal" required>
+          <button id="calculate-btn" type="submit">Berechnen</button>
+        </form>
+        <output id="current-result"></output>
+        <p id="error-banner" role="alert" aria-live="polite"></p>
+      </section>
+
+      <section id="bottom-records-pane">
+        <h2>Verlauf</h2>
+        <ol id="records-body"></ol>
+        <p id="records-empty" hidden>Noch keine Berechnungen.</p>
+      </section>
+
+      <section id="admin-view" hidden>
+        <h2>Nutzerverwaltung</h2>
+        <ul id="admin-user-list"></ul>
+        <form id="admin-user-form" novalidate>
+          <label for="admin-username">Benutzername</label>
+          <input id="admin-username" name="username" required>
+          <label for="admin-password">Passwort</label>
+          <input id="admin-password" name="password" type="password" required>
+          <label for="admin-role">Rolle</label>
+          <select id="admin-role" name="role">
+            <option value="user">user</option>
+            <option value="admin">admin</option>
+          </select>
+          <button id="admin-submit" type="submit">Anlegen</button>
+          <p id="admin-error" role="alert" aria-live="polite"></p>
+        </form>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

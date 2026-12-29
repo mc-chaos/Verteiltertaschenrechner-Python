@@ -62,9 +62,9 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit
   `edge_net`, der unter fremder Kontrolle steht; er erreicht benachbarte,
   unauthentifizierte Ports.
 - **Angreifer aus dem Host-Loopback:** ein lokaler Prozess auf dem Host, der
-  den einzigen veröffentlichten Port (`localhost:8080` beziehungsweise den
-  konfigurierten Loopback-Port) oder den optionalen Debug-Host-Port `4319`
-  (`otel-mcp`) erreicht.
+  den vorgesehenen WebUI-Port (`https://localhost:8110`, `WEBUI_PORT`) oder
+  den optionalen Debug-Host-Port `4319` (`otel-mcp`) erreicht. Die
+  Restart-v2-Portveröffentlichung folgt in TASK-63.
 - **Supply-Chain-Angreifer:** kompromittiert Images, Python-Pakete oder
   Upstream-Quellen (etwa `pg_otel`, `pg_otel`-Basis und Python-Pakete) vor
   dem Bau.
@@ -80,11 +80,12 @@ Die Schutzziele sind Vertraulichkeit (V), Integrität (I) und Verfügbarkeit
 Das Datenfluss-Diagramm steht in [architecture.md](architecture.md) unter
 [Architekturzeichnungen](architecture.md#architekturzeichnungen) und
 [Datenflussdiagramm](architecture.md#datenflussdiagramm); es wird hier nicht
-dupliziert.
+dupliziert. Die folgenden Netz- und Collector-Beziehungen beschreiben die
+Zieltopologie; ihre Restart-v2-Stack-Einbindung folgt in TASK-63.
 
 | Grenze | Verlauf | Datenfluss und Schutzmaßnahme |
 |---|---|---|
-| Host ↔ `webui` | einziger veröffentlichter Port, standardmäßig Loopback | Browser-HTTP auf `localhost:8080`; Loopback-Bindung, Nginx als reiner Proxy, CSP und Security-Header (`services/webui/nginx.conf`); `/api/` und OTLP-Pfade sind rate- und größenbegrenzt |
+| Host ↔ `webui` | vorgesehener Loopback-Zugang `https://localhost:8110`; Host-Mapping TASK-63 | Nginx-intern TLS auf `8080`; im Ziel-Stack Loopback-Bindung, CSP und Security-Header (`services/webui/nginx.conf`); `/api/` und OTLP-Pfade sind rate- und größenbegrenzt |
 | `webui` (`edge_net`) ↔ `frontend` | `/api/*` und `/otel/v1/*` per Reverse-Proxy; Nginx-OTel-Exporter sendet gRPC an `frontend:4317` | `frontend` ist die einzige Session- und Token-Autorität; der Relay-Listener auf `4317` ist ein transparenter Klartext-Weiterleiter (kein TLS, kein Token) mit Ziel `otel-collector:4320`, vorgesehen für Nginx im `edge_net` |
 | `frontend` ↔ `core_net` | `frontend` liegt in beiden Netzen und ist das kontrollierte Gateway | Netzsegmentierung; `backend` und calcops prüfen Tokens selbst (calcops: `aud=calcops`, Scope `invoke`) |
 | Collector | `core_net` und `edge_net`; `4317`/`4318` mit TLS und OIDC, `4319` (`otlp/pg`) und `4320` (`otlp/nginx`) ohne Auth und ohne Host-Port | OIDC-Authenticator und TLS für die Haupteingänge, keine Host-Ports (`services/otel/otel-collector-config.yaml`) |
@@ -148,7 +149,7 @@ Zone/Boundary oder Gesamtsystem mit dem konkreten Namen. Die Spalte
 | `T13` | `webui`, `frontend` | Datenfluss: Browser- und Ingest-Pfade | DoS | Flut auf Browser- oder Ingest-Pfade | Ressourcen- und Verfügbarkeitsverlust | `C13` | mindern | — | behandelt | [security.md](security.md#threat-model) |
 | `T14` | `otel-collector`, `oteltui`, `db`, `mq` | Zone/Boundary: `core_net` | DoS | Ressourcenerschöpfung im `core_net` | Überlastung von Collector, DB oder MQ | `C14` | mindern | — | behandelt | [security.md](security.md#threat-model) |
 | `T15` | `frontend` | Datenfluss: Admin-Endpunkte | Elevation of Privilege | Ausweitung `user` → `admin` | Vollzugriff auf Konten, Rollen und fremde Historie | `C15` | mindern | — | behandelt | [auth.md](auth.md#bedrohungsmodell) |
-| `T16` | alle Dienste | Komponente: Container-Runtime | Elevation of Privilege | Verlassen des Containers oder Rechteausweitung darin | Zugriff auf Host oder andere Container | `C16` | mindern | — | behandelt | [security.md](security.md#container-härtung) |
+| `T16` | alle Dienste | Komponente: Container-Runtime | Elevation of Privilege | Verlassen des Containers oder Rechteausweitung darin | Zugriff auf Host oder andere Container | `C16` | mindern | — | behandelt | [security.md](security.md#container-härtung-im-früheren-stack) |
 | `T17` | Collector, `frontend`, `oteltui`, `webui` | Datenfluss: interne Endpunkte `4319`, `4320`, `4317`, `oteltui`, `stub_status` (`8081`) | Elevation of Privilege | Direktaufruf interner, ungeschützter Endpunkte | Einspeisen von Telemetrie oder Auslesen interner Daten | `C17` | akzeptieren | Keine Host-Ports und Netzsegmentierung; interne Erreichbarkeit bewusst akzeptiert | akzeptiert | [security.md](security.md#bewusste-und-verworfene-risiken) |
 | `T18` | Compose, Loopback-Bindung, Debug-Toggle | Gesamtsystem: Betrieb | Elevation of Privilege | Fehlkonfiguration durch den Bediener | Exposition der WebUI oder zusätzliche Angriffsfläche | `C18` | mindern | — | behandelt | [security.md](security.md#threat-model) |
 

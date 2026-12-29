@@ -1,11 +1,11 @@
 # Observability
 
-> **Restart v2:** TASK-61 stellt im Frontend-Code die sessiongeschützten
-> OTLP-POST-Routen und die Weiterleitung an konfigurierte Collector-URLs
-> bereit. Die hier beschriebenen Browser-/Nginx-Pipelines und Stack-Nachweise
-> stammen aus der vollständigen bisherigen Stack-Integration; ihre erneute
-> Einbindung in WebUI/Nginx (TASK-62) und Compose/Collector samt E2E-Prüfung
-> (TASK-63) ist noch offen.
+> **Restart v2:** TASK-61 stellt die sessiongeschützten OTLP-POST-Routen im
+> Frontend bereit; TASK-62 ergänzt WebUI-Assets und Nginx-Konfiguration mit
+> Trace-/OTLP-Einstellungen. Compose-/Container-/Collector-Einbindung und
+> E2E-Prüfung folgen in TASK-63. Die nachfolgenden vollständigen
+> Collector-Pipelines und Stack-Nachweise beschreiben die frühere
+> Stack-Integration, nicht den derzeit integrierten Restart-v2-Stack.
 
 ## Ziel
 
@@ -20,6 +20,27 @@ Browsers wird dabei nicht als zusätzlicher Nginx-Proxy-Span instrumentiert.
 Traces, Metriken und Logs werden über OTLP gesammelt. PostgreSQL liefert mit
 `pg_otel` zusätzlich native SQL-Traces und Logs; PostgreSQL- und Redis-
 Servermetriken werden ebenfalls erfasst.
+
+## Restart-v2-Stand
+
+`services/webui/nginx.conf` aktiviert Nginx-Tracing, propagiert Trace-Kontext
+und setzt den Exporter-Endpunkt `frontend:4317`. Der HTML-Pfad injiziert
+`traceparent` in die Meta-Angabe; statische Assets sowie die drei OTLP-
+Ingest-Pfade sind vom Nginx-Tracing und der Trace-Kontext-Verarbeitung
+ausgenommen. Die Nginx-/Frontend-/Collector-Verbindung ist im Compose-Stack
+noch nicht eingebunden (TASK-63).
+
+`app.js` nutzt `tracedFetch`, um den aus der HTML-Meta-Angabe gelesenen
+`traceparent` an Browser-API-Aufrufe anzuhängen. Nach einer Berechnung ruft die
+UI die Exportfunktionen für einen Browser-Span, einen Metrik-Datenpunkt und ein
+LogRecord mit `traceId`/`spanId` auf. Die Exporte sind best effort und
+blockieren die UI nicht. Die Verbindung der Nginx-/Frontend-OTLP-Pfade zum
+Collector bleibt TASK-63.
+
+`GET /api/health` liefert im aktuellen Frontend-Code nur `status` und `db`.
+Collector-Readiness und angenommene/abgewiesene OTLP-Zähler, die in der
+früheren Stack-Beschreibung weiter unten aufgeführt sind, sind für Restart v2
+noch nicht verfügbar (TASK-63).
 
 ## Signale und Endpunkte
 
@@ -350,7 +371,13 @@ eine Live-Neuladung per `SIGHUP` aus. Ein Neustart des Containers ist nicht
 erforderlich. Die Entscheidung und Details zum Toggle sind in
 [`ADR-004`](adr/ADR-004-otel-mcp-debug-exporter.md) festgehalten.
 
-## Trace-Korrelation
+## Trace-Korrelation im früheren vollständigen Stack
+
+Die folgenden Laufzeitbeispiele stammen aus der früheren vollständigen
+Stack-Integration und beschreiben nicht vollständig den aktuellen Restart-v2-
+Stand. Die aktuelle Trace-Propagation und Browser-Exporte stehen unter
+[Restart-v2-Stand](#restart-v2-stand); die durchgängige Collector-Verbindung
+ist TASK-63.
 
 - HTTP-`traceparent` wird über `httpx` automatisch propagiert.
 - gRPC wird nicht per OTel instrumentiert; es gibt keinen gRPC-Client- oder
@@ -385,7 +412,7 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 - PostgreSQL-Abfragen erhalten über SQLCommenter einen aktiven W3C-Trace-Kontext.
   `pg_otel` nutzt ihn für die Zuordnung der Datenbank-Spans.
 
-## Laufzeitoptimierungen
+## Laufzeitoptimierungen im früheren Stack
 
 - `asyncpg` setzt eine Pool-Verbindung nur dann mit `ROLLBACK` zurück, wenn
   tatsächlich eine Transaktion offen ist. Projektabfragen sind zustandslos;
@@ -393,11 +420,13 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 - Redis veröffentlicht den Stream-Eintrag (`XADD`) und setzt dessen Ablaufzeit
   (`EXPIRE`) in einer transaktionalen Pipeline (`MULTI`/`EXEC`) und damit
   atomar in einem Round-Trip.
-- `GET /api/health` startet Datenbank-, Redis- und Collector-Prüfungen parallel.
-  Die Collector-Statusabfrage holt Health- und Metrikdaten ebenfalls parallel.
+- Die frühere Stack-Integration startete Datenbank-, Redis- und
+  Collector-Prüfungen für `GET /api/health` parallel. Im aktuellen
+  Restart-v2-Code prüft dieser Endpunkt nur die Datenbank (siehe
+  [Restart-v2-Stand](#restart-v2-stand)).
 - FastAPI-Instrumentierung lässt die ASGI-Span-Arten `receive` und `send` aus.
 
-## Sichtbare Services in `otel-tui`
+## Sichtbare Services im früheren vollständigen Stack
 
 - `calculator-webui-browser`
 - `calculator-webui-nginx`
@@ -411,9 +440,11 @@ erforderlich. Die Entscheidung und Details zum Toggle sind in
 - PostgreSQL-, Redis- und Nginx-Metriken sowie korrelierte Anwendungs- und
   Browser-Logs
 
-## Verifikation
+## Verifikation im früheren vollständigen Stack
 
-`GET /api/health` meldet `collector_healthy`, `accepted_spans`,
+Die folgenden Felder und E2E-Aussagen beschreiben die frühere
+Stack-Integration, nicht den aktuellen Restart-v2-Code. `GET /api/health`
+meldete dort `collector_healthy`, `accepted_spans`,
 `accepted_spans_by_receiver`, `failed_spans`, `refused_spans`,
 `accepted_metric_points` und `accepted_log_records`. Die E2E-Suite verlangt,
 dass Traces, Metrikpunkte und LogRecords angenommen wurden und
@@ -448,7 +479,7 @@ deutet auf eine gestörte Export-Strecke bis `oteltui`, ein hoher
 `refused_spans`-Wert auf ein Problem am Collector-Eingang. Werte ungleich `0`
 bei `refused_spans` oder `failed_spans` bedeuten Telemetrieverlust.
 
-## Bedienung von `otel-tui`
+## Bedienung von `otel-tui` im früheren Stack
 
 ```bash
 # Stack starten (erzeugt beim ersten Mal lokale Secrets)
@@ -471,7 +502,7 @@ den MQ-Consume-Span; Frontend und Backend sind über den Span-Link des
 Redis-Streams verbunden. Metriken und Logs aus Anwendungen und Infrastruktur
 werden über dieselbe Collector-Pipeline an `oteltui` exportiert.
 
-## E2E-Verifikation ohne offenen Collector-Port
+## E2E-Verifikation ohne offenen Collector-Port (früherer Stack)
 
 `GET /api/health` wird ausschließlich über die WebUI abgefragt und liefert
 `collector_healthy` sowie Zähler für angenommene und fehlgeschlagene Spans,

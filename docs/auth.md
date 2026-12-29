@@ -151,10 +151,10 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
   PEM. Öffentlich wird nur der öffentliche Schlüssel über `GET /auth/jwks`
   veröffentlicht (Schlüssel-ID `kid` als gekürzter Fingerprint des
   öffentlichen Schlüssels; eine Instanz veröffentlicht genau einen
-  Schlüssel). Im früheren Compose-Stack war der Endpunkt **intern** unter
-  `http://frontend:8000/auth/jwks` erreichbar; `webui` proxyt dort nur
-  `/api/*` und OTLP-Pfade, nicht `/auth/*`. Die WebUI-/Nginx-Umsetzung im
-  Restart v2 ist noch offen (TASK-62). Nutzer sind ausschließlich die Empfänger
+  Schlüssel). Der interne Endpunkt ist unter
+  `http://frontend:8000/auth/jwks` erreichbar. Die Restart-v2-Nginx-
+  Konfiguration gibt `/auth/*` mit `404` zurück und proxyt diesen Pfad nicht.
+  Nutzer sind ausschließlich die Empfänger
   `backend` und `calcops`, die ihre JWKS-URL über `AUTH_JWKS_URL`
   konfigurieren (Standard `http://frontend:8000/auth/jwks`).
 - **Claims:** `iss` (stabiler lokaler Issuer), `sub` (stabile
@@ -185,14 +185,14 @@ Browser-Session, sondern über kurzlebige, RS256-signierte JWTs:
 ### Komponenten und Verantwortung
 
 Die Tabelle beschreibt den Auth-Vertrag und teilweise den früheren TASK-27-
-Stack. Insbesondere WebUI-/Collector-Routing und die damalige Stack-Prüfung
-sind kein Nachweis für eine Restart-v2-Umsetzung; deren Status steht unter
-[Umsetzungsstand](#umsetzungsstand).
+Stack. Die WebUI-/Nginx-Implementierung von Restart v2 steht unter
+[Umsetzungsstand](#umsetzungsstand); die Compose-/Collector-Integration ist
+weiterhin TASK-63.
 
 | Komponente | Rolle im Auth-Modell |
 |---|---|
-| `webui` (nginx) | Spezifikation/früherer Stack: statische SPA und Reverse-Proxy ohne Token-Prüfung oder Session-Kenntnis; leitete `/api/*` und die vorgesehenen OTLP-Pfade an `frontend` weiter. In Restart v2 noch offen (TASK-62). |
-| `frontend` (BFF) | TASK-60 setzt Session, CSRF, Admin-Verwaltung und lokalen Token-Aussteller um; TASK-61 ergänzt Berechnungs-/Historien-API und OTel-Weiterleitung. Die Einbindung in WebUI/Nginx und Compose/Collector bleibt TASK-62/63. |
+| `webui` (nginx) | TASK-62 stellt statische Assets und Nginx-Konfiguration bereit. Nginx kennt keine Session und prüft keine Tokens; `/api/` und die drei OTLP-Pfade werden an `frontend` proxied, `/auth/*` wird mit `404` abgewiesen. Die Compose-/Container-Einbindung folgt in TASK-63. |
+| `frontend` (BFF) | TASK-60 setzt Session, CSRF, Admin-Endpunkte und lokalen Token-Aussteller um; TASK-61 ergänzt Berechnungs-/Historien-API und OTel-Gateway. |
 | `backend` | Prüft Bearer-Tokens mit `aud=backend` selbst, leitet `owner_sub`/`owner_name` aus dem verifizierten Token ab, validiert Eingaben, persistiert und publiziert. |
 | `calcops` (`calc-add` usw.) | Reine Rechenfunktion ohne Benutzerkontext. `/compute` verlangt ein Bearer-Token mit `aud=calcops` und Scope `invoke` und prüft es selbst (fail closed). |
 | OTLP-Eingang | Frühere Stack-Umsetzung: Collector-Eingänge (gRPC 4317, HTTP 4318) mit TLS/OIDC sowie gesonderte `otlp/pg`- und `otlp/nginx`-Receiver; damalige Stack-Prüfung ohne Bearer `401`, mit gültigem Token `200`. Die Restart-v2-Collector-Integration ist TASK-63 und noch offen. Das Restrisiko des früheren Stacks steht in [`security.md`](security.md) und [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md). |
@@ -207,11 +207,11 @@ Identitätsbehauptung des Frontends, sondern verifizieren das Token selbst.
 
 ### Browser-Endpunkte (Spezifikation 5.1)
 
-Die Tabelle bildet den Browser-Vertrag ab. Der Umsetzungsstand bezieht sich auf
-die Frontend-Routen in Restart v2; WebUI-/Nginx- und Stack-Integration sind
-gesondert unter [Umsetzungsstand](#umsetzungsstand) aufgeführt.
-Zustandsändernde Browser-Requests erfordern `X-CSRF-Token` passend zum
-CSRF-Cookie.
+Die Tabelle bildet den Browser-Vertrag ab. Die statische WebUI sendet
+zustandsändernde Requests mit `X-CSRF-Token`, ausgelesen aus dem `calc_csrf`-
+Cookie. Nginx proxyt `/api/` und die drei OTLP-Routen; `/auth/*` wird nicht
+nach außen weitergeleitet. Die Compose-/Collector-Integration steht gesondert
+unter [Umsetzungsstand](#umsetzungsstand).
 
 | Methode/Pfad | Auth | Zweck |
 |---|---|---|
@@ -227,7 +227,7 @@ CSRF-Cookie.
 | `DELETE /api/admin/users/{id}` | Session + Admin + CSRF | Nutzer löschen (`204`); `400` für das eigene Konto, `404` bei unbekannter ID |
 | `POST /otel/v1/{traces,metrics,logs}` | Session, kein CSRF | TASK-61: Gateway mintet je Nutzer ein `aud=otlp-collector`-Token und leitet weiter; Mint-Limit 30 je 60 s mit `429`/`Retry-After`; sonstige `/otel/*`-Pfade `404` |
 | `GET /api/otlp/token` | Session | Spezifikationspfad für direkt sendendes Browser-OTLP; kein Restart-v2-Endpunkt |
-| `GET /api/health` | keine | Readiness/Liveness wie bisher |
+| `GET /api/health` | keine | Readiness der Datenbank; liefert `status` und `db` |
 
 ### Admin-Endpunkte und Startnutzer-Seed
 
@@ -419,7 +419,7 @@ OTLP-Proxy) stehen in [Architektur](architecture.md).
 
 ## Umsetzungsstand
 
-Die folgenden Punkte beschreiben den **Restart v2**-Stand nach TASK-61. Sie
+Die folgenden Punkte beschreiben den **Restart v2**-Stand nach TASK-62. Sie
 ersetzen keine historischen Nachweise des früheren Auth-Meilensteins (TASK-27);
 dessen Stack- und E2E-Prüfungen belegen nicht automatisch den aktuellen
 Restart-v2-Stack.
@@ -491,23 +491,65 @@ Restart-v2-Stack.
   [`nachweise/task-61-red.txt`](nachweise/task-61-red.txt) dokumentiert; er
   belegt den Stand vor der Implementierung, nicht den grünen Lauf.
 
-### Noch offen (TASK-62/63)
+### Umgesetzt (TASK-62)
 
-- **TASK-62:** WebUI mit Login-/Rollenoberfläche und Nginx-Reverse-Proxy.
-- **TASK-63:** Compose-/Container- und Collector-Integration sowie die
-  End-to-End- und Stack-Abnahme.
+- **WebUI und Rollenanzeige:** `index.html`, `styles.css` und `app.js` stellen
+  Login (`login-view`, `login-form`, `login-username`, `login-password`,
+  `login-submit`, `login-error`), angemeldete Ansicht (`app-view`,
+  `current-user`, `logout-btn`), Berechnung und Verlauf bereit. Nach erfolgreicher
+  Session-Prüfung lädt die UI den Verlauf; erfolgreiche Berechnungen aktualisieren
+  ihn erneut. Nur die Rolle `admin` blendet `admin-view` ein.
+- **Admin-Oberfläche:** `admin-user-list` zeigt die von
+  `GET /api/admin/users` gelieferten Nutzer; sie wird nach dem Laden einer
+  Admin-Session abgefragt. `admin-user-form` mit `admin-username`,
+  `admin-password`, `admin-role`, `admin-submit` und `admin-error` legt Nutzer
+  per `POST /api/admin/users` an. Jede Nutzerzeile bietet Rollenwechsel,
+  Aktivieren/Deaktivieren und Löschen über `PATCH` beziehungsweise `DELETE`
+  auf `/api/admin/users/{id}`. Der Browser übernimmt den CSRF-Wert aus
+  `calc_csrf` und sendet ihn bei zustandsändernden Requests als
+  `X-CSRF-Token`.
+- **Nginx:** `services/webui/nginx.conf` konfiguriert TLS auf internem Port
+  `8080`, `stub_status` auf `8081`, Security-Header und CSP. `/api/` und die
+  drei OTLP-Pfade werden an `frontend` weitergeleitet; `/auth/*` und nicht
+  registrierte `/otel/*`-Pfade erhalten `404`. Die OTLP-Pfade sind auf POST,
+  256 KiB und ein gemeinsames Rate-Limit begrenzt. Statische Dateien werden
+  ohne Nginx-Tracing ausgeliefert; die HTML-Antwort erhält per `sub_filter`
+  einen `traceparent`.
+- **Validierung und Fehler:** Der Button „Berechnen“ wird bei Division durch
+  Null sofort deaktiviert, sobald Operand oder Operator entsprechend geändert
+  werden; die Submit-Verarbeitung prüft den Divisor zusätzlich. Die UI bildet
+  `401`, `403`, `422`, `429`, `502`, `503` und `504` auf Meldungen ab. Bei
+  Berechnungsfehlern `429`/`503` zeigt sie einen vorhandenen `Retry-After`-Wert
+  an.
+- **Browser-Telemetrie:** `apiFetch` nutzt `tracedFetch` und hängt den aus der
+  HTML-Meta-Angabe gelesenen `traceparent` an API-Aufrufe. Nach einer
+  Berechnung exportiert die UI einen Browser-Span sowie eine Metrik mit
+  Datenpunkt und ein LogRecord mit `traceId`/`spanId` über die drei OTLP-Pfade.
+  Exportfehler blockieren die UI nicht. Die Verbindung von Nginx und Frontend
+  zum Collector bleibt TASK-63.
+- **Tests und Qualität:** Für TASK-62 sind 737 Unit-Tests bestanden; Ruff,
+  Format-Check und Pyright wurden ohne Befund gemeldet.
+
+### Noch offen (TASK-63 und weitere Integrationspunkte)
+
+- **TASK-63:** Compose-/Container-Einbindung, TLS-Zertifikatsbereitstellung,
+  Collector-Verbindung sowie End-to-End- und Stack-Abnahme. Der vorgesehene
+  Hostzugang ist `https://localhost:8110`; die Nginx-Konfiguration lauscht
+  intern mit TLS auf `8080`.
+- **Frontend-Health:** `GET /api/health` liefert derzeit nur `status` und `db`.
+  Collector-Status und OTLP-Zähler, die in der historischen Stack-
+  Beschreibung aufgeführt sind, sind für Restart v2 nicht implementiert.
 - **Client-Adresse:** `resolve_client_address` prüft in
   `services/frontend/client_address.py` den vertrauenswürdigen Proxy und einen
   einzelnen gültigen `X-Forwarded-For`-Wert. Im Frontend-Code ist die Funktion
   derzeit nicht aufgerufen; die Proxy-Adressauflösung ist damit nicht als
   aktives Laufzeitverhalten belegt und bleibt ein möglicher offener
   Integrationspunkt.
-- **Frontend-Telemetrie der Berechnungsflüsse:** TASK-61 implementiert den
-  Browser-OTel-Proxy. `services/frontend/calculation_api.py` enthält keine
-  eigene Request-Instrumentierung oder strukturierte OTel-Logs für die neuen
-  Berechnungs- und Historienrouten. Diese Instrumentierung bleibt offen; der
-  Proxy allein belegt nicht, dass die Frontend-Flüsse als eigene Spans oder
-  Metriken erfasst werden.
+- **Frontend-eigene Telemetrie:** Die Browser-UI exportiert Telemetrie für
+  Berechnungen. `services/frontend/calculation_api.py` enthält weiterhin keine
+  eigene Request-Instrumentierung oder strukturierte OTel-Logs für die
+  Berechnungs- und Historienrouten; diese serverseitige Instrumentierung bleibt
+  offen.
 
 ### Nachweise (historisch)
 
