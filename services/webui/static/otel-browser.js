@@ -1,7 +1,7 @@
 "use strict";
 
 /* Best-Effort-Browser-Telemetrie (TASK-62): OTLP/HTTP an das Frontend-Gateway.
-   Jeder Export fängt Fehler ab (void/catch) und blockiert die UI nie. */
+   Jeder Export fängt Fehler ab (catch) und blockiert die UI nie. */
 
 function zufallsHex(laenge) {
   const bytes = new Uint8Array(laenge);
@@ -82,6 +82,10 @@ function exportiereTraces(records) {
 }
 
 function exportiereMetrik(dauerMs) {
+  const datenpunkt = {
+    timeUnixNano: String(Date.now() * 1000000),
+    asDouble: dauerMs,
+  };
   const payload = {
     resourceMetrics: [
       {
@@ -92,7 +96,11 @@ function exportiereMetrik(dauerMs) {
               {
                 name: "webui.interaction.duration_ms",
                 unit: "ms",
-                histogram: { dataPoints: [] },
+                sum: {
+                  dataPoints: [datenpunkt],
+                  aggregationTemporality: 2,
+                  isMonotonic: false,
+                },
               },
             ],
           },
@@ -108,6 +116,15 @@ function exportiereMetrik(dauerMs) {
 }
 
 function exportiereLogs() {
+  const traceparent = aktuellesTraceparent();
+  const teile = traceparent.split("-");
+  const logRecord = {
+    timeUnixNano: String(Date.now() * 1000000),
+    severityNumber: 9,
+    body: { stringValue: "browser-log" },
+    traceId: teile[1] || "",
+    spanId: teile[2] || "",
+  };
   const payload = {
     resourceLogs: [
       {
@@ -115,13 +132,7 @@ function exportiereLogs() {
         scopeLogs: [
           {
             scope: { name: "calculator-webui-browser" },
-            logRecords: [
-              {
-                timeUnixNano: String(Date.now() * 1000000),
-                severityNumber: 9,
-                body: { stringValue: "browser-log" },
-              },
-            ],
+            logRecords: [logRecord],
           },
         ],
       },

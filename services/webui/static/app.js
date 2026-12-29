@@ -33,7 +33,7 @@ async function apiFetch(url, optionen) {
   if (opt.body) {
     kopf["Content-Type"] = "application/json";
   }
-  return fetch(url, { ...opt, headers: kopf });
+  return tracedFetch(url, { ...opt, headers: kopf });
 }
 
 function fehlerText(status) {
@@ -84,6 +84,27 @@ function istNull(wert) {
   return Number(normalisiert) === 0;
 }
 
+function liesMetaTraceparent() {
+  const meta = document.querySelector('meta[name="otel-traceparent"]');
+  return meta && meta.content ? meta.content : "";
+}
+
+function exportiereBrowserTelemetrie(methode, pfad, status, startzeit) {
+  const endzeit = Date.now();
+  exportiereMetrik(endzeit - startzeit);
+  exportiereTraces([
+    {
+      traceparent: liesMetaTraceparent(),
+      methode: methode,
+      pfad: pfad,
+      status: status,
+      startzeit: startzeit * 1000000,
+      endzeit: endzeit * 1000000,
+    },
+  ]);
+  exportiereLogs();
+}
+
 function zeigeAnmeldung() {
   document.getElementById("login-view").hidden = false;
   document.getElementById("app-view").hidden = true;
@@ -97,9 +118,11 @@ function zeigeApp(nutzer) {
     "Angemeldet als " + nutzer.name;
   if (nutzer.role === "admin") {
     document.getElementById("admin-view").hidden = false;
+    ladeAdminNutzer();
   } else {
     document.getElementById("admin-view").hidden = true;
   }
+  ladeVerlauf();
 }
 
 function erzeugeRecordZeile(record) {
@@ -175,7 +198,37 @@ async function ladeAdminNutzer() {
   liste.replaceChildren();
   for (const nutzer of daten.items) {
     const zeile = document.createElement("li");
-    zeile.textContent = nutzer.username + " (" + nutzer.role + ")";
+    const name = document.createElement("span");
+    name.textContent = nutzer.username;
+
+    const rolle = document.createElement("select");
+    const rolleUser = document.createElement("option");
+    rolleUser.value = "user";
+    rolleUser.textContent = "user";
+    const rolleAdmin = document.createElement("option");
+    rolleAdmin.value = "admin";
+    rolleAdmin.textContent = "admin";
+    rolle.append(rolleUser, rolleAdmin);
+    rolle.value = nutzer.role;
+    rolle.addEventListener("change", function () {
+      ladeAdminNutzerUmschalten(nutzer, nutzer.disabled, rolle.value);
+    });
+
+    const umschalten = document.createElement("button");
+    umschalten.type = "button";
+    umschalten.textContent = nutzer.disabled ? "Aktivieren" : "Deaktivieren";
+    umschalten.addEventListener("click", function () {
+      ladeAdminNutzerUmschalten(nutzer, !nutzer.disabled, rolle.value);
+    });
+
+    const loeschen = document.createElement("button");
+    loeschen.type = "button";
+    loeschen.textContent = "Löschen";
+    loeschen.addEventListener("click", function () {
+      loescheAdminNutzer(nutzer);
+    });
+
+    zeile.append(name, rolle, umschalten, loeschen);
     liste.appendChild(zeile);
   }
 }
@@ -201,11 +254,29 @@ async function sendeLogout() {
   zeigeAnmeldung();
 }
 
+function pruefeNullDivisor() {
+  const operandB = document.getElementById("operand-b");
+  const operator = document.getElementById("operator").value;
+  const knopf = document.getElementById("calculate-btn");
+  const banner = document.getElementById("error-banner");
+  const divisionDurchNull = operator === "/" && istNull(operandB.value);
+  if (divisionDurchNull) {
+    operandB.setAttribute("aria-invalid", "true");
+    knopf.disabled = true;
+    zeigeFehler(banner, "Null ist als Divisor nicht erlaubt.");
+  } else {
+    operandB.removeAttribute("aria-invalid");
+    knopf.disabled = false;
+    banner.textContent = "";
+  }
+}
+
 async function sendeBerechnung(ereignis) {
   ereignis.preventDefault();
   const banner = document.getElementById("error-banner");
   const operandB = document.getElementById("operand-b");
   const operator = document.getElementById("operator").value;
+  const startzeit = Date.now();
   banner.textContent = "";
   operandB.removeAttribute("aria-invalid");
   if (operator === "/" && istNull(operandB.value)) {
@@ -224,6 +295,7 @@ async function sendeBerechnung(ereignis) {
       method: "POST",
       body: JSON.stringify({ operand_a: a, operator: operator, operand_b: b }),
     });
+    exportiereBrowserTelemetrie("POST", CALCULATE_ENDPOINT, antwort.status, startzeit);
     if (!antwort.ok) {
       const wartezeit = leseRetryAfter(antwort);
       const meldung =
@@ -241,6 +313,7 @@ async function sendeBerechnung(ereignis) {
   } finally {
     knopf.disabled = false;
     knopf.removeAttribute("aria-busy");
+    pruefeNullDivisor();
   }
 }
 
@@ -293,5 +366,7 @@ document
 document
   .getElementById("admin-user-form")
   .addEventListener("submit", sendeAdminNutzer);
+document.getElementById("operand-b").addEventListener("input", pruefeNullDivisor);
+document.getElementById("operator").addEventListener("change", pruefeNullDivisor);
 
 ladeSession();
