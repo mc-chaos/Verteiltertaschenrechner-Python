@@ -33,6 +33,13 @@ Komponenten in getrennten Containern laufen.
 7. **Produktionsnahe Governance:** Dokumentation, Hooks, Qualitätsschranken,
    Aufgabenverwaltung und reproduzierbare Umgebung.
 
+## Meilenstein-Baseline
+
+M2 wird als ausdrücklich autorisierte Baseline-Ausnahme unter dem Namen
+„OpenAI Routing“ geführt (akzeptierte Entscheidung `decision-1`,
+Backlog-Meilenstein `m-2`). M3–M9 bleiben gegenüber der vereinbarten Baseline
+unverändert.
+
 ## Nicht-Ziele
 
 - Externer Identity Provider, SSO, Self-Service-Registrierung,
