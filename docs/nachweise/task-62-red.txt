@@ -1,0 +1,19 @@
+Datum: 2026-12-29
+Branch: feature/TASK-62-restart-v2-webui-nginx
+Basis: 66f5108
+Test-Commit: 1dcd019 (Rolle: prover)
+
+Testumfang: 76 neue Tests in `tests/unit/test_webui_assets.py`,
+`tests/unit/test_webui_scripts.py` und
+`tests/unit/test_webui_nginx_config.py`; Hilfsmodul:
+`tests/unit/webui_contract_helpers.py`.
+
+Befehl im Worktree: `.venv/bin/pytest tests/unit -q --tb=short`
+Exit-Code: 1
+Ergebnis: 76 failed, 650 passed
+
+Ursache: Die Produktdateien unter `services/webui/` fehlten. Die Tests
+schlugen deshalb über `pytest.fail` fehl. Dies ist der RED-Stand vor jeder
+Implementierung von WebUI oder Nginx.
+
+Vollständiges Lauf-Log: `tmp/task-62-red/pytest.log` (nicht versioniert).
