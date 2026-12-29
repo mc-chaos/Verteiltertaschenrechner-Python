@@ -122,9 +122,15 @@ def _als_str(value: object) -> str | None:
 
     Returns:
         Den dekodierten String oder ``None`` bei anderem Typ.
+
+    Raises:
+        ResultStreamError: Wenn Bytes keine gültige UTF-8-Kodierung tragen.
     """
     if isinstance(value, bytes):
-        return value.decode("utf-8")
+        try:
+            return value.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ResultStreamError("Der Stream enthält ungültige UTF-8-Bytes.") from error
     if isinstance(value, str):
         return value
     return None

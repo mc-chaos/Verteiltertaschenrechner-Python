@@ -133,7 +133,7 @@ def _redis_dsn(settings: FrontendSettings) -> str:
     host = settings.redis_host + ":" + str(settings.redis_port)
     userinfo = quote(settings.redis_password, safe="")
     if userinfo:
-        return "redis://" + userinfo + "@" + host + "/0"
+        return "redis://:" + userinfo + "@" + host + "/0"
     return "redis://" + host + "/0"
 
 

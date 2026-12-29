@@ -231,15 +231,18 @@ def _retry_aus_status(raw: str | bytes) -> int | None:
         Die aufgerundete Dauer (mindestens ``1`` s) oder ``None`` ohne RetryInfo.
     """
     daten = raw.encode("latin-1") if isinstance(raw, str) else raw
-    status = cast("_StatusMessage", status_pb2.Status())
-    status.ParseFromString(daten)
-    for detail in status.details:
-        if not detail.Is(error_details_pb2.RetryInfo.DESCRIPTOR):
-            continue
-        retry_info = cast("_RetryInfo", error_details_pb2.RetryInfo())
-        detail.Unpack(retry_info)
-        sekunden = retry_info.retry_delay.ToTimedelta().total_seconds()
-        return max(1, math.ceil(sekunden))
+    try:
+        status = cast("_StatusMessage", status_pb2.Status())
+        status.ParseFromString(daten)
+        for detail in status.details:
+            if not detail.Is(error_details_pb2.RetryInfo.DESCRIPTOR):
+                continue
+            retry_info = cast("_RetryInfo", error_details_pb2.RetryInfo())
+            detail.Unpack(retry_info)
+            sekunden = retry_info.retry_delay.ToTimedelta().total_seconds()
+            return max(1, math.ceil(sekunden))
+    except Exception:
+        return None
     return None
 
 

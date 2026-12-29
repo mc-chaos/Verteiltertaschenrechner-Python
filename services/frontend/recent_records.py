@@ -24,6 +24,7 @@ from uuid import UUID
 from services.frontend.auth.users import DatabaseConnection, DatabasePool
 from services.frontend.schemas import Record
 from services.shared.decimal_math import format_decimal_fixed, format_utc_timestamp
+from services.shared.otel import sql_with_traceparent
 
 
 class RecordVisibility(StrEnum):
@@ -200,6 +201,7 @@ _LIST_UNION_SQL: Final[str] = (
     "SELECT calculation_id, operand_a, operator, operand_b, result, created_at, owner_sub, status "
     "FROM ("
     "SELECT calculation_id, operand_a, operator, operand_b, result, created_at, owner_sub, status, "
+    "id, "
     "ROW_NUMBER() OVER (PARTITION BY owner_sub ORDER BY created_at DESC, id DESC) AS row_num "
     "FROM calculations"
     ") AS ranked "
@@ -263,7 +265,9 @@ class PostgresRecentCalculationsReader:
         """
         async with self._pool.acquire() as connection:
             verbindung = cast("DatabaseConnection", connection)
-            zeilen = await verbindung.fetch(_LIST_FOR_OWNER_SQL, owner_sub, limit)
+            zeilen = await verbindung.fetch(
+                sql_with_traceparent(_LIST_FOR_OWNER_SQL), owner_sub, limit
+            )
         return [_record_from(zeile) for zeile in zeilen]
 
     async def list_recent_union(
@@ -280,7 +284,9 @@ class PostgresRecentCalculationsReader:
         """
         async with self._pool.acquire() as connection:
             verbindung = cast("DatabaseConnection", connection)
-            zeilen = await verbindung.fetch(_LIST_UNION_SQL, limit_per_owner, max_total)
+            zeilen = await verbindung.fetch(
+                sql_with_traceparent(_LIST_UNION_SQL), limit_per_owner, max_total
+            )
         return [_record_from(zeile) for zeile in zeilen]
 
     async def fetch_by_id(self, calculation_id: str) -> StoredCalculation | None:
@@ -294,5 +300,7 @@ class PostgresRecentCalculationsReader:
         """
         async with self._pool.acquire() as connection:
             verbindung = cast("DatabaseConnection", connection)
-            zeilen = await verbindung.fetch(_FETCH_BY_ID_SQL, UUID(calculation_id))
+            zeilen = await verbindung.fetch(
+                sql_with_traceparent(_FETCH_BY_ID_SQL), UUID(calculation_id)
+            )
         return _record_from(zeilen[0]) if zeilen else None
