@@ -1,9 +1,13 @@
 ---
 id: TASK-63
 title: 'Restart v2: Compose-Stack, Container, OTel-Collector und E2E-Abnahme'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-28T20:10:21Z'
+updated_date: '2026-12-29T21:56:57Z'
+field_updated_at:
+  status: '2026-12-29T20:38:14.384Z'
+  content: '2026-12-29T21:56:57.347Z'
 labels: []
 dependencies:
   - TASK-62
@@ -11,12 +15,17 @@ references:
   - docs/superpowers/specs/2026-12-06-verteilter-taschenrechner-design.md
   - docs/observability.md
   - docs/security.md
+  - >-
+    docs/superpowers/specs/2026-12-29-task-63-compose-collector-e2e-spec-delta.md
 priority: high
 type: feature
 ordinal: 224000
 workflow_history:
   - at: '2026-12-28T20:10:21Z'
     status: To Do
+  - at: '2026-12-29T20:38:14Z'
+    from: To Do
+    status: In Progress
 ---
 
 ## Description
@@ -32,3 +41,43 @@ Workroot TASK-2 (Restart v2), Observability/Stack-Inkrement 4 (abhaengig von TAS
 - [ ] #3 Doku/CHANGELOG nachgezogen; alle Pflichtgates gruen (ruff/format, pyright 0, pytest, shellcheck, taplo, yamllint, bats, check-docs --strict, skills-review-check --strict, doctor.sh)
 - [ ] #4 Worktree/Branch, unabhaengige Validierung, PR/CI/Merge, Sync 0/0, Backlog-Status
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: orchestrator
+created: 2026-12-29T20:38:14Z
+
+---
+
+Der Mensch hat das TASK-63-Spec-Delta ausdrücklich freigegeben (Bestätigung via Workroot-Agent-Bus am 2026-12-29, 20:07 UTC). Es ist die Implementierungsgrundlage. Bestehende TASK-63-Lane/Worktree fortsetzen; vorhandene uncommittierte tests/e2e- und Spec-Dateien nicht überschreiben.
+
+---
+
+author: orchestrator
+created: 2026-12-29T21:49:25Z
+
+---
+
+Validator-Nachweis 2026-12-29: .venv/bin/pytest tests/e2e/test_stack_playwright.py --collect-only -q endete mit Exit 2, null Tests; Importfehler Zeile 19: ModuleNotFoundError: No module named 'playwright'. Log: worktrees/task-63-restart-v2-compose-collector-e2e/tmp/validator-logs/task63-collect-20261229T224723-1701320.log. .venv/bin/python -m py_compile tests/e2e/test_stack_playwright.py endete mit Exit 0; /usr/bin/chromium-browser ist executable (Exit 0, nicht gestartet). Logs liegen unter dem TASK-63-Worktree/tmp/validator-logs/. Kein Stack/Container gestartet. Spec-Delta verlangt Playwright als Python-Dev-Abhängigkeit in Projektumgebung und uv.lock; daher E2E-Collection noch blockiert.
+
+---
+
+author: orchestrator
+created: 2026-12-29T21:56:35Z
+
+---
+
+Doku-Konsistenzbefund: docs/abnahme.md:48-53 sagt, eine Playwright-Installation sei für E2E nicht nötig. Die freigegebene TASK-63-Spec-Delta verlangt dagegen das Python-Paket Playwright als Dev-Abhängigkeit in pyproject/uv.lock; nur Node/npm und Chromium-Download sind ausgeschlossen. Im TASK-63-Dokumentationsgate ist diese Formulierung zu korrigieren, ohne Playwright-Browser zu installieren.
+
+---
+
+author: orchestrator
+created: 2026-12-29T21:56:57Z
+
+---
+
+Prover-Baseline aktualisiert: tests/e2e/test_stack_playwright.py prüft jetzt auch sichtbaren Bannertext Null ist als Divisor nicht erlaubt. (abgeleitet aus bestehender UI-Spezifikation und Unit-Test). .venv/bin/ruff check tests/e2e/test_stack_playwright.py Exit 0; .venv/bin/python -m py_compile tests/e2e/test_stack_playwright.py Exit 0. pytest collection bleibt Exit 2 wegen fehlendem Python-Modul playwright; kein E2E-Verhaltenslauf und kein Commit. Diese Datei bleibt Prover-Scope; Playwright ist laut Spec-Delta als dev dependency zu ergänzen.
+
+---
+<!-- COMMENTS:END -->
