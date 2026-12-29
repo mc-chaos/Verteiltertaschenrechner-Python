@@ -4,10 +4,10 @@ title: 'Restart v2: Compose-Stack, Container, OTel-Collector und E2E-Abnahme'
 status: In Progress
 assignee: []
 created_date: '2026-12-28T20:10:21Z'
-updated_date: '2026-12-29T22:06:21Z'
+updated_date: '2026-12-29T22:06:54Z'
 field_updated_at:
   status: '2026-12-29T20:38:14.384Z'
-  content: '2026-12-29T22:06:21.108Z'
+  content: '2026-12-29T22:06:54.787Z'
 labels: []
 dependencies:
   - TASK-62
@@ -96,6 +96,15 @@ created: 2026-12-29T22:06:21Z
 ---
 
 Korrektur zur Doku-Einordnung: docs/abnahme.md:79-93 und 206-217 gehören laut Dokumentkopf zur historischen menschlichen TASK-26-Abnahme vom 2026-12-18; diese abgehakten Nachweise sind nicht als TASK-63-Ergebnis zu interpretieren und sollen nicht unmarkiert bzw. überschrieben werden. Der actionable Widerspruch für TASK-63 ist die aktuelle/generische Stack-Anleitung unter docs/abnahme.md:60,68-70 (HTTP/Standard 8080 gegenüber Spec-Delta HTTPS/WEBUI_PORT 8110). Das Dokumentations-Gate soll die historische TASK-26-Abnahme bewahren und die aktuelle TASK-63-Port-/Stack-Aussage klar abgrenzen bzw. angleichen.
+
+---
+
+author: prover
+created: 2026-12-29T22:06:54Z
+
+---
+
+Playwright-E2E-RED vor Stack-Implementierung (von Prover gemeldet, Git-Commit fe14874 unabhängig im Worktree geprüft): /usr/bin/chromium-browser ausführbar; begrenzter localhost health curl auf https://localhost:8110/api/health Exit 7/HTTP 000 (connection refused). Nur Dummy SEED_ADMIN_PASSWORD=not-a-real-secret-for-red-test verwendet, kein lokales Secret gelesen. SEED_ADMIN_PASSWORD=not-a-real-secret-for-red-test .venv/bin/pytest tests/e2e/test_stack_playwright.py -q startete Chromium und endete Exit 1 bei net::ERR_CONNECTION_REFUSED auf https://localhost:8110/. Vollständiger Log: worktrees/task-63-restart-v2-compose-collector-e2e/tmp/validator-logs/task63-playwright-red.log. Kein Stack/Container gestartet, kein Browser-Download.
 
 ---
 <!-- COMMENTS:END -->
