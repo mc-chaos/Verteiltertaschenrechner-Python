@@ -267,7 +267,9 @@ function pruefeNullDivisor() {
   } else {
     operandB.removeAttribute("aria-invalid");
     knopf.disabled = false;
-    banner.textContent = "";
+    if (banner.textContent === "Null ist als Divisor nicht erlaubt.") {
+      banner.textContent = "";
+    }
   }
 }
 
