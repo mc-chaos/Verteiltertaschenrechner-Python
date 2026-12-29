@@ -527,7 +527,7 @@ Restart-v2-Stack.
   Datenpunkt und ein LogRecord mit `traceId`/`spanId` über die drei OTLP-Pfade.
   Exportfehler blockieren die UI nicht. Die Verbindung von Nginx und Frontend
   zum Collector bleibt TASK-63.
-- **Tests und Qualität:** Für TASK-62 sind 726 Unit-Tests bestanden; Ruff,
+- **Tests und Qualität:** Für TASK-62 sind 737 Unit-Tests bestanden; Ruff,
   Format-Check und Pyright wurden ohne Befund gemeldet.
 
 ### Noch offen (TASK-63 und weitere Integrationspunkte)

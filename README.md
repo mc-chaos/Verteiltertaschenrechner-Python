@@ -36,7 +36,7 @@ die Restart-v2-Einbindung dieses Stacks steht noch aus (TASK-63).
 > TASK-61 ergänzt die Frontend-Berechnungs- und Historien-API sowie das
 > sessiongeschützte OTel-Gateway. TASK-62 ergänzt die statische WebUI und die
 > Nginx-Konfiguration mit TLS auf internem Port `8080`. Im Worktree sind
-> 726 Unit-Tests grün; Ruff, Format-Check und Pyright sind ohne Befund.
+> 737 Unit-Tests grün; Ruff, Format-Check und Pyright sind ohne Befund.
 > Compose-/Container-/Collector-Integration und E2E-Abnahme folgen in TASK-63;
 > erst dann ist der vorgesehene Hostzugang `https://localhost:8110` in den
 > Restart-v2-Stack eingebunden. Details stehen in
@@ -191,7 +191,7 @@ und in den verlinkten Dokumenten.
   Auth-BFF-Session- und Admin-Endpunkte, Passwort-Hashing, Startnutzer-Seed,
   den lokalen RS256/JWKS-Token-Aussteller, Berechnungs-/Historien-API und
   OTel-Gateway; TASK-62 ergänzt WebUI und Nginx-Quellkonfiguration. Für den
-  TASK-62-Stand sind 726 Unit-Tests sowie Ruff, Format-Check und Pyright ohne
+  TASK-62-Stand sind 737 Unit-Tests sowie Ruff, Format-Check und Pyright ohne
   Befund gemeldet. Compose-/Container-/Collector-Integration und
   End-to-End-Abnahme (TASK-63) stehen noch aus; siehe
   [`docs/auth.md`](docs/auth.md#umsetzungsstand).
