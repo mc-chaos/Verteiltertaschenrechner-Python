@@ -6,9 +6,9 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-12-28T14:44:42Z'
-updated_date: '2026-12-29T00:13:50Z'
+updated_date: '2026-12-29T01:18:40Z'
 field_updated_at:
-  content: '2026-12-29T00:13:50.246Z'
+  content: '2026-12-29T01:18:40.120Z'
 labels: []
 dependencies: []
 priority: high
@@ -62,4 +62,6 @@ Phase 2g geplant (2026-12-28): Naechste Frontend-/Stack-Inkremente als TASK-60 (
 Phase 2h erledigt (2026-12-28): TASK-60 (Frontend Auth-BFF/Session/Token-Aussteller/Admin) gemergt PR #48, Merge e836bfd (Commits 446bd29..9847870); 159 neue Tests, gesamt 479 passed; 13/13 Gates; RED-Nachweis docs/nachweise/task-60-red.txt; Validator gruen ohne Befund (F1-F5 behoben). Naechster Task: TASK-61 (Frontend Berechnungs-API, gRPC-Client, Redis-XREAD und OTel-Gateway), danach TASK-62 (WebUI/Nginx), TASK-63 (Compose/Collector/E2E).
 
 Phase 2i: TASK-61 (Frontend Berechnungs-API, gRPC-Client, Redis-XREAD, OTel-Gateway) Done, PR #50, Merge 86dfe65; 650 Unit-Tests, 13/13 Gates; F5 Telemetrie/Client-Adresse als TASK-65 angelegt.
+
+Phase 2j erledigt (2026-12-29): TASK-62 (WebUI zweigeteilte Oberflaeche und Nginx-Proxy) gemergt PR #52, Merge d08ac94; 737 Unit-Tests, 13/13 Gates; Validator GRUEN nach ROT (F1/F2 behoben); naechster Task TASK-63 (Compose/Container/Collector/E2E), danach TASK-52 AC4/AC5 und Abschlussmeldung an Workroot.
 <!-- SECTION:NOTES:END -->
