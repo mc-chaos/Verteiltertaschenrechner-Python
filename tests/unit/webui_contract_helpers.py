@@ -87,6 +87,27 @@ def block_rumpf(text: str, klammer_pos: int) -> str:
     pytest.fail("Block ohne schließende Klammer gefunden.")
 
 
+def funktions_rumpf(js: str, name: str) -> str:
+    """Liefert den Rumpf einer benannten JS-Funktion (auch async).
+
+    Args:
+        js: Der JavaScript-Quelltext.
+        name: Der Funktionsname aus der bestehenden Datei.
+
+    Returns:
+        Den Funktionsrumpf ohne die äußeren Klammern; fehlt die Funktion,
+        scheitert der Test explizit.
+    """
+    muster = rf"function\s+{re.escape(name)}\s*\([^)]*\)\s*"
+    treffer = re.search(muster, js)
+    if treffer is None:
+        pytest.fail(f"Funktion '{name}' fehlt im Skript.")
+    klammer = js.find("{", treffer.end())
+    if klammer == -1:
+        pytest.fail(f"Funktion '{name}' ohne Rumpf gefunden.")
+    return block_rumpf(js, klammer)
+
+
 def finde_bloecke(text: str, kopf_muster: str) -> list[tuple[str, str]]:
     """Liefert (Kopf, Rumpf) aller Blöcke, deren Kopf auf das Muster passt.
 
