@@ -31,6 +31,7 @@ import httpx
 import pytest
 import redis.asyncio as redis_asyncio
 from fastapi import FastAPI
+from redis.asyncio.connection import parse_url
 
 from services.frontend import app as app_modul
 from services.frontend import grpc_client as grpc_client_modul
@@ -262,19 +263,24 @@ async def test_default_result_reader_aus_redis_url(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.parametrize(
     ("rd", "erwarteter_userinfo"),
-    [("rd:p@ss", "rd%3Ap%40ss"), ("", "")],
+    [("rd:p@ss", ":rd%3Ap%40ss"), ("", "")],
     ids=["mit-passwort", "ohne-passwort"],
 )
 async def test_default_result_reader_host_port_dsn(
     monkeypatch: pytest.MonkeyPatch, rd: str, erwarteter_userinfo: str
 ) -> None:
-    """Ohne REDIS_URL entsteht die DSN aus Host/Port und URL-kodiertem Passwort."""
+    """Ohne REDIS_URL entsteht die DSN mit leerem Userinfo-Namen vor dem Passwort.
+
+    F2: Das Passwort gehört hinter den Doppelpunkt (``redis://:<pw>@…``);
+    ohne ihn parst redis-py den Wert als Benutzername und authentifiziert
+    nicht. Die parse_url-Prüfung belegt Passwort und leeren Benutzernamen.
+    """
     settings = FrontendSettings(
         redis_host="mq-test", redis_port=6380, redis_password=rd, redis_max_connections=48
     )
     erwartet = "redis://" + (erwarteter_userinfo + "@" if erwarteter_userinfo else "")
     erwartet += "mq-test:6380/0"
-    assert quote(rd, safe="") == erwarteter_userinfo
+    assert quote(rd, safe="") == erwarteter_userinfo.removeprefix(":")
     redis_client = FakeRedisClient()
     factory = FakeRedisFactory(redis_client)
     _patche_redis(monkeypatch, factory)
@@ -288,7 +294,11 @@ async def test_default_result_reader_host_port_dsn(
         antwort = await client.post("/api/calculate", json=CALC_BODY, headers=CSRF_KOPF)
     assert antwort.status_code == 200
     assert len(factory.aufrufe) == 1
-    assert factory.aufrufe[0].url == erwartet
+    gebaut = factory.aufrufe[0].url
+    assert gebaut == erwartet
+    geparst = parse_url(gebaut)
+    assert geparst.get("password") == (rd or None)
+    assert not geparst.get("username")
     assert factory.aufrufe[0].kwargs.get("max_connections") == 48
     assert redis_client.aclose_aufrufe == 1
 

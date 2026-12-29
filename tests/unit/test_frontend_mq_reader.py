@@ -211,3 +211,40 @@ async def test_consume_error_ohne_error_code_ist_result_stream_error() -> None:
     client = FakeRedisStreamClient(antwort=_bytes_antwort(felder))
     with pytest.raises(ResultStreamError):
         await ResultStreamReader(client).consume(UUID_BEISPIEL, 5000)
+
+
+UNGUELTIG_UTF8: Final[bytes] = b"\xff\xfe"
+
+
+@pytest.mark.parametrize(
+    "feld",
+    [b"result", b"created_at", b"traceparent"],
+    ids=["pflichtfeld-result", "pflichtfeld-created-at", "optionales-traceparent"],
+)
+async def test_consume_ungueltiges_utf8_im_feldwert_ist_result_stream_error(
+    feld: bytes,
+) -> None:
+    """F3b: Ungültiges UTF-8 in einem Feldwert wird ResultStreamError (HTTP 502).
+
+    Der Dekodierfehler darf nicht als UnicodeDecodeError entkommen (HTTP 500).
+    """
+    felder = dict(OK_FELDER_BYTES)
+    felder[feld] = UNGUELTIG_UTF8
+    client = FakeRedisStreamClient(antwort=_bytes_antwort(felder))
+    with pytest.raises(ResultStreamError):
+        await ResultStreamReader(client).consume(UUID_BEISPIEL, 5000)
+
+
+async def test_consume_ungueltiger_utf8_feldschluessel_kippt_nicht_mit_500() -> None:
+    """F3b: Ein ungueltiger UTF-8-Zusatzschluessel (hier zuerst) wirft nie roh.
+
+    Zulaessig sind ResultStreamError (HTTP 502) oder ein regulaeres Ergebnis;
+    ein entkommender UnicodeDecodeError (HTTP 500) ist der Fehlerfall.
+    """
+    felder = {UNGUELTIG_UTF8: b"zusatz", **OK_FELDER_BYTES}
+    client = FakeRedisStreamClient(antwort=_bytes_antwort(felder))
+    try:
+        ergebnis = await ResultStreamReader(client).consume(UUID_BEISPIEL, 5000)
+    except ResultStreamError:
+        return
+    assert ergebnis == ERWARTETES_OK

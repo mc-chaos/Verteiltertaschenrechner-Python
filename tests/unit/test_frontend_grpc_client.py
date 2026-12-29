@@ -197,3 +197,27 @@ async def test_submit_transport_und_unerwartete_fehler_ist_protokollfehler(
     _patche_kanal(monkeypatch, FakeKanalFactory(kanal))
     with pytest.raises(BackendGrpcProtocolError):
         await _submit(BackendGrpcClient(ZIEL, 2.0))
+
+
+KORRUPT_DETAILS: Final[bytes] = b"\xff\xfe\x00kaputt"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED],
+    ids=["unavailable", "deadline-exceeded"],
+)
+async def test_submit_korrupte_status_details_nutzen_fallback(
+    monkeypatch: pytest.MonkeyPatch, code: grpc.StatusCode
+) -> None:
+    """F3a: Unparsebare grpc-status-details-bin dürfen nicht als DecodeError enden.
+
+    Kaputte Proto-Bytes im Trailing-Metadata führen zum Fallback-Retry-After
+    von 5 Sekunden (HTTP 503), nicht zu einem ungefangenen Parsefehler (500).
+    """
+    trailing = grpc.aio.Metadata(("grpc-status-details-bin", KORRUPT_DETAILS))
+    kanal = FakeGrpcKanal(fehler=_rpc_fehler(code, trailing))
+    _patche_kanal(monkeypatch, FakeKanalFactory(kanal))
+    with pytest.raises(BackendGrpcUnavailableError) as excinfo:
+        await _submit(BackendGrpcClient(ZIEL, 2.0))
+    assert excinfo.value.retry_after_seconds == 5

@@ -14,6 +14,8 @@ Alles über benannte Pool-/Verbindungs-Attrappen ohne Datenbank.
 
 from __future__ import annotations
 
+import re
+import sqlite3
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -260,3 +262,92 @@ async def test_zeilen_reihenfolge_bleibt_erhalten() -> None:
     reader = _baue_reader(FakeHistorienPool(verbindung))
     eintraege = await reader.list_recent_union(10, 30)
     assert [eintrag.calculation_id for eintrag in eintraege] == [UUID_FREMD, UUID_BEISPIEL]
+
+
+UUID_DRITTE: Final[str] = "123e4567-e89b-12d3-a456-426614174002"
+UUID_VIERTE: Final[str] = "123e4567-e89b-12d3-a456-426614174003"
+ZEIT_NEU: Final[str] = "2026-12-28T12:00:00Z"
+ZEIT_ALT: Final[str] = "2026-12-27T12:00:00Z"
+
+
+def _sqlite_zeile(
+    row_id: int, calculation_id: str, created_at: str, owner_sub: str
+) -> tuple[object, ...]:
+    """Baut eine SQLite-Zeile der calculations-Tabelle (Text-Spalten)."""
+    return (row_id, calculation_id, "12.5", "+", "4", "16.5", created_at, owner_sub, "done")
+
+
+async def test_union_sql_ist_ausfuehrbar_mit_id_tiebreak() -> None:
+    """F1: Die Union-Abfrage ist ausführbar; äußere Sortierspalten sind selektiert.
+
+    Das aufgenommene SQL läuft auf SQLite (kennt ROW_NUMBER/OVER und meldet
+    fehlende Spalten wie PostgreSQL). Fehlt ``id`` in der ranked-Selektion,
+    scheitert die äußere Sortierung ``ORDER BY created_at DESC, id DESC``.
+    """
+    verbindung = FakeHistorienVerbindung([])
+    reader = _baue_reader(FakeHistorienPool(verbindung))
+    await reader.list_recent_union(1, 30)
+    assert len(verbindung.fetch_aufrufe) == 1
+    aufruf = verbindung.fetch_aufrufe[0]
+    sqlite_sql = re.sub(r"\$\d+", "?", aufruf.query)
+    con = sqlite3.connect(":memory:")
+    try:
+        _ = con.execute(
+            "CREATE TABLE calculations (id INTEGER PRIMARY KEY, calculation_id TEXT, "
+            "operand_a TEXT, operator TEXT, operand_b TEXT, result TEXT, created_at TEXT, "
+            "owner_sub TEXT, status TEXT)"
+        )
+        _ = con.executemany(
+            "INSERT INTO calculations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                _sqlite_zeile(1, UUID_BEISPIEL, ZEIT_NEU, "2"),
+                _sqlite_zeile(2, UUID_FREMD, ZEIT_NEU, "9"),
+                # Gleiche Zeit, höhere id: gewinnt den Tiebreak bei owner 2.
+                _sqlite_zeile(3, UUID_DRITTE, ZEIT_NEU, "2"),
+                _sqlite_zeile(4, UUID_VIERTE, ZEIT_ALT, "2"),
+            ],
+        )
+        zeilen = con.execute(sqlite_sql, aufruf.args).fetchall()
+    finally:
+        con.close()
+    # limit_per_owner=1: je Eigentümer nur der neueste Eintrag (id-Tiebreak).
+    assert [zeile[0] for zeile in zeilen] == [UUID_DRITTE, UUID_FREMD]
+
+
+TRACEPARENT_FIX: Final[str] = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+
+def _fester_traceparent() -> str:
+    """Benannter Ersatz für current_traceparent: liefert einen gültigen W3C-Wert."""
+    return TRACEPARENT_FIX
+
+
+async def test_alle_abfragen_mit_aktivem_trace_tragen_sqlcommenter_praefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F4: Bei aktivem Trace trägt jede Reader-Abfrage /*traceparent='...'*/."""
+    monkeypatch.setattr("services.shared.otel.current_traceparent", _fester_traceparent)
+    monkeypatch.setattr(
+        "services.frontend.recent_records.current_traceparent", _fester_traceparent, raising=False
+    )
+    verbindung = FakeHistorienVerbindung([_zeile()])
+    reader = _baue_reader(FakeHistorienPool(verbindung))
+    await reader.list_recent_for_owner("2", 10)
+    await reader.list_recent_union(10, 30)
+    await reader.fetch_by_id(UUID_BEISPIEL)
+    assert len(verbindung.fetch_aufrufe) == 3
+    for aufruf in verbindung.fetch_aufrufe:
+        assert aufruf.query.startswith(f"/*traceparent='{TRACEPARENT_FIX}'*/ ")
+
+
+async def test_alle_abfragen_ohne_trace_ohne_kommentar() -> None:
+    """F4-Gegenprobe: Ohne aktiven Trace bleibt jede Abfrage ohne SQLCommenter."""
+    verbindung = FakeHistorienVerbindung([_zeile()])
+    reader = _baue_reader(FakeHistorienPool(verbindung))
+    await reader.list_recent_for_owner("2", 10)
+    await reader.list_recent_union(10, 30)
+    await reader.fetch_by_id(UUID_BEISPIEL)
+    assert len(verbindung.fetch_aufrufe) == 3
+    for aufruf in verbindung.fetch_aufrufe:
+        assert not aufruf.query.startswith("/*")
+        assert "traceparent" not in aufruf.query
