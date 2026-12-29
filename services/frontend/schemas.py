@@ -85,3 +85,46 @@ class AdminUserListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[AdminUserResponse]
+
+
+class CalculateRequest(BaseModel):
+    """Body von ``POST /api/calculate``: zwei Operanden und ein Operator.
+
+    Alle Felder sind Strings; die fachliche Validierung (Operandenformat,
+    erlaubte Operatoren, Division durch null) übernimmt das Backend und wird
+    dort als ``INVALID_ARGUMENT`` auf ``HTTP 422`` abgebildet.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    operand_a: str
+    operator: str
+    operand_b: str
+
+
+class Record(BaseModel):
+    """Ein einzelner Berechnungseintrag der Historie beziehungsweise des Einzelabrufs.
+
+    ``created_at`` ist der UTC-Zeitstempel im ISO-8601-Format mit ``Z``-Suffix.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    calculation_id: str
+    operand_a: str
+    operator: str
+    operand_b: str
+    result: str
+    created_at: str
+
+
+class CalculationResponse(Record):
+    """Antwort von ``POST /api/calculate`` (identisch zum ``Record``)."""
+
+
+class HistoryResponse(BaseModel):
+    """Antwort von ``GET /api/history``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[Record]

@@ -1,0 +1,57 @@
+Titel: TASK-61 – RED-Nachweis für die Frontend-Berechnungs-API
+Datum: 2026-12-28
+Branch/HEAD: feature/TASK-61-restart-frontend-calculation-api / a1dae29
+Gerüst: 95e967b; Test-Commit: a1dae29
+Befehl: .venv/bin/pytest tests/unit -q --tb=short
+Exit-Code: 1
+Ergebnis: 126 failed, 498 passed
+Grüne Tests: 479 bestehende + 15 neue Konfigurations-Tests + 4 Framework-Tests
+Testumfang: 9 neue Dateien unter tests/unit/ (frontend_calc_fakes.py und 8 test_frontend_*-Dateien)
+
+Erwarteter Zustand: RED vor der Implementierung. Die fehlgeschlagenen Tests treffen im Gerüst auf `NotImplementedError`.
+
+--- AUSGABE (Auszug) ---
+E   NotImplementedError: TASK-61: noch nicht implementiert
+=========================== short test summary info ============================
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_ohne_session_401
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_ohne_gueltiges_csrf_403[fehlt]
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_ohne_gueltiges_csrf_403[falsch]
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_erfolg_200_mit_token_und_id_korrelation[user]
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_erfolg_200_mit_token_und_id_korrelation[admin]
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_backend_validierungsfehler_422
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_backend_ueberlast_503_mit_retry_after
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_backend_timeout_503
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_protokollfehler_502_ohne_interne_details
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_stream_error_event_502
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_stream_timeout_504
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_stream_fehler_502_ohne_interne_details
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_fehlender_dienst_kein_500[ohne-grpc]
+FAILED tests/unit/test_frontend_calculation_api.py::test_calculate_fehlender_dienst_kein_500[ohne-reader]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_baut_request_metadata_und_timeout
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_abweichende_antwort_id_ist_protokollfehler
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_invalid_argument_ist_validierungsfehler
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_unavailable_retry_aus_retry_info[aufrunden]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_unavailable_retry_aus_retry_info[minimum-1s]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_unavailable_retry_aus_retry_info[exakt]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_unavailable_retry_aus_retry_info[knapp-ueber-1s]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_unavailable_ohne_details_fallback_5[ohne]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_unavailable_ohne_details_fallback_5[leer]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_deadline_exceeded_ist_timeout_fehler
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_statusfehler_ist_protokollfehler[unauthenticated]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_statusfehler_ist_protokollfehler[permission-denied]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_statusfehler_ist_protokollfehler[internal]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_transport_und_unerwartete_fehler_ist_protokollfehler[transport]
+FAILED tests/unit/test_frontend_grpc_client.py::test_submit_transport_und_unerwartete_fehler_ist_protokollfehler[unerwartet]
+FAILED tests/unit/test_frontend_history_api.py::test_history_ohne_session_401
+FAILED tests/unit/test_frontend_history_api.py::test_history_user_nutzt_owner_leser_und_oeffentliche_felder
+FAILED tests/unit/test_frontend_history_api.py::test_history_admin_nutzt_union_leser
+FAILED tests/unit/test_frontend_history_api.py::test_history_reader_fehler_502_ohne_interne_details
+FAILED tests/unit/test_frontend_history_api.py::test_history_ohne_recent_dienst_502
+FAILED tests/unit/test_frontend_history_api.py::test_result_ohne_session_401
+FAILED tests/unit/test_frontend_history_api.py::test_result_ungueltige_uuid_422
+FAILED tests/unit/test_frontend_history_api.py::test_result_eigener_eintrag_immer_200[done]
+FAILED tests/unit/test_frontend_history_api.py::test_result_eigener_eintrag_immer_200[error]
+FAILED tests/unit/test_frontend_history_api.py::test_result_eigener_eintrag_immer_200[timeout]
+FAILED tests/unit/test_frontend_history_api.py::test_result_fremd_unbekannt_verborgen_antwortet_identisch_404
+... (weitere Fehlgeschlagene; insgesamt 126)
+126 failed, 498 passed in 16.37s

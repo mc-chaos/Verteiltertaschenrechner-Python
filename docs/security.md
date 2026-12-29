@@ -75,6 +75,13 @@ explizit mit `user: "10001:10001"` gestartet.
 
 ## API-Rate-Limit
 
+Die folgenden Nginx-Grenzen beschreiben die bisherige Gateway-Konfiguration;
+ihre Einbindung in Restart v2 steht mit WebUI/Nginx noch aus (TASK-62).
+Unabhängig davon erzwingt die in TASK-61 implementierte Frontend-API für das
+Minting von OTLP-Collector-Tokens ein Limit von 30 Anfragen je 60 Sekunden pro
+Nutzer (`429` mit `Retry-After`); Details stehen in
+[`auth.md`](auth.md#umgesetzt-task-61).
+
 Das Nginx-Gateway begrenzt Anfragen an `/api/` pro Client-Adresse auf
 `30r/s`; ein Burst von 60 Anfragen wird ohne Verzögerung weitergeleitet
 (`burst=60 nodelay`). Überschreitungen erhalten HTTP `429`. Dieses Limit

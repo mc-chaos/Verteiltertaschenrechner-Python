@@ -1,5 +1,12 @@
 # Observability
 
+> **Restart v2:** TASK-61 stellt im Frontend-Code die sessiongeschützten
+> OTLP-POST-Routen und die Weiterleitung an konfigurierte Collector-URLs
+> bereit. Die hier beschriebenen Browser-/Nginx-Pipelines und Stack-Nachweise
+> stammen aus der vollständigen bisherigen Stack-Integration; ihre erneute
+> Einbindung in WebUI/Nginx (TASK-62) und Compose/Collector samt E2E-Prüfung
+> (TASK-63) ist noch offen.
+
 ## Ziel
 
 Anwendungsanfragen sollen als **zusammenhängende Trace-Kette** vom Browser über

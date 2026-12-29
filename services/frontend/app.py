@@ -17,10 +17,12 @@ import logging
 from collections.abc import AsyncGenerator, Awaitable
 from contextlib import asynccontextmanager
 from typing import Protocol, cast
+from urllib.parse import quote
 
 import asyncpg  # pyright: ignore[reportMissingTypeStubs]
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from redis.asyncio import Redis, from_url
 
 from services.frontend.auth.seed import ensure_schema_and_seed
 from services.frontend.auth.sessions import PostgresSessionStore, SessionStoreProtocol
@@ -33,7 +35,23 @@ from services.frontend.auth.users import (
     UserRepositoryProtocol,
 )
 from services.frontend.auth_api import AuthServices, build_auth_router
+from services.frontend.calculation_api import (
+    CalculationServices,
+    build_calculation_router,
+    build_otel_router,
+)
 from services.frontend.config import FrontendSettings, seed_accounts
+from services.frontend.grpc_client import BackendGrpcClient, BackendGrpcClientProtocol
+from services.frontend.mq_reader import (
+    RedisStreamClient,
+    ResultStreamReader,
+    ResultStreamReaderProtocol,
+)
+from services.frontend.otel_gateway import OtelGateway, OtelGatewayProtocol
+from services.frontend.recent_records import (
+    PostgresRecentCalculationsReader,
+    RecentCalculationsReaderProtocol,
+)
 from services.shared.db_pool import reset_stateless_pg_connection
 from services.shared.migrations import MigrationConnection
 
@@ -101,6 +119,24 @@ async def _erstelle_pool(settings: FrontendSettings) -> asyncpg.Pool:
     )
 
 
+def _redis_dsn(settings: FrontendSettings) -> str:
+    """Baut die Redis-DSN aus ``redis_url`` oder Host/Port/Passwort.
+
+    Args:
+        settings: Die Prozesskonfiguration.
+
+    Returns:
+        Die vollständige ``redis://``-DSN.
+    """
+    if settings.redis_url is not None:
+        return settings.redis_url
+    host = settings.redis_host + ":" + str(settings.redis_port)
+    userinfo = quote(settings.redis_password, safe="")
+    if userinfo:
+        return "redis://:" + userinfo + "@" + host + "/0"
+    return "redis://" + host + "/0"
+
+
 def create_frontend_app(
     settings: FrontendSettings | None = None,
     *,
@@ -110,6 +146,10 @@ def create_frontend_app(
     token_issuer: TokenIssuerProtocol | None = None,
     health_probe: FrontendHealthProbe | None = None,
     logger: logging.Logger | None = None,
+    grpc_client: BackendGrpcClientProtocol | None = None,
+    result_reader: ResultStreamReaderProtocol | None = None,
+    recent_reader: RecentCalculationsReaderProtocol | None = None,
+    otel_gateway: OtelGatewayProtocol | None = None,
 ) -> FastAPI:
     """Baut die FastAPI-App des Frontend-BFF.
 
@@ -126,6 +166,10 @@ def create_frontend_app(
         token_issuer: Optional injizierter Token-Aussteller.
         health_probe: Optional injizierte Zustandsprüfung.
         logger: Optional injizierter Logger.
+        grpc_client: Optional injizierter gRPC-Client zum Backend (TASK-61).
+        result_reader: Optional injizierter Redis-Stream-Leser (TASK-61).
+        recent_reader: Optional injizierter Historien-Leser (TASK-61).
+        otel_gateway: Optional injiziertes OTel-Gateway (TASK-61).
 
     Returns:
         Die konfigurierte ``FastAPI``-Anwendung.
@@ -149,16 +193,28 @@ def create_frontend_app(
         issuer=resolved_issuer,
     )
 
+    calculation_services = CalculationServices(
+        settings=resolved_settings,
+        sessions=services.sessions,
+        issuer=resolved_issuer,
+        grpc_client=grpc_client,
+        result_reader=result_reader,
+        recent_reader=recent_reader,
+        otel_gateway=otel_gateway,
+    )
+
     probe_slot: list[FrontendHealthProbe | None] = [health_probe]
 
     @asynccontextmanager
     async def _lifespan(_: FastAPI) -> AsyncGenerator[None]:
         pool: asyncpg.Pool | None = None
+        redis_client: Redis | None = None
         needs_db = (
             user_repository is None
             or admin_repository is None
             or session_store is None
             or health_probe is None
+            or recent_reader is None
         )
         if needs_db:
             pool = await _erstelle_pool(resolved_settings)
@@ -176,16 +232,46 @@ def create_frontend_app(
                 services.admin_users = repo
             if session_store is None:
                 services.sessions = PostgresSessionStore(cast("DatabasePool", pool))
+                calculation_services.sessions = services.sessions
             if health_probe is None:
                 probe_slot[0] = _DefaultHealthProbe(cast("DatabasePool", pool))
+            if recent_reader is None:
+                calculation_services.recent_reader = PostgresRecentCalculationsReader(
+                    cast("DatabasePool", pool)
+                )
+        if grpc_client is None:
+            calculation_services.grpc_client = BackendGrpcClient(
+                resolved_settings.backend_grpc_target, resolved_settings.grpc_timeout_seconds
+            )
+        if otel_gateway is None:
+            calculation_services.otel_gateway = OtelGateway(
+                resolved_issuer,
+                traces_url=resolved_settings.otel_traces_url,
+                metrics_url=resolved_settings.otel_metrics_url,
+                logs_url=resolved_settings.otel_logs_url,
+                ca_cert_file=resolved_settings.otlp_ca_cert_file,
+                request_timeout_seconds=resolved_settings.otel_request_timeout_seconds,
+            )
+        if result_reader is None:
+            redis_client = from_url(
+                _redis_dsn(resolved_settings),
+                max_connections=resolved_settings.redis_max_connections,
+            )
+            calculation_services.result_reader = ResultStreamReader(
+                cast("RedisStreamClient", redis_client)
+            )
         try:
             yield
         finally:
+            if redis_client is not None:
+                await redis_client.aclose()
             if pool is not None:
                 await pool.close()
 
     app = FastAPI(lifespan=_lifespan)
     app.include_router(build_auth_router(services))
+    app.include_router(build_calculation_router(calculation_services))
+    app.include_router(build_otel_router(calculation_services))
 
     @app.get("/healthz")
     async def _healthz() -> JSONResponse:

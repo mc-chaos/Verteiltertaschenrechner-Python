@@ -192,7 +192,7 @@ sind kein Nachweis für eine Restart-v2-Umsetzung; deren Status steht unter
 | Komponente | Rolle im Auth-Modell |
 |---|---|
 | `webui` (nginx) | Spezifikation/früherer Stack: statische SPA und Reverse-Proxy ohne Token-Prüfung oder Session-Kenntnis; leitete `/api/*` und die vorgesehenen OTLP-Pfade an `frontend` weiter. In Restart v2 noch offen (TASK-62). |
-| `frontend` (BFF) | TASK-60 setzt Session, CSRF, Admin-Verwaltung und lokalen Token-Aussteller um. Berechnungs-/Historien-API und OTel-Weiterleitung gehören zu TASK-61 und sind noch offen. |
+| `frontend` (BFF) | TASK-60 setzt Session, CSRF, Admin-Verwaltung und lokalen Token-Aussteller um; TASK-61 ergänzt Berechnungs-/Historien-API und OTel-Weiterleitung. Die Einbindung in WebUI/Nginx und Compose/Collector bleibt TASK-62/63. |
 | `backend` | Prüft Bearer-Tokens mit `aud=backend` selbst, leitet `owner_sub`/`owner_name` aus dem verifizierten Token ab, validiert Eingaben, persistiert und publiziert. |
 | `calcops` (`calc-add` usw.) | Reine Rechenfunktion ohne Benutzerkontext. `/compute` verlangt ein Bearer-Token mit `aud=calcops` und Scope `invoke` und prüft es selbst (fail closed). |
 | OTLP-Eingang | Frühere Stack-Umsetzung: Collector-Eingänge (gRPC 4317, HTTP 4318) mit TLS/OIDC sowie gesonderte `otlp/pg`- und `otlp/nginx`-Receiver; damalige Stack-Prüfung ohne Bearer `401`, mit gültigem Token `200`. Die Restart-v2-Collector-Integration ist TASK-63 und noch offen. Das Restrisiko des früheren Stacks steht in [`security.md`](security.md) und [ADR-012](adr/ADR-012-collector-edge-net-and-otlp-tls.md). |
@@ -207,25 +207,26 @@ Identitätsbehauptung des Frontends, sondern verifizieren das Token selbst.
 
 ### Browser-Endpunkte (Spezifikation 5.1)
 
-Die Tabelle bildet die freigegebene Spezifikation 5.1 ab, nicht den Bestand
-der Restart-v2-Routen. In TASK-60 sind Login, Session, Logout,
-Admin-Nutzerverwaltung und Health umgesetzt; der aktuelle Implementierungsstand
-steht unter [Umsetzungsstand](#umsetzungsstand). Zustandsändernde Requests
-erfordern laut Spezifikation `X-CSRF-Token` passend zum CSRF-Cookie.
+Die Tabelle bildet den Browser-Vertrag ab. Der Umsetzungsstand bezieht sich auf
+die Frontend-Routen in Restart v2; WebUI-/Nginx- und Stack-Integration sind
+gesondert unter [Umsetzungsstand](#umsetzungsstand) aufgeführt.
+Zustandsändernde Browser-Requests erfordern `X-CSRF-Token` passend zum
+CSRF-Cookie.
 
 | Methode/Pfad | Auth | Zweck |
 |---|---|---|
 | `POST /api/login` | keine (rate-limitiert: 5 Versuche je 60 s, faktisch global pro normalisiertem Benutzernamen, `429` mit `Retry-After`) | Anmeldung; setzt Session- und CSRF-Cookie, liefert `{"user":{"name":"…","role":"…"}}` |
 | `POST /api/logout` | Session + CSRF | Beendet die aktuelle Session, löscht beide Cookies (`204`) |
 | `GET /api/session` | Session | Aktuelle Identität/Rolle für die UI-Initialisierung |
-| `POST /api/calculate` | Session + CSRF | Spezifikation: Berechnung wie bisher; in Restart v2 noch offen (TASK-61) |
-| `GET /api/history` | Session | Spezifikation: letzte Einträge gemäß Rollen-Leseregel; in Restart v2 noch offen (TASK-61) |
-| `GET /api/results/{id}` | Session | Spezifikation: Einzelabruf mit einheitlichem `404`; in Restart v2 noch offen (TASK-61) |
+| `POST /api/calculate` | Session + CSRF | TASK-61: gRPC-Auftrag an das Backend, Ergebnis aus Redis; `422` bei Backend-Validierungsfehler, `503` bei gRPC-Ausfall/Timeout mit `Retry-After`, `502` bei Protokoll-/Ergebnisfehler, `504` bei Redis-Timeout |
+| `GET /api/history` | Session | TASK-61: Rollen-Leseregel; `user` sieht 10 eigene, `admin` bis zu 10 je Nutzer und höchstens 30 insgesamt |
+| `GET /api/results/{id}` | Session | TASK-61: Eigentümer immer; fremde `done`/`error` nur für `admin`, fremde `timeout` auch für `admin` verborgen; nicht vorhanden, fremd oder verborgen einheitlich `404`; ungültige UUID `422` |
 | `GET /api/admin/users` | Session + Admin | Liste aller Nutzer (ohne Passwort-Hashes) |
 | `POST /api/admin/users` | Session + Admin + CSRF | Nutzer anlegen (`201`); `409` bei doppeltem Namen, `422` bei ungültigem Body |
 | `PATCH /api/admin/users/{id}` | Session + Admin + CSRF | Rolle, Status (`disabled`) und/oder Passwort ändern; `400` gegen Selbst-Aussperrung, `404` bei unbekannter ID, `422` bei ungültigem Body |
 | `DELETE /api/admin/users/{id}` | Session + Admin + CSRF | Nutzer löschen (`204`); `400` für das eigene Konto, `404` bei unbekannter ID |
-| `GET /api/otlp/token` | Session | Spezifikation für direkt sendendes Browser-OTLP; kein Restart-v2-Endpunkt (OTel-Gateway TASK-61 noch offen) |
+| `POST /otel/v1/{traces,metrics,logs}` | Session, kein CSRF | TASK-61: Gateway mintet je Nutzer ein `aud=otlp-collector`-Token und leitet weiter; Mint-Limit 30 je 60 s mit `429`/`Retry-After`; sonstige `/otel/*`-Pfade `404` |
+| `GET /api/otlp/token` | Session | Spezifikationspfad für direkt sendendes Browser-OTLP; kein Restart-v2-Endpunkt |
 | `GET /api/health` | keine | Readiness/Liveness wie bisher |
 
 ### Admin-Endpunkte und Startnutzer-Seed
@@ -402,12 +403,13 @@ OTLP-Proxy) stehen in [Architektur](architecture.md).
   Anwendung rate-limitiert: 5 Versuche je 60 s pro normalisiertem
   Benutzernamen, danach `429` mit `Retry-After`; nach einem erfolgreichen
   Login wird der Zähler zurückgesetzt. Das Limit wirkt faktisch global pro
-  Benutzername (kontobasiert): Der Nginx-Proxy reicht keine Client-Adresse
-  weiter, `request.client.host` ist daher für alle Anfragen die Adresse des
-  Nginx-Containers. Ein Angreifer kann ein Konto so durch fremde Fehlversuche
-  gezielt sperren. Zusätzlich greift das allgemeine Gateway-Limit für `/api/`
-  aus [`security.md`](security.md). Eine Kontosperre oder ein exponentieller
-  Backoff auf Kontoebene ist offen.
+  Benutzernamen. Die Hilfsfunktion `resolve_client_address` ist vorhanden,
+  wird aber derzeit im Frontend nicht aufgerufen; eine per Client-Adresse
+  ausgewertete Login-Begrenzung ist deshalb nicht belegt. Ein Angreifer kann
+  ein Konto durch fremde Fehlversuche gezielt mit dem Limit belegen.
+  Zusätzliches Nginx-Gateway-Limit aus dem bisherigen Stack siehe
+  [`security.md`](security.md); dessen Restart-v2-Integration steht noch aus.
+  Eine Kontosperre oder ein exponentieller Backoff auf Kontoebene ist offen.
 - **Schlüsselrotation:** Eine Instanz veröffentlicht genau einen Schlüssel;
   Rotation mit mehreren aktiven `kid`s ist vorgesehen, in Phase 1 aber
   manuell über die Laufzeit-Erzeugung bzw. ein geladenes PEM.
@@ -417,7 +419,7 @@ OTLP-Proxy) stehen in [Architektur](architecture.md).
 
 ## Umsetzungsstand
 
-Die folgenden Punkte beschreiben den **Restart v2**-Stand nach TASK-60. Sie
+Die folgenden Punkte beschreiben den **Restart v2**-Stand nach TASK-61. Sie
 ersetzen keine historischen Nachweise des früheren Auth-Meilensteins (TASK-27);
 dessen Stack- und E2E-Prüfungen belegen nicht automatisch den aktuellen
 Restart-v2-Stack.
@@ -453,17 +455,59 @@ Restart-v2-Stack.
   gemeldet; die historischen Nachweisdateien weiter unten stammen dagegen aus
   einem früheren Stand.
 
-### Noch offen (TASK-61/62/63)
+### Umgesetzt (TASK-61)
 
-- **TASK-61:** Berechnungs-, Historien- und Ergebnis-API (`POST
-  /api/calculate`, `GET /api/history`, `GET /api/results/{id}`), gRPC-Aufruf
-  des Backends mit Ergebnisabholung sowie das OTel-Gateway für Browserdaten
-  sind nicht Teil des TASK-60-Frontends. Ebenfalls offen sind die
-  Client-Adressauflösung über den vertrauenswürdigen Proxy und die
-  strukturierte Logging-/OTel-Integration dieser Frontend-Flüsse.
+- **Berechnungs-, Historien- und Ergebnis-API:** `POST /api/calculate`
+  verlangt Session und CSRF, leitet mit einem kurzlebigen `aud=backend`-
+  Bearer-Token per `CalculatorService/SubmitCalculation` weiter und wartet auf
+  `calc:result:<id>` in Redis. `BACKEND_GRPC_TARGET` und `GRPC_TIMEOUT`
+  konfigurieren Ziel und gRPC-Zeitlimit (Standard 2,0 s); Redis-`XREAD`
+  verwendet `MQ_TIMEOUT_MS` (Standard 5000 ms). `GET /api/history` und
+  `GET /api/results/{id}` lesen PostgreSQL und setzen die Rollen- und
+  Eigentümerregeln aus dem Konzept um.
+- **Fehlerabbildung:** gRPC `INVALID_ARGUMENT` wird `422`;
+  `UNAVAILABLE` und `DEADLINE_EXCEEDED` werden `503` mit `Retry-After` aus
+  `RetryInfo` (aufgerundet, mindestens 1 s; Fallback 5 s). Andere gRPC-,
+  Transport- und ID-Abweichungsfehler werden `502`. Redis-Timeout/kein
+  rechtzeitiges Ergebnis wird `504`; Stream-Fehler, Fehlerereignisse und
+  fehlende Pflichtfelder werden `502`. Bei Einzelabrufen sind nicht
+  vorhandene, fremde und verborgene Datensätze einheitlich `404`; eine
+  syntaktisch ungültige UUID wird bei der Request-Validierung `422`.
+- **OTel-Gateway:** `POST /otel/v1/{traces,metrics,logs}` verlangt eine
+  Session, aber kein CSRF-Token. Zulässig sind `application/json` und
+  `application/x-protobuf`; ungültiger `Content-Length` ergibt `400`, ein
+  Body über dem konfigurierten Limit (Standard 256 KiB) `413`, ein nicht
+  unterstützter Content-Type `415`. Das Minting von `aud=otlp-collector` ist
+  pro Nutzer auf 30 Anfragen je 60-Sekunden-Fenster begrenzt (`429` mit
+  `Retry-After`). Die Collector-Antwort wird mit Status, Body und
+  `Content-Encoding` durchgereicht; Netzwerkfehler zum Collector ergeben
+  `502`. Andere `/otel/*`-Pfade sind nicht registriert (`404`); nicht
+  unterstützte Methoden auf den drei POST-Routen ergeben `405`.
+- **Laufzeitdienste:** Der App-Lifespan baut nicht injizierte gRPC-, OTel-,
+  Redis- und PostgreSQL-Historien-Dienste aus den Settings. Redis-Client und
+  PostgreSQL-Pool werden beim Shutdown geschlossen.
+- **Tests und Qualität:** 641 Unit-Tests bestanden; Ruff, Format-Check und
+  Pyright ohne Befund gemeldet. Der RED-Vorlauf ist unter
+  [`nachweise/task-61-red.txt`](nachweise/task-61-red.txt) dokumentiert; er
+  belegt den Stand vor der Implementierung, nicht den grünen Lauf.
+
+### Noch offen (TASK-62/63)
+
 - **TASK-62:** WebUI mit Login-/Rollenoberfläche und Nginx-Reverse-Proxy.
 - **TASK-63:** Compose-/Container- und Collector-Integration sowie die
   End-to-End- und Stack-Abnahme.
+- **Client-Adresse:** `resolve_client_address` prüft in
+  `services/frontend/client_address.py` den vertrauenswürdigen Proxy und einen
+  einzelnen gültigen `X-Forwarded-For`-Wert. Im Frontend-Code ist die Funktion
+  derzeit nicht aufgerufen; die Proxy-Adressauflösung ist damit nicht als
+  aktives Laufzeitverhalten belegt und bleibt ein möglicher offener
+  Integrationspunkt.
+- **Frontend-Telemetrie der Berechnungsflüsse:** TASK-61 implementiert den
+  Browser-OTel-Proxy. `services/frontend/calculation_api.py` enthält keine
+  eigene Request-Instrumentierung oder strukturierte OTel-Logs für die neuen
+  Berechnungs- und Historienrouten. Diese Instrumentierung bleibt offen; der
+  Proxy allein belegt nicht, dass die Frontend-Flüsse als eigene Spans oder
+  Metriken erfasst werden.
 
 ### Nachweise (historisch)
 
