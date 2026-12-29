@@ -4,10 +4,10 @@ title: 'Restart v2: Compose-Stack, Container, OTel-Collector und E2E-Abnahme'
 status: In Progress
 assignee: []
 created_date: '2026-12-28T20:10:21Z'
-updated_date: '2026-12-29T22:05:30Z'
+updated_date: '2026-12-29T22:06:21Z'
 field_updated_at:
   status: '2026-12-29T20:38:14.384Z'
-  content: '2026-12-29T22:05:30.204Z'
+  content: '2026-12-29T22:06:21.108Z'
 labels: []
 dependencies:
   - TASK-62
@@ -87,6 +87,15 @@ created: 2026-12-29T22:05:30Z
 ---
 
 Doku-Befund vor PR: docs/abnahme.md:60,68-70 nennt weiterhin http://localhost:8080 und Standardport 8080; das widerspricht dem freigegebenen TASK-63-Spec-Delta (einziger Host-Port https://localhost:8110, WEBUI_PORT Standard 8110). Außerdem sind docs/abnahme.md:81-93 E2E-Suite/Stacklauf als erfüllt angehakt, obwohl sie für TASK-63 noch nicht verifiziert sind. Dokumentations-Gate muss diese Aussagen mit implementiertem Stack und realem Nachweis konsistent machen.
+
+---
+
+author: orchestrator
+created: 2026-12-29T22:06:21Z
+
+---
+
+Korrektur zur Doku-Einordnung: docs/abnahme.md:79-93 und 206-217 gehören laut Dokumentkopf zur historischen menschlichen TASK-26-Abnahme vom 2026-12-18; diese abgehakten Nachweise sind nicht als TASK-63-Ergebnis zu interpretieren und sollen nicht unmarkiert bzw. überschrieben werden. Der actionable Widerspruch für TASK-63 ist die aktuelle/generische Stack-Anleitung unter docs/abnahme.md:60,68-70 (HTTP/Standard 8080 gegenüber Spec-Delta HTTPS/WEBUI_PORT 8110). Das Dokumentations-Gate soll die historische TASK-26-Abnahme bewahren und die aktuelle TASK-63-Port-/Stack-Aussage klar abgrenzen bzw. angleichen.
 
 ---
 <!-- COMMENTS:END -->
