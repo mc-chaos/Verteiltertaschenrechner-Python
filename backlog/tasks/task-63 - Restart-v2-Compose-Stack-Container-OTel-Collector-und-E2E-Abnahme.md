@@ -4,10 +4,10 @@ title: 'Restart v2: Compose-Stack, Container, OTel-Collector und E2E-Abnahme'
 status: In Progress
 assignee: []
 created_date: '2026-12-28T20:10:21Z'
-updated_date: '2026-12-30T11:25:29Z'
+updated_date: '2026-12-30T11:39:51Z'
 field_updated_at:
   status: '2026-12-29T20:38:14.384Z'
-  content: '2026-12-30T11:25:29.544Z'
+  content: '2026-12-30T11:39:51.183Z'
 labels: []
 dependencies:
   - TASK-62
@@ -123,6 +123,24 @@ created: 2026-12-30T11:25:29Z
 ---
 
 Gate-Status 2026-12-30: Spec-Delta-Freigabe ist in Kommentar #1 belegt. Die Implementierungsplan-Datei ist bei Commit 3aa5608 versioniert, aber eine menschliche Planfreigabe ist in den geprüften Task-/Bus-Aufzeichnungen nicht dokumentiert; Plan-Schritte 1–6 bleiben offen (siehe docs/superpowers/plans/2026-12-29-task-63-stack-e2e-implementation.md:38–83). Keine TASK-63-spezifische Sentinel-Ausnahmefreigabe gefunden; die Workroot-Nachricht .bus/inbox/opencode-slim-test/20261230T104909.025Z-Verteilter-Taschenrechner-Python-8864.json:9 nennt sie noch ungeklärt. Compose und die geplanten Stack-Up/Down/E2E-Skripte fehlen im Worktree. Deshalb kein Stack-/Browserlauf und keine Änderung am Worktree, Sentinel oder Berechtigungen. Q5 (Planfreigabe) und Q6 (exakter Sentinel-Status) sind als TASK-72/TASK-73 an Mensch gestellt.
+
+---
+
+author: validator
+created: 2026-12-30T11:35:05Z
+
+---
+
+Validator focused RED baseline (non-vote). Branch: feature/TASK-63-restart-v2-compose-collector-e2e; HEAD: 3aa5608fcac53da74ed46c5f0b006b38ef04be34. Commands and results: `.venv/bin/pytest tests/unit/test_compose_topology.py -q` exit 1, 26 failed (missing podman-compose.yml); `.venv/bin/pytest tests/unit/test_otel_collector_config.py -q` exit 1, 19 failed (missing services/otel/otel-collector-config.yaml); `.venv/bin/pytest tests/unit/test_frontend_health_collector.py -q` exit 1, 7 failed (/api/health missing collector integration/fields); `.venv/bin/pytest tests/unit/test_stack_scripts.py -q` exit 1, 20 failed (expected stack scripts missing). Logs: tmp/validator-logs/test_compose_topology-20261230T123401126312097.log; tmp/validator-logs/test_otel_collector_config-20261230T123401630715611.log; tmp/validator-logs/test_frontend_health_collector-20261230T123401984491987.log; tmp/validator-logs/test_stack_scripts-20261230T123402260969885.log. No containers, stack, E2E, or browser were run. This is not final Test-Gate PASS.
+
+---
+
+author: validator
+created: 2026-12-30T11:39:51Z
+
+---
+
+RED baseline (validator, not a Test-Gate vote): `.venv/bin/pytest tests/unit/test_frontend_token_api.py -q --tb=line -p no:cacheprovider` exited 1; 21 passed, 7 failed. All 7 failures are health tests that pass `mq_health_probe`; `create_frontend_app()` raised `TypeError: unexpected keyword argument mq_health_probe` (test helper line 150). Full log: `/home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python/worktrees/task-63-restart-v2-compose-collector-e2e/tmp/validator-logs/task-63-red-20261230T123944-1048449.log
 
 ---
 <!-- COMMENTS:END -->

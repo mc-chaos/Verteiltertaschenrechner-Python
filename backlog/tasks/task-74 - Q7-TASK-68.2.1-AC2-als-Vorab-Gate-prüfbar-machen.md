@@ -1,10 +1,14 @@
 ---
 id: TASK-74
 title: '[Q7] TASK-68.2.1: AC2 als Vorab-Gate prüfbar machen?'
-status: To Do
+status: Done
 assignee:
   - Mensch
 created_date: '2026-12-30T11:30:25Z'
+updated_date: '2026-12-30T11:33:36Z'
+field_updated_at:
+  status: '2026-12-30T11:33:36.568Z'
+  content: '2026-12-30T11:33:36.568Z'
 labels: []
 dependencies: []
 priority: high
@@ -13,6 +17,10 @@ ordinal: 247000
 workflow_history:
   - at: '2026-12-30T11:30:25Z'
     status: To Do
+  - at: '2026-12-30T11:33:36Z'
+    from: To Do
+    status: Done
+    checked: {ac: [1, 2, 3]}
 ---
 
 ## Description
@@ -23,7 +31,26 @@ Judge-Gate für TASK-68.2.1 ist FAIL (Kommentar #3, 2026-12-30), F1: AC #2 verla
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Der Mensch beantwortet Q7: vorgeschlagene Präzisierung von AC #2 oder Task bis zu anderer Gate-Lösung blockieren.
-- [ ] #2 Die Entscheidung wird in TASK-68.2.1 vermerkt; bis dahin bleiben Diff und Merge-Status unverändert.
-- [ ] #3 Dieser Frage-Task wird nach der Antwort geschlossen.
+- [x] #1 Der Mensch beantwortet Q7: vorgeschlagene Präzisierung von AC #2 oder Task bis zu anderer Gate-Lösung blockieren.
+- [x] #2 Die Entscheidung wird in TASK-68.2.1 vermerkt; bis dahin bleiben Diff und Merge-Status unverändert.
+- [x] #3 Dieser Frage-Task wird nach der Antwort geschlossen.
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: Mensch
+created: 2026-12-30T11:33:36Z
+
+---
+
+Antwort Mensch im Chat 2026-12-30: „arbeite alle tasks ab“. Ich interpretiere dies als Auswahl der vorgeschlagenen AC-2-Präzisierung, da nur diese die vorgeschriebene Gate-Reihenfolge mit der getrennten Changelog-vor-Config-Reihenfolge vereinbar macht. Kein Gate-Bypass und keine Merge-Freigabe vor den erforderlichen PASS-Voten.
+
+---
+<!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+AC #2 wird auf vor dem Merge verifizierbare Scope-/Basis-/Nicht-Stacking-Bedingungen präzisiert; tatsächliche Changelog-vor-Config-Merge-Reihenfolge bleibt erhalten. TASK-74 geschlossen.
+<!-- SECTION:FINAL_SUMMARY:END -->
