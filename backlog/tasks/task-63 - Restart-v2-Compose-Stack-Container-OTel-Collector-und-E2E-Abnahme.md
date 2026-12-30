@@ -4,10 +4,10 @@ title: 'Restart v2: Compose-Stack, Container, OTel-Collector und E2E-Abnahme'
 status: In Progress
 assignee: []
 created_date: '2026-12-28T20:10:21Z'
-updated_date: '2026-12-30T10:16:28Z'
+updated_date: '2026-12-30T11:25:29Z'
 field_updated_at:
   status: '2026-12-29T20:38:14.384Z'
-  content: '2026-12-30T10:16:28.298Z'
+  content: '2026-12-30T11:25:29.544Z'
 labels: []
 dependencies:
   - TASK-62
@@ -114,6 +114,15 @@ created: 2026-12-30T10:16:28Z
 ---
 
 Validator-Nachweis 2026-12-30: TASK-63-Worktree `feature/TASK-63-restart-v2-compose-collector-e2e` ist sauber auf 3aa5608. Smith-Commit f38cca4 (`chore(deps): add Python Playwright for E2E`, Role: smith, Task: TASK-63) versioniert beide erforderlichen Dateien: `pyproject.toml:31-39` deklariert in `[dependency-groups].dev` `playwright>=1.66.1`; `uv.lock:565-571` pinnt `playwright` auf `1.66.1`. Read-only: `readlink -f .venv` und `readlink -f .venv/bin/pytest` verweisen beide auf `/home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python/worktrees/task-63-restart-v2-compose-collector-e2e/.venv`; `.venv/bin/python` meldet denselben Worktree-Python, pytest 9.2.0 und playwright 1.66.1. `.venv/bin/pytest --collect-only -q tests/e2e/test_stack_playwright.py` lief aus diesem Worktree mit Exit 0 und sammelte 1 Test; Nachweis `worktrees/task-63-restart-v2-compose-collector-e2e/tmp/validator-logs/task63-playwright-collect-current.log`. Keine Tests ausgeführt, kein Stack/Browser gestartet, keine Prover-Testdateien geändert. Die früheren ModuleNotFoundError-Kommentare #2/#4 datieren vor dem Dependency-Commit f38cca4; Abnahmekriterien bleiben offen.
+
+---
+
+author: orchestrator
+created: 2026-12-30T11:25:29Z
+
+---
+
+Gate-Status 2026-12-30: Spec-Delta-Freigabe ist in Kommentar #1 belegt. Die Implementierungsplan-Datei ist bei Commit 3aa5608 versioniert, aber eine menschliche Planfreigabe ist in den geprüften Task-/Bus-Aufzeichnungen nicht dokumentiert; Plan-Schritte 1–6 bleiben offen (siehe docs/superpowers/plans/2026-12-29-task-63-stack-e2e-implementation.md:38–83). Keine TASK-63-spezifische Sentinel-Ausnahmefreigabe gefunden; die Workroot-Nachricht .bus/inbox/opencode-slim-test/20261230T104909.025Z-Verteilter-Taschenrechner-Python-8864.json:9 nennt sie noch ungeklärt. Compose und die geplanten Stack-Up/Down/E2E-Skripte fehlen im Worktree. Deshalb kein Stack-/Browserlauf und keine Änderung am Worktree, Sentinel oder Berechtigungen. Q5 (Planfreigabe) und Q6 (exakter Sentinel-Status) sind als TASK-72/TASK-73 an Mensch gestellt.
 
 ---
 <!-- COMMENTS:END -->

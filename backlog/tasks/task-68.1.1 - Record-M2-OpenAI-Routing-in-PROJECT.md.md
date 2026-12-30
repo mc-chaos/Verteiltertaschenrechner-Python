@@ -1,14 +1,14 @@
 ---
 id: TASK-68.1.1
 title: Record M2 OpenAI Routing in PROJECT.md
-status: In Progress
+status: Done
 assignee:
   - '@chronicler'
 created_date: '2026-12-29T21:44:11Z'
-updated_date: '2026-12-30T11:20:11Z'
+updated_date: '2026-12-30T11:24:59Z'
 field_updated_at:
-  status: '2026-12-29T21:47:41.451Z'
-  content: '2026-12-30T11:20:11.171Z'
+  status: '2026-12-30T11:24:59.098Z'
+  content: '2026-12-30T11:24:59.098Z'
 labels: []
 milestone: m-2
 dependencies:
@@ -28,6 +28,9 @@ workflow_history:
     status: In Progress
   - at: '2026-12-30T11:20:11Z'
     checked: {ac: [1, 2]}
+  - at: '2026-12-30T11:24:59Z'
+    from: In Progress
+    status: Done
 ---
 
 ## Description
@@ -185,4 +188,19 @@ created: 2026-12-30T11:19:50Z
 Dokumentations-Gate: PASS — chronicler. docs/PROJECT.md:38–41 beschreibt M2 als ausdrücklich autorisierte OpenAI-Routing-Ausnahme (decision-1, m-2) und hält M3–M9 unverändert. Kein Widerspruch zur angenommenen decision-2 oder zu TASK-68.3.1 PASS; kein konkreter Dokumentationsmangel festgestellt. TASK-68.2.1 blieb unangetastet.
 
 ---
+
+author: orchestrator
+created: 2026-12-30T11:24:59Z
+
+---
+
+Integration: PR #55 wurde am 2026-12-30 11:24 UTC regulär gegen main gemergt. Frische Vorabprüfung bestätigte Head d8cf7de748f4309314d7bb20ad7c407a017b0992, Base main, MergeState CLEAN und grüne Checks Analyze (python), CodeQL sowie Dependency Review. GitHub bestätigt MERGED; Merge-Commit 018be284287325c268e6d037a410002678eec3ff. Die Prüfung bezog sich auf den menschlich freigegebenen exakten Commit; Project-only-Scope blieb unverändert.
+
+---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+PROJECT.md-only Änderung für M2 Routing wurde als PR #55 nach den fünf PASS-Gates und grünen CI-Checks gegen main gemergt. Merge-Commit 018be284287325c268e6d037a410002678eec3ff; Changelog bleibt separater Folgetask.
+<!-- SECTION:FINAL_SUMMARY:END -->
