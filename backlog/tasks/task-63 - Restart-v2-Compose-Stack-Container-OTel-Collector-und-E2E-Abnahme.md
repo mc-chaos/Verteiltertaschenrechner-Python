@@ -4,10 +4,10 @@ title: 'Restart v2: Compose-Stack, Container, OTel-Collector und E2E-Abnahme'
 status: In Progress
 assignee: []
 created_date: '2026-12-28T20:10:21Z'
-updated_date: '2026-12-29T22:06:54Z'
+updated_date: '2026-12-30T10:16:28Z'
 field_updated_at:
   status: '2026-12-29T20:38:14.384Z'
-  content: '2026-12-29T22:06:54.787Z'
+  content: '2026-12-30T10:16:28.298Z'
 labels: []
 dependencies:
   - TASK-62
@@ -105,6 +105,15 @@ created: 2026-12-29T22:06:54Z
 ---
 
 Playwright-E2E-RED vor Stack-Implementierung (von Prover gemeldet, Git-Commit fe14874 unabhängig im Worktree geprüft): /usr/bin/chromium-browser ausführbar; begrenzter localhost health curl auf https://localhost:8110/api/health Exit 7/HTTP 000 (connection refused). Nur Dummy SEED_ADMIN_PASSWORD=not-a-real-secret-for-red-test verwendet, kein lokales Secret gelesen. SEED_ADMIN_PASSWORD=not-a-real-secret-for-red-test .venv/bin/pytest tests/e2e/test_stack_playwright.py -q startete Chromium und endete Exit 1 bei net::ERR_CONNECTION_REFUSED auf https://localhost:8110/. Vollständiger Log: worktrees/task-63-restart-v2-compose-collector-e2e/tmp/validator-logs/task63-playwright-red.log. Kein Stack/Container gestartet, kein Browser-Download.
+
+---
+
+author: orchestrator
+created: 2026-12-30T10:16:28Z
+
+---
+
+Validator-Nachweis 2026-12-30: TASK-63-Worktree `feature/TASK-63-restart-v2-compose-collector-e2e` ist sauber auf 3aa5608. Smith-Commit f38cca4 (`chore(deps): add Python Playwright for E2E`, Role: smith, Task: TASK-63) versioniert beide erforderlichen Dateien: `pyproject.toml:31-39` deklariert in `[dependency-groups].dev` `playwright>=1.66.1`; `uv.lock:565-571` pinnt `playwright` auf `1.66.1`. Read-only: `readlink -f .venv` und `readlink -f .venv/bin/pytest` verweisen beide auf `/home/sbrechmann/opencode/opencode-slim-test/Verteilter-Taschenrechner-Python/worktrees/task-63-restart-v2-compose-collector-e2e/.venv`; `.venv/bin/python` meldet denselben Worktree-Python, pytest 9.2.0 und playwright 1.66.1. `.venv/bin/pytest --collect-only -q tests/e2e/test_stack_playwright.py` lief aus diesem Worktree mit Exit 0 und sammelte 1 Test; Nachweis `worktrees/task-63-restart-v2-compose-collector-e2e/tmp/validator-logs/task63-playwright-collect-current.log`. Keine Tests ausgeführt, kein Stack/Browser gestartet, keine Prover-Testdateien geändert. Die früheren ModuleNotFoundError-Kommentare #2/#4 datieren vor dem Dependency-Commit f38cca4; Abnahmekriterien bleiben offen.
 
 ---
 <!-- COMMENTS:END -->
