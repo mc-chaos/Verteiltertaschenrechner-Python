@@ -1,10 +1,14 @@
 ---
 id: TASK-76.1
 title: '[Q9] Branchschutz: verpflichtende Reviews bei Owner-only Zugriff?'
-status: To Do
+status: Done
 assignee:
   - Mensch
 created_date: '2026-12-30T11:43:57Z'
+updated_date: '2026-12-30T11:45:29Z'
+field_updated_at:
+  status: '2026-12-30T11:45:29.224Z'
+  content: '2026-12-30T11:45:29.224Z'
 labels: []
 dependencies: []
 parent_task_id: TASK-76
@@ -14,6 +18,10 @@ ordinal: 250000
 workflow_history:
   - at: '2026-12-30T11:43:58Z'
     status: To Do
+  - at: '2026-12-30T11:45:29Z'
+    from: To Do
+    status: Done
+    checked: {ac: [1, 2]}
 ---
 
 ## Description
@@ -24,6 +32,25 @@ Befund F1 aus RUND-2026-12-30-GH-CHECK am 2026-12-30: GitHub meldet für main Br
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Der Mensch beantwortet Q9 mit einem der Wege oder einer konkreten Alternative; Antwort und ggf. Voraussetzungen sind dokumentiert.
-- [ ] #2 Q9 wird nach Antwort geschlossen; Änderungen an Branch Protection oder Collaborator-Rechten erfolgen nur im ausdrücklich freigegebenen Folgetask.
+- [x] #1 Der Mensch beantwortet Q9 mit einem der Wege oder einer konkreten Alternative; Antwort und ggf. Voraussetzungen sind dokumentiert.
+- [x] #2 Q9 wird nach Antwort geschlossen; Änderungen an Branch Protection oder Collaborator-Rechten erfolgen nur im ausdrücklich freigegebenen Folgetask.
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: Mensch
+created: 2026-12-30T11:45:29Z
+
+---
+
+Q9-Antwort des Menschen (Agent-Bus-Nachricht msg-20261230T114512.277Z-ad8b): `main` behält 0 erforderliche Approvals; als kompensierende Kontrolle ist für jeden PR eine ausdrückliche menschliche Prüfung verpflichtend. Es werden dadurch weder Branch-Protection-Einstellungen geändert noch Collaborators eingeladen oder Berechtigungen angepasst.
+
+---
+<!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Q9 beantwortet: 0 Required Approvals bleiben bestehen; explizite menschliche Prüfung jedes PR ist die kompensierende Kontrolle. Keine GitHub-Einstellungen oder Berechtigungen geändert.
+<!-- SECTION:FINAL_SUMMARY:END -->
