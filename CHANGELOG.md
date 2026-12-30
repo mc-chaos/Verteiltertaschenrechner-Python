@@ -9,6 +9,9 @@ und das Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 
+- M2 „OpenAI Routing“ als ausdrücklich autorisierte Baseline-Ausnahme gemäß
+  Entscheidung `decision-1`; M3–M9 bleiben unverändert.
+
 - Restart v2, WebUI und Nginx (TASK-62): statische, zweigeteilte Oberfläche
   mit Login, rollenabhängiger Historie und Admin-Nutzerverwaltung für Anlegen,
   Rollenwechsel, Aktivieren/Deaktivieren und Löschen. Browser-Aufrufe tragen
