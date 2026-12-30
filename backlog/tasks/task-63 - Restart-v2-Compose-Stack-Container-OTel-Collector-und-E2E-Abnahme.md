@@ -4,10 +4,10 @@ title: 'Restart v2: Compose-Stack, Container, OTel-Collector und E2E-Abnahme'
 status: In Progress
 assignee: []
 created_date: '2026-12-28T20:10:21Z'
-updated_date: '2026-12-30T11:39:51Z'
+updated_date: '2026-12-30T11:49:03Z'
 field_updated_at:
   status: '2026-12-29T20:38:14.384Z'
-  content: '2026-12-30T11:39:51.183Z'
+  content: '2026-12-30T11:49:03.836Z'
 labels: []
 dependencies:
   - TASK-62
@@ -41,6 +41,12 @@ Workroot TASK-2 (Restart v2), Observability/Stack-Inkrement 4 (abhaengig von TAS
 - [ ] #3 Doku/CHANGELOG nachgezogen; alle Pflichtgates gruen (ruff/format, pyright 0, pytest, shellcheck, taplo, yamllint, bats, check-docs --strict, skills-review-check --strict, doctor.sh)
 - [ ] #4 Worktree/Branch, unabhaengige Validierung, PR/CI/Merge, Sync 0/0, Backlog-Status
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-30: Collector-Health-Slice implemented in services/frontend/app.py and services/frontend/collector_health.py; Prover RED test `tests/unit/test_frontend_collector_health.py` first failed (5 failures, KeyError collector_healthy), then Smith GREEN. Focused `.venv/bin/pytest tests/unit/test_frontend_collector_health.py tests/unit/test_frontend_token_api.py -q --tb=short -p no:cacheprovider` exited 0 (33 passed, 1 warning); `.venv/bin/ruff check services/frontend/app.py services/frontend/collector_health.py` exit 0; `.venv/bin/ruff format --check services/frontend/app.py services/frontend/collector_health.py` exit 0 after formatting; `.venv/bin/pyright services/frontend/app.py services/frontend/collector_health.py` exit 0. No runtime/stack test or TASK-63 Test-Gate claim. Q6 still blocks runtime/browser validation.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
