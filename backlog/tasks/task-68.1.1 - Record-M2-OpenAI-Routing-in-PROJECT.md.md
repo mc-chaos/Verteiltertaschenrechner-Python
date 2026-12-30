@@ -5,10 +5,10 @@ status: In Progress
 assignee:
   - '@chronicler'
 created_date: '2026-12-29T21:44:11Z'
-updated_date: '2026-12-29T23:03:35Z'
+updated_date: '2026-12-30T10:20:26Z'
 field_updated_at:
   status: '2026-12-29T21:47:41.451Z'
-  content: '2026-12-29T23:03:35.111Z'
+  content: '2026-12-30T10:20:26.125Z'
 labels: []
 milestone: m-2
 dependencies:
@@ -116,6 +116,53 @@ created: 2026-12-29T23:03:35Z
 ---
 
 Council Q2 / decision-3: angenommen mit 5:1 (JA: Verteilter-Taschenrechner-Java, Verteilter-Taschenrechner-Elixir, Verteilter-Taschenrechner-Golang, Verteilter-Taschenrechner-nodejs, _tpl_Project; NEIN: Verteilter-Taschenrechner-rust). Die task-spezifische Vertretung durch documenter ist autorisiert, read-only nach docs/templates/review.md und ohne Rollen-, Hook- oder Berechtigungsänderung. Damit ist Review-Gate für diesen Task an documenter delegierbar; noch kein Review-Votum liegt vor.
+
+---
+
+author: judge
+created: 2026-12-30T10:18:11Z
+
+---
+
+Judge-Gate: FAIL
+Prüfer: GPT-6.1 Terra (judge), 2026-12-30.
+AC 1: Inhaltlich plausibel: worktrees/task-68-1-1-project-m2-routing/docs/PROJECT.md:36-41 nennt M2 OpenAI Routing als Baseline-Ausnahme und unverändertes M3–M9; backlog/decisions/TASK-7-OpenAI-Routing-als-M2-Baseline-Ausnahme.md:2-5,15-22 sowie backlog/milestones/m-2 - m2-openai-routing.md:2-8 belegen Entscheidung und Backlog. Commit-Bezug aber nicht hinreichend überprüft (F1).
+AC 2: Nicht hinreichend am Commit verifiziert (F1). Das Test-Gate in backlog/tasks/task-68.1.1 - Record-M2-OpenAI-Routing-in-PROJECT.md.md:45-51 meldet nur docs/PROJECT.md in einem git diff, bezeichnet aber die geprüfte Revision nicht.
+F1: Der konkrete Diff des Commits d8cf7de gegen seinen Elterncommit ist nicht zugänglich; git show wurde durch das Werkzeug mit Permission denied: shell abgelehnt. Deshalb lässt sich nicht nachweisen, dass dieser Commit weder CHANGELOG.md noch .opencode/ oder M3–M9 verändert. .git/refs/heads/feature/TASK-68.1.1-project-m2-routing:1 belegt lediglich den Branch-Stand, nicht den Commit-Inhalt. Für PASS ist ein commitbezogener Dateiliste- und Diff-Nachweis erforderlich.
+Der frühere F1 zu PENDING/PASS ist inhaltlich geklärt: backlog/decisions/Q1-Interpretation-der-M2-Planning-Gate-Angabe.md:2-6,11-19,24-25 erklärt PENDING zum Erstellungssnapshot; backlog/tasks/task-68.3.1 - Complete-M2-routing-planning-gate.md:2-4,53-61 belegt den aktuellen PASS. Die Milestone-Datei bleibt unverändert. Der doppelte Council-Rundruf bleibt als Prozessabweichung dokumentiert (TASK-68.1.1:81-86).
+Vorheriges Test-Gate PASS: TASK-68.1.1:45-51; Dokumentations-Log worktrees/task-68-1-1-project-m2-routing/tmp/validator-TASK-68.1.1-check-docs-20261229-224829.log:1-2. Devil-Gate PASS: TASK-68.1.1:104-109. PROJECT.md wurde im Worktree aktualisiert und enthält keine TODOs. Review-Gate bleibt separat offen (backlog/tasks/task-70 - Q3-Review-Gate-Freigabe-für-TASK-68.1.1.md:18-27). Nicht mergen; dieses Votum ersetzt kein Review.
+
+---
+
+author: judge
+created: 2026-12-30T10:18:32Z
+
+---
+
+Judge-Gate: PASS
+Prüfer: GPT-6.1 Terra (judge), 2026-12-30. Dieses Votum ersetzt ausdrücklich mein unmittelbar vorheriges FAIL: Nach der zunächst abgelehnten kombinierten Shell-Anfrage waren einzelne Git-Befehle verfügbar; der dortige Befund F1 ist durch die folgenden commitbezogenen Nachweise geschlossen.
+AC 1 erfüllt: git show --format= --no-ext-diff d8cf7de -- docs/PROJECT.md zeigt ausschließlich sieben eingefügte Zeilen: M2 OpenAI Routing als autorisierte Ausnahme mit decision-1 und m-2 sowie unverändertes M3–M9. Der saubere Worktree belegt den Text unter worktrees/task-68-1-1-project-m2-routing/docs/PROJECT.md:36-41; git status --short --branch dort zeigt nur die Branch-Zeile. Accepted decision-1: backlog/decisions/TASK-7-OpenAI-Routing-als-M2-Baseline-Ausnahme.md:2-5,15-22; Milestone: backlog/milestones/m-2 - m2-openai-routing.md:2-8.
+AC 2 erfüllt: git show --format= --name-only d8cf7de ergibt ausschließlich docs/PROJECT.md; git show --stat --oneline d8cf7de ergibt 1 file changed, 7 insertions(+). CHANGELOG.md und .opencode/ sind im Commit nicht geändert; ebenso keine M3–M9-Dateien.
+Der ältere PENDING/PASS-Befund ist durch accepted decision-2 geklärt: backlog/decisions/Q1-Interpretation-der-M2-Planning-Gate-Angabe.md:2-6,11-19,24-25 behandelt PENDING als Erstellungssnapshot; backlog/tasks/task-68.3.1 - Complete-M2-routing-planning-gate.md:2-4,53-61 dokumentiert den aktuellen Planning-Gate-PASS. Die Milestone-Datei wird nicht direkt geändert. Der doppelte Council-Rundruf bleibt als Prozessabweichung dokumentiert (backlog/tasks/task-68.1.1 - Record-M2-OpenAI-Routing-in-PROJECT.md.md:81-86).
+Test-Gate PASS und Kommandonachweise: TASK-68.1.1:45-51; check-docs-Log worktrees/task-68-1-1-project-m2-routing/tmp/validator-TASK-68.1.1-check-docs-20261229-224829.log:1-2. Devil-Gate PASS: TASK-68.1.1:104-109. PROJECT.md ist die Task-Dokumentation; der Commit-Diff enthält keine TODOs. Der Changelog ist separat geplant: backlog/tasks/task-68.2.1 - Add-minimal-M2-routing-changelog-entry.md:13-18,27-36. Keine offenen Judge-Auflagen. Review und Dokumentations-Gate bleiben separat; kein Merge vor allen grünen Gates. Offenes Review: backlog/tasks/task-70 - Q3-Review-Gate-Freigabe-für-TASK-68.1.1.md:18-27.
+
+---
+
+author: orchestrator
+created: 2026-12-30T10:19:36Z
+
+---
+
+Menschliche Einmalfreigabe (opencode-slim-test-Bus, 2026-12-30 10:18:35 UTC): „Ja, einmalig“. Unabhängiger, read-only Review durch documenter für genau TASK-68.1.1 nach docs/templates/review.md ist jetzt ausdrücklich autorisiert, ohne Rollen-, Hook-, Permission- oder Host-Änderung. Diese menschliche Freigabe ist ausreichend; keine spätere Council-Stimme wird als Grundlage verwendet. Frischer Judge-Gate-PASS ist in Kommentar #9 belegt. Review-Votum steht noch aus; bis zum dokumentierten Review-PASS kein Merge und kein Changelog-Task.
+
+---
+
+author: orchestrator
+created: 2026-12-30T10:20:26Z
+
+---
+
+Review-Gate-Status 2026-12-30: Trotz der menschlichen Einmalfreigabe in Kommentar #10 hat documenter den Auftrag erneut abgelehnt. Laut eigener Rückmeldung wurde weder der Diff geprüft noch die Backlog-CLI aufgerufen; es liegt kein Review-Gate-Votum vor. Grund: die übergeordnete Agentenrolle verleihe keine Review-Gate- oder Backlog-Kommentar-Autorität. Keine Rollen-, Hook-, Permission- oder Host-Änderung vorgenommen. Judge-Gate PASS bleibt Kommentar #9; Review ist offen. Kein Merge/Changelog. Q3 ist in TASK-70 beantwortet; die verbleibende Entscheidung wird unter TASK-71 gestellt.
 
 ---
 <!-- COMMENTS:END -->
