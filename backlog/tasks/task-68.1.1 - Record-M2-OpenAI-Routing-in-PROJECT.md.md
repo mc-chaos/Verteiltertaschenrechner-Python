@@ -5,10 +5,10 @@ status: In Progress
 assignee:
   - '@chronicler'
 created_date: '2026-12-29T21:44:11Z'
-updated_date: '2026-12-30T10:20:26Z'
+updated_date: '2026-12-30T11:20:11Z'
 field_updated_at:
   status: '2026-12-29T21:47:41.451Z'
-  content: '2026-12-30T10:20:26.125Z'
+  content: '2026-12-30T11:20:11.171Z'
 labels: []
 milestone: m-2
 dependencies:
@@ -26,6 +26,8 @@ workflow_history:
   - at: '2026-12-29T21:47:41Z'
     from: To Do
     status: In Progress
+  - at: '2026-12-30T11:20:11Z'
+    checked: {ac: [1, 2]}
 ---
 
 ## Description
@@ -36,8 +38,8 @@ Aktualisiere PROJECT.md gemäß accepted decision-1: M2 ist OpenAI Routing als a
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 PROJECT.md beschreibt M2 OpenAI Routing und die Baseline-Ausnahme konsistent mit dem Backlog; M3–M9 sind unverändert.
-- [ ] #2 Die Änderung betrifft weder CHANGELOG.md noch .opencode/.
+- [x] #1 PROJECT.md beschreibt M2 OpenAI Routing und die Baseline-Ausnahme konsistent mit dem Backlog; M3–M9 sind unverändert.
+- [x] #2 Die Änderung betrifft weder CHANGELOG.md noch .opencode/.
 <!-- AC:END -->
 
 ## Comments
@@ -163,6 +165,24 @@ created: 2026-12-30T10:20:26Z
 ---
 
 Review-Gate-Status 2026-12-30: Trotz der menschlichen Einmalfreigabe in Kommentar #10 hat documenter den Auftrag erneut abgelehnt. Laut eigener Rückmeldung wurde weder der Diff geprüft noch die Backlog-CLI aufgerufen; es liegt kein Review-Gate-Votum vor. Grund: die übergeordnete Agentenrolle verleihe keine Review-Gate- oder Backlog-Kommentar-Autorität. Keine Rollen-, Hook-, Permission- oder Host-Änderung vorgenommen. Judge-Gate PASS bleibt Kommentar #9; Review ist offen. Kein Merge/Changelog. Q3 ist in TASK-70 beantwortet; die verbleibende Entscheidung wird unter TASK-71 gestellt.
+
+---
+
+author: Mensch
+created: 2026-12-30T11:13:20Z
+
+---
+
+Review-Gate: PASS — Mensch (einmaliger Review), geprüfter Commit `d8cf7de748f4309314d7bb20ad7c407a017b0992`. Das menschliche Votum gilt ausschließlich für diesen Commit und diesen Task; keine weitergehende Review-Freigabe.
+
+---
+
+author: chronicler
+created: 2026-12-30T11:19:50Z
+
+---
+
+Dokumentations-Gate: PASS — chronicler. docs/PROJECT.md:38–41 beschreibt M2 als ausdrücklich autorisierte OpenAI-Routing-Ausnahme (decision-1, m-2) und hält M3–M9 unverändert. Kein Widerspruch zur angenommenen decision-2 oder zu TASK-68.3.1 PASS; kein konkreter Dokumentationsmangel festgestellt. TASK-68.2.1 blieb unangetastet.
 
 ---
 <!-- COMMENTS:END -->
