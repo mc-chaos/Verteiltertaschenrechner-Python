@@ -14,7 +14,7 @@
             "variant": "medium"
           },
           {
-            "id": "opencode/gpt-6.2-sol",
+            "id": "openai/gpt-6-luna",
             "variant": "medium"
           }
         ],
@@ -29,7 +29,7 @@
             "variant": "high"
           },
           {
-            "id": "opencode/gpt-6.2-sol",
+            "id": "openai/gpt-6-luna",
             "variant": "high"
           }
         ],
@@ -41,8 +41,16 @@
         ]
       },
       "explorer": {
-        "model": "openai/gpt-6-luna",
-        "variant": "low",
+        "model": [
+          {
+            "id": "openai/gpt-6-luna",
+            "variant": "low"
+          },
+          {
+            "id": "openai/gpt-6.1-terra",
+            "variant": "low"
+          }
+        ],
         "mcps": [
           "otel",
           "gh_grep",
@@ -55,8 +63,16 @@
         ]
       },
       "designer": {
-        "model": "openai/gpt-6-luna",
-        "variant": "medium",
+        "model": [
+          {
+            "id": "openai/gpt-6-luna",
+            "variant": "medium"
+          },
+          {
+            "id": "openai/gpt-6.1-terra",
+            "variant": "medium"
+          }
+        ],
         "skills": [
           "project-manager-backlog",
           "ponytail",
@@ -92,7 +108,7 @@
             "variant": "high"
           },
           {
-            "id": "opencode/gpt-6.2-sol",
+            "id": "openai/gpt-6-luna",
             "variant": "high"
           }
         ]
@@ -104,7 +120,7 @@
             "variant": "high"
           },
           {
-            "id": "opencode/gpt-6.2-sol",
+            "id": "openai/gpt-6-luna",
             "variant": "high"
           }
         ]
@@ -116,9 +132,65 @@
             "variant": "high"
           },
           {
-            "id": "opencode/gpt-6.2-sol",
+            "id": "openai/gpt-6-luna",
             "variant": "high"
           }
+        ]
+      },
+      "observer": {
+        "model": "openai/gpt-6-luna",
+        "variant": "high"
+      },
+      "paladin": {
+        "model": [
+          { "id": "openai/gpt-6.1-terra", "variant": "high" },
+          { "id": "openai/gpt-6-luna", "variant": "high" }
+        ]
+      },
+      "judge": {
+        "model": [
+          { "id": "openai/gpt-6.1-terra", "variant": "high" },
+          { "id": "openai/gpt-6-luna", "variant": "high" }
+        ]
+      },
+      "skeptic": {
+        "model": [
+          { "id": "openai/gpt-6.1-terra", "variant": "high" },
+          { "id": "openai/gpt-6-luna", "variant": "high" }
+        ]
+      },
+      "validator": {
+        "model": [
+          { "id": "openai/gpt-6-luna", "variant": "low" },
+          { "id": "openai/gpt-6.1-terra", "variant": "low" }
+        ]
+      },
+      "documenter": {
+        "model": [
+          { "id": "openai/gpt-6-luna", "variant": "medium" },
+          { "id": "openai/gpt-6.1-terra", "variant": "medium" }
+        ]
+      },
+      "chronicler": {
+        "model": [
+          { "id": "openai/gpt-6-luna", "variant": "medium" },
+          { "id": "openai/gpt-6.1-terra", "variant": "medium" }
+        ]
+      },
+      "fast-generic": {
+        "model": [
+          { "id": "openai/gpt-6-luna", "variant": "low" },
+          { "id": "openai/gpt-6.1-terra", "variant": "low" }
+        ]
+      },
+      "marketplace": {
+        "agents_add": [
+          "alvin/paladin",
+          "alvin/documenter",
+          "alvin/validator",
+          "mhenke/skeptic",
+          "alvin/fast-generic",
+          "capybearista/chronicler"
         ]
       }
     },
